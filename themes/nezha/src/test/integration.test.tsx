@@ -250,6 +250,34 @@ test("a public theme reuses the Turnstile verification on a new load", async () 
 	]);
 });
 
+test("the first-paint placeholder remains until the site can render its header", async () => {
+	const placeholder = document.createElement("div");
+	placeholder.id = "boot-placeholder";
+	document.body.append(placeholder);
+	let resolveConfig: (() => void) | undefined;
+	const config = new Promise<void>((resolve) => {
+		resolveConfig = resolve;
+	});
+	const transport = createTransport(true, false, false);
+	const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+		if (new URL(input).pathname === "/api/config") await config;
+		return transport(input, init);
+	});
+	vi.stubGlobal("fetch", fetcher);
+	try {
+		const { container } = mount(<Probe />);
+		await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+		expect(placeholder.isConnected).toBe(true);
+		expect(container.childElementCount).toBe(0);
+
+		resolveConfig?.();
+		await screen.findByText(node.name);
+		expect(placeholder.isConnected).toBe(false);
+	} finally {
+		placeholder.remove();
+	}
+});
+
 test("hiding the page closes its socket and showing it refreshes the snapshot once", async () => {
 	const fetcher = createTransport(true, false, false);
 	vi.stubGlobal("fetch", fetcher);

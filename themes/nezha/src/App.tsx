@@ -74,7 +74,12 @@ const MainApp: React.FC = () => {
 				/>
 			)}
 			<div className="app-shell flex w-full flex-col">
-				<main className="flex z-20 min-h-0 flex-1 flex-col gap-3 px-4 pt-4 pb-3 md:px-8 md:pt-7 md:pb-5">
+				<main
+					className={cn(
+						"flex z-20 min-h-0 flex-1 flex-col px-4 pt-4 pb-3 md:px-8 md:pt-7 md:pb-5",
+						pathname === "/" ? "gap-6" : "gap-3",
+					)}
+				>
 					<Header />
 					{paused && (
 						<div

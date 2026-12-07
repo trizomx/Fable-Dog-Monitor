@@ -33,9 +33,9 @@ export default function ServerDetail() {
 	}
 
 	return (
-		<div className="mx-auto w-full max-w-5xl px-0 pt-3 md:pt-4 flex flex-col gap-2 md:gap-2.5 server-info">
+		<div className="mx-auto w-full max-w-5xl px-0 pt-3 md:pt-4 flex flex-col gap-4 server-info">
 			<ServerDetailOverview server_id={server_id} />
-			<section className="flex items-center w-full">
+			<section className="flex items-center my-2 w-full">
 				<Separator className="flex-1" />
 				<div className="flex justify-center w-full max-w-50">
 					<TabSwitch

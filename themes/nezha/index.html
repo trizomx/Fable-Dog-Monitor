@@ -47,8 +47,9 @@
 
         applyResolvedTheme(resolveTheme(theme))
 
-        root.toggleAttribute("data-initial-home", (!location.hash || location.hash === "#/"))
-        root.toggleAttribute("data-initial-detail", /^\/server\/[^/]+\/?$/.test(location.hash.slice(1)))
+        const initialPath = location.hash.slice(1).split("?")[0]
+        root.toggleAttribute("data-initial-home", !initialPath || initialPath === "/")
+        root.toggleAttribute("data-initial-detail", /^\/server\/[^/]+\/?$/.test(initialPath))
 
       })()
     </script>
@@ -88,7 +89,7 @@
       .boot-intro { height: 45px; margin-top: 20px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
       .boot-intro .boot-bar:first-child { height: 20px; width: 112px; }
       .boot-intro .boot-bar:last-child { height: 16px; width: 192px; }
-      .boot-home { margin-top: 16px; display: flex; flex: 1; flex-direction: column; }
+      .boot-home { margin-top: 24px; display: flex; flex: 1; flex-direction: column; }
       .boot-home::after { content: ""; flex-shrink: 0; height: 90.5px; margin-top: 16px; }
       @media (min-width: 640px) { .boot-home::after { height: 63px; } }
       html:not([data-initial-home]) :is(.boot-home, .boot-intro) { display: none; }
@@ -107,7 +108,7 @@
       .boot-stat-speeds { display: flex; flex-direction: column; gap: 4px; }
       .boot-stat-speed { height: 16.5px; }
       .boot-stat-speed .boot-bar { width: 56px; height: 12px; }
-      .boot-filters { margin-top: 16px; height: 36px; gap: 16px; justify-content: space-between; }
+      .boot-filters { margin-top: 24px; height: 36px; gap: 16px; justify-content: space-between; }
       .boot-filter-items { display: flex; min-width: 0; align-items: center; gap: 8px; overflow: hidden; }
       .boot-filters .boot-bar { width: 32px; height: 32px; border-radius: 999px; flex-shrink: 0; }
       .boot-filter-items .boot-filter-group { width: 64px; }
@@ -136,8 +137,9 @@
       .dark .detail-skeleton { --detail-bar: color-mix(in oklab, oklch(37.4% 0.01 67.558) 60%, transparent); --detail-card: hsl(20 14.3% 4.1%); --detail-ring: oklch(26.8% 0.007 34.298); --detail-shadow: transparent; color: #a8a29e; }
       .detail-skeleton, .detail-skeleton * { box-sizing: border-box; }
       .detail-bar { display: block; border-radius: 5px; background: var(--detail-bar); max-width: 100%; }
-      .detail-page { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 1024px; margin: 0 auto; }
-      .boot-detail { margin-top: 16px; }
+      .detail-page { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 1024px; margin: 0 auto; }
+      .boot-detail { margin-top: 24px; }
+      @media (min-width: 768px) { .boot-detail { margin-top: 28px; } }
       html:not([data-initial-detail]) .boot-detail { display: none; }
       .detail-name { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
       .detail-name .detail-bar { width: 144px; height: 20px; }
@@ -147,11 +149,10 @@
       .detail-metric { padding: 4px 6px; display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
       .detail-metric .detail-bar:first-child { width: 32px; height: 12px; }
       .detail-metric .detail-bar:last-child { width: 100%; height: 16px; }
-      .detail-tabs { display: flex; align-items: center; height: 41.5px; gap: 4px; }
+      .detail-tabs { display: flex; align-items: center; height: 41.5px; gap: 4px; margin-block: 8px; }
       .detail-tabs i { flex: 1; height: 1px; background: var(--detail-ring); }
       .detail-tabs .detail-bar { width: 192px; height: 41.5px; border-radius: 999px; }
-      .detail-period { height: 32px; margin-bottom: 12px; }
-      @media (min-width: 640px) { .detail-period { margin-top: -12px; } }
+      .detail-period { height: 32px; margin: -12px 0 12px; }
       .detail-period .detail-bar { width: 256px; height: 32px; border-radius: 999px; }
       .detail-chart-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
       .detail-chart-card { height: 182px; padding: 12px 24px; border-radius: 16px; background: var(--detail-card); box-shadow: 0 0 0 1px var(--detail-ring), 0 4px 6px -1px var(--detail-shadow), 0 2px 4px -2px var(--detail-shadow); }
@@ -175,7 +176,7 @@
     </style>
   </head>
   <body>
-    <div id="root">
+    <div id="boot-placeholder">
       <div class="boot-shell" role="status" aria-label="Loading dashboard" aria-busy="true">
         <div class="boot-inner">
           <div aria-hidden="true">
@@ -196,6 +197,7 @@
         </div>
       </div>
     </div>
+    <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

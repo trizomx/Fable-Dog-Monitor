@@ -107,7 +107,7 @@ export function ServerDetailLoading() {
 
 export function ServerDetailPageLoading() {
 	return (
-		<div className="detail-skeleton detail-page server-info">
+		<div className="detail-skeleton detail-page pt-3 md:pt-4 server-info">
 			<ServerDetailLoading />
 			<div aria-hidden="true" className="detail-tabs">
 				<i />

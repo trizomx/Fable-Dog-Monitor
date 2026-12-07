@@ -3,12 +3,12 @@ import {
 	type ReactNode,
 	useContext,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { BackendErrorState } from "@/features/servers/server-states";
-import HomeSkeleton from "@/components/loading/HomeSkeleton";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 import {
@@ -180,9 +180,14 @@ export function SiteConfigGate({ children }: { children: ReactNode }) {
 			window.location.replace(adminUrl);
 	}, [config]);
 
+	const canShowSite = config && (config.is_public || config.authorization);
+	useLayoutEffect(() => {
+		if (error || canShowSite)
+			document.getElementById("boot-placeholder")?.remove();
+	}, [error, canShowSite]);
+
 	if (error) return <BackendErrorState error={error} />;
-	if (!config || (!config.is_public && !config.authorization))
-		return <HomeSkeleton />;
+	if (!config || !canShowSite) return null;
 	if (config.turnstile_enabled && !config.verified)
 		return <Challenge config={config} onVerified={setConfig} />;
 
