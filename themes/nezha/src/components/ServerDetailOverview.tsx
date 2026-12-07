@@ -1,5 +1,3 @@
-import countries from "i18n-iso-countries";
-import enLocale from "i18n-iso-countries/langs/en.json";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -13,12 +11,6 @@ import { useRuntimeConfig } from "@/lib/runtime-config";
 import { safeSessionStorage } from "@/lib/storage";
 import { cn, formatNezhaInfo } from "@/lib/utils";
 import NumericText from "./NumericText";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "./ui/tooltip";
 
 const mobileMetricDivider =
 	"max-sm:relative max-sm:pl-3 max-sm:before:absolute max-sm:before:inset-y-1.5 max-sm:before:left-0 max-sm:before:w-px max-sm:before:bg-border";
@@ -139,10 +131,7 @@ export default function ServerDetailOverview({
 	const cpuModels = cpu_info.map((model) => model.trim()).filter(Boolean);
 
 	const temperatures = server.state.temperatures;
-	const hasHardwareDetails =
-		gpu_info.length > 0 || country_code || !!temperatures?.length;
-
-	countries.registerLocale(enLocale);
+	const hasHardwareDetails = gpu_info.length > 0 || !!temperatures?.length;
 
 	return (
 		<div
@@ -160,6 +149,7 @@ export default function ServerDetailOverview({
 					<span className="shrink-0" aria-hidden="true">
 						<BackIcon />
 					</span>
+					<ServerFlag country_code={country_code} className="shrink-0" />
 					<span className="wrap-anywhere">{name}</span>
 				</button>
 				<Badge
@@ -277,33 +267,6 @@ export default function ServerDetailOverview({
 							<dd className="mt-0.5 wrap-anywhere">{gpu_info.join(", ")}</dd>
 						</div>
 					)}
-					{country_code && (
-						<div>
-							<dt className="text-muted-foreground">
-								{t("serverDetail.region")}
-							</dt>
-							<dd className="mt-0.5">
-								<TooltipProvider delayDuration={100}>
-									<Tooltip>
-										<TooltipTrigger
-											className="inline-flex items-center gap-1"
-											type="button"
-										>
-											{country_code.toUpperCase()}
-											<ServerFlag
-												className="text-[11px]"
-												country_code={country_code}
-											/>
-										</TooltipTrigger>
-										<TooltipContent>
-											{countries.getName(country_code.toUpperCase(), "en")}
-										</TooltipContent>
-									</Tooltip>
-								</TooltipProvider>
-							</dd>
-						</div>
-					)}
-
 					{!!temperatures?.length && (
 						<div className="min-w-0">
 							<dt className="text-muted-foreground">

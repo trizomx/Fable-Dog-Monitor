@@ -17,7 +17,6 @@ import { safeSessionStorage } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
 import { LanguageSwitcher } from "./LanguageSwitcher";
-import { Loader } from "./loading/Loader";
 import SkeletonBar from "./loading/SkeletonBar";
 import NumericText from "./NumericText";
 import { SearchButton } from "./SearchButton";
@@ -64,8 +63,7 @@ function Header({
 
 	const { site_title } = useSiteConfig();
 	const siteName = site_title || document.title;
-	const { lastData, connected, reconnect } = useWebSocketContext();
-	const onlineCount = lastData?.online ?? "...";
+	const { siteOnlineCount, connected, reconnect } = useWebSocketContext();
 	const brandingLoading = configurationLoading;
 
 	const config = useRuntimeConfig();
@@ -192,19 +190,17 @@ function Header({
 							},
 						)}
 					>
-						{connected && !lastData ? (
+						{pathname === "/" && siteOnlineCount === null ? (
 							<SkeletonBar className="h-4 w-4" />
-						) : connected ? (
-							<NumericText value={onlineCount} />
 						) : (
-							<Loader visible={true} />
+							<NumericText value={siteOnlineCount ?? "—"} />
 						)}
-						<p className="text-muted-foreground">
-							{connected ? t("online") : t("offline")}
-						</p>
+						<p className="text-muted-foreground">{t("online")}</p>
 						<span
-							className={cn("h-2 w-2 rounded-full bg-green-500", {
-								"bg-red-500": !connected,
+							className={cn("h-2 w-2 rounded-full", {
+								"bg-muted-foreground": siteOnlineCount === null,
+								"bg-green-500": siteOnlineCount !== null && siteOnlineCount > 0,
+								"bg-red-500": siteOnlineCount === 0,
 							})}
 						></span>
 					</Button>

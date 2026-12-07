@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { useNavigate, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import ServerDetailOverview from "@/components/ServerDetailOverview";
 import { StatusProvider } from "@/context/status-provider";
 import { SiteConfigGate } from "@/context/site-config";
 import { WebSocketProvider } from "@/context/websocket-provider";
@@ -23,6 +24,7 @@ const now = Date.now();
 const node = {
 	id: "abc-123",
 	name: "Demo VPS",
+	region: "US",
 	last_updated: now,
 	cpu: 0,
 	ram_total: 8,
@@ -50,11 +52,12 @@ class TestSocket {
 }
 
 function Probe() {
-	const { lastData } = useWebSocketContext();
+	const { lastData, siteOnlineCount } = useWebSocketContext();
 	const navigate = useNavigate();
 	return (
 		<>
 			<output>{lastData?.servers[0]?.name ?? "pending"}</output>
+			<output aria-label="全站在线台数">{siteOnlineCount ?? "—"}</output>
 			<button type="button" onClick={() => navigate(`/server/${node.id}`)}>
 				详情
 			</button>
@@ -80,6 +83,7 @@ function createTransport(
 	isPublic: boolean,
 	challenge: boolean,
 	loggedIn: boolean,
+	homeServers = [node],
 ) {
 	return vi.fn(async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
@@ -98,7 +102,7 @@ function createTransport(
 			});
 		}
 		if (url.pathname === "/api/servers")
-			return Response.json({ servers: [node] });
+			return Response.json({ servers: homeServers });
 		if (url.pathname === "/api/server") return Response.json(node);
 		if (url.pathname === "/api/history/all") return Response.json([node]);
 		return Response.json({ error: "unexpected request" }, { status: 400 });
@@ -237,4 +241,42 @@ test("hiding the page closes its socket and showing it refreshes the snapshot on
 		"/api/servers",
 		"/api/servers",
 	]);
+});
+
+test("detail navigation keeps the last site-wide online count during reconnect", async () => {
+	const fetcher = createTransport(true, false, false, [
+		node,
+		{ ...node, id: "def-456", name: "Second VPS" },
+	]);
+	vi.stubGlobal("fetch", fetcher);
+	mount(<Probe />);
+
+	await screen.findByText(node.name);
+	const count = screen.getByLabelText("全站在线台数");
+	expect(count.textContent).toBe("2");
+
+	act(() => screen.getByRole("button", { name: "详情" }).click());
+	expect(count.textContent).toBe("2");
+	await waitFor(() => expect(TestSocket.connections).toHaveLength(2));
+	expect(TestSocket.connections[1].url.searchParams.get("subscribe")).toBe(
+		node.id,
+	);
+	expect(count.textContent).toBe("2");
+	act(() => TestSocket.connections[1].onopen?.());
+	expect(count.textContent).toBe("2");
+	expect(
+		fetcher.mock.calls.filter(
+			([url]) => new URL(url).pathname === "/api/servers",
+		),
+	).toHaveLength(1);
+});
+
+test("detail renders the flag before the node name without a region row", async () => {
+	vi.stubGlobal("fetch", createTransport(true, false, false));
+	mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
+
+	const heading = await screen.findByRole("button", { name: node.name });
+	const flag = heading.querySelector('img[src="/flags/us.svg"]');
+	expect(flag?.nextElementSibling?.textContent).toBe(node.name);
+	expect(screen.queryByText("serverDetail.region")).toBeNull();
 });
