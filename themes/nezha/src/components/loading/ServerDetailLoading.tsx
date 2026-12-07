@@ -3,14 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { useRuntimeConfig } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
-// Shared critical styles live in index.html so these placeholders also render
-// before the application bundle arrives on a direct /server/:id visit.
-const ROWS = [
-	[48, 76, 55, 50, 58, 58, 50],
-	[120, 190],
-	[145, 95, 95],
-	[145, 145],
-];
+// Match the six summary fields in ServerDetailOverview and the HTML boot placeholder.
+const METRICS = ["cpu", "memory", "load", "traffic", "system", "boot-time"];
 
 export function ServerDetailChartLoading() {
 	const { t } = useTranslation();
@@ -90,14 +84,10 @@ export function ServerDetailLoading() {
 				<span aria-hidden="true" className="detail-bar" />
 			</button>
 			<div aria-hidden="true" className="detail-metrics">
-				{ROWS.map((widths, row) => (
-					<div key={row} className="detail-metric-row">
-						{widths.map((width, index) => (
-							<div key={index} className="detail-metric" style={{ width }}>
-								<span className="detail-bar" />
-								<span className="detail-bar" />
-							</div>
-						))}
+				{METRICS.map((metric) => (
+					<div key={metric} className="detail-metric" data-metric={metric}>
+						<span className="detail-bar" />
+						<span className="detail-bar" />
 					</div>
 				))}
 			</div>
