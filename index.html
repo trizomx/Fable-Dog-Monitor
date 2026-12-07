@@ -70,6 +70,7 @@
       .boot-shell * { box-sizing: border-box; }
       .boot-inner { width: 100%; max-width: 1024px; margin: 0 auto; display: flex; flex: 1; flex-direction: column; }
       .boot-inner > [aria-hidden] { display: flex; flex: 1; flex-direction: column; }
+      html[data-initial-detail] .boot-inner > [aria-hidden] { flex: none; }
       .app-shell { min-height: 100vh; }
       @supports (min-height: 100dvh) { .app-shell, .boot-shell { min-height: 100dvh; } }
       .boot-top, .boot-brand, .boot-actions, .boot-filters { display: flex; align-items: center; }
@@ -141,14 +142,39 @@
       .boot-detail { margin-top: 24px; }
       @media (min-width: 768px) { .boot-detail { margin-top: 28px; } }
       html:not([data-initial-detail]) .boot-detail { display: none; }
-      .detail-name { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+      .detail-name { display: flex; align-items: center; gap: 4px; height: 30.5px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
       .detail-name .detail-bar { width: 144px; height: 20px; }
-      .detail-metrics { margin-top: 12px; }
-      .detail-metric-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-      .detail-metric-row:first-child { margin-top: 0; }
-      .detail-metric { padding: 4px 6px; display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
-      .detail-metric .detail-bar:first-child { width: 32px; height: 12px; }
-      .detail-metric .detail-bar:last-child { width: 100%; height: 16px; }
+      .detail-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 0; margin-top: 8px; padding-block: 8px; }
+      .detail-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .detail-metric[data-metric="cpu"] { --detail-label-width: 46px; --detail-value-width: 122px; }
+      .detail-metric[data-metric="memory"] { --detail-label-width: 36px; --detail-value-width: 60px; }
+      .detail-metric[data-metric="load"] { --detail-label-width: 26px; --detail-value-width: 98px; }
+      .detail-metric[data-metric="traffic"] { --detail-label-width: 48px; --detail-value-width: 148px; }
+      .detail-metric[data-metric="system"] { --detail-label-width: 26px; --detail-value-width: 206px; }
+      .detail-metric[data-metric="boot-time"] { --detail-label-width: 48px; --detail-value-width: 126px; }
+      .detail-metric .detail-bar:first-child { width: var(--detail-label-width); height: 10px; margin-block: 3px; }
+      .detail-metric .detail-bar:last-child { width: var(--detail-value-width); height: 12px; margin-block: 2px; }
+      @media (width < 640px) {
+        .detail-metric:nth-child(-n+4) { border-bottom: 1px solid var(--detail-ring); padding-bottom: 8px; }
+        .detail-metric:nth-child(odd) { padding-right: 12px; }
+        .detail-metric:nth-child(even) { position: relative; padding-left: 12px; }
+        .detail-metric:nth-child(even)::before { content: ""; position: absolute; inset: 6px auto 6px 0; width: 1px; background: var(--detail-ring); }
+      }
+      @media (width < 360px) {
+        .detail-metric:nth-child(n+5) { grid-column: span 2; padding-left: 0; }
+        .detail-metric:nth-child(5) { border-bottom: 1px solid var(--detail-ring); padding-bottom: 8px; }
+        .detail-metric:nth-child(6)::before { display: none; }
+      }
+      @media (min-width: 640px) {
+        .detail-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; padding-top: 10px; }
+      }
+      @media (min-width: 1024px) {
+        .detail-metrics { display: flex; gap: 0; }
+        .detail-metric { flex: auto; }
+        .detail-metric:first-child { max-width: 176px; }
+        .detail-metric:not(:last-child) { border-right: 1px solid var(--detail-ring); padding-right: 12px; }
+        .detail-metric + .detail-metric { padding-left: 12px; }
+      }
       .detail-tabs { display: flex; align-items: center; height: 41.5px; gap: 4px; margin-block: 8px; }
       .detail-tabs i { flex: 1; height: 1px; background: var(--detail-ring); }
       .detail-tabs .detail-bar { width: 192px; height: 41.5px; border-radius: 999px; }
@@ -174,7 +200,7 @@
       @media (min-width: 768px) { .detail-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       @media (min-width: 1024px) { .detail-chart-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     </style>
-    <script type="module" crossorigin src="./assets/index-BjandsfI.js"></script>
+    <script type="module" crossorigin src="./assets/index-oSuBPZtG.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-QTnfLwEv.js">
     <link rel="modulepreload" crossorigin href="./assets/utils-awbDsfjv.js">
     <link rel="modulepreload" crossorigin href="./assets/button-BufTTVuP.js">
@@ -183,8 +209,8 @@
     <link rel="modulepreload" crossorigin href="./assets/monitor-metrics-DXKUPFQl.js">
     <link rel="modulepreload" crossorigin href="./assets/chunk-OB3PAWPO-Rgus3uSf.js">
     <link rel="modulepreload" crossorigin href="./assets/tooltip-context-eGlAWonq.js">
-    <link rel="modulepreload" crossorigin href="./assets/format-DPwX4oSB.js">
-    <link rel="modulepreload" crossorigin href="./assets/badge-HeZLKusW.js">
+    <link rel="modulepreload" crossorigin href="./assets/format-BunvGXYI.js">
+    <link rel="modulepreload" crossorigin href="./assets/badge-C8JjQVsV.js">
     <link rel="stylesheet" crossorigin href="./assets/index-BayKvl4j.css">
   </head>
   <body>
@@ -204,7 +230,17 @@
               <div class="boot-message"><span class="boot-spinner" aria-hidden="true"><span class="boot-spinner-inner" style="display:block"><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span><span class="boot-spinner-bar"></span></span></span><span>Loading…</span></div>
             </div>
           </div>
-          <div class="boot-detail detail-skeleton detail-page"><div class="detail-summary"><div class="detail-name"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m14 6-6 6 6 6"></path></svg><span class="detail-bar"></span></div><div class="detail-metrics"><div class="detail-metric-row"><div class="detail-metric" style="width:48px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:76px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:55px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:50px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:58px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:58px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:50px"><span class="detail-bar"></span><span class="detail-bar"></span></div></div><div class="detail-metric-row"><div class="detail-metric" style="width:120px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:190px"><span class="detail-bar"></span><span class="detail-bar"></span></div></div><div class="detail-metric-row"><div class="detail-metric" style="width:145px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:95px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:95px"><span class="detail-bar"></span><span class="detail-bar"></span></div></div><div class="detail-metric-row"><div class="detail-metric" style="width:145px"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-metric" style="width:145px"><span class="detail-bar"></span><span class="detail-bar"></span></div></div></div></div><div class="detail-tabs"><i></i><span class="detail-bar"></span><i></i></div><div class="detail-chart-loading"><div class="detail-period"><span class="detail-bar"></span></div><div class="detail-chart-grid"><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div></div></div></div>
+          <div class="boot-detail detail-skeleton detail-page"><div class="detail-summary"><div class="detail-name"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m14 6-6 6 6 6"></path></svg><span class="detail-bar"></span></div>
+            <div class="detail-metrics">
+              <div class="detail-metric" data-metric="cpu"><span class="detail-bar"></span><span class="detail-bar"></span></div>
+              <div class="detail-metric" data-metric="memory"><span class="detail-bar"></span><span class="detail-bar"></span></div>
+              <div class="detail-metric" data-metric="load"><span class="detail-bar"></span><span class="detail-bar"></span></div>
+              <div class="detail-metric" data-metric="traffic"><span class="detail-bar"></span><span class="detail-bar"></span></div>
+              <div class="detail-metric" data-metric="system"><span class="detail-bar"></span><span class="detail-bar"></span></div>
+              <div class="detail-metric" data-metric="boot-time"><span class="detail-bar"></span><span class="detail-bar"></span></div>
+            </div>
+          </div>
+          <div class="detail-tabs"><i></i><span class="detail-bar"></span><i></i></div><div class="detail-chart-loading"><div class="detail-period"><span class="detail-bar"></span></div><div class="detail-chart-grid"><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div><div class="detail-chart-card"><div class="detail-chart-title"><span class="detail-bar"></span><span class="detail-bar"></span></div><div class="detail-chart-plot"><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-tick"><span class="detail-bar"></span><i></i></div><div class="detail-chart-axis"><span class="detail-bar"></span><span class="detail-bar"></span><span class="detail-bar"></span></div><span class="detail-chart-spinner"></span></div></div></div></div></div>
           <noscript>Enable JavaScript to view this dashboard.</noscript>
         </div>
       </div>
