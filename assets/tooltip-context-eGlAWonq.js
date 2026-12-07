@@ -1,1 +1,0 @@
-import{r as e}from"./rolldown-runtime-QTnfLwEv.js";import{m as t}from"./utils-awbDsfjv.js";import{s as n}from"./runtime-config-0T2tbX2K.js";function r(){let e=window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;n.setItem(`fromMainPage`,`true`),n.setItem(`scrollPosition`,String(e))}var i=(0,e(t(),1).createContext)(void 0);export{r as n,i as t};
