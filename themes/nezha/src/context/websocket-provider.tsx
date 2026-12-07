@@ -20,12 +20,17 @@ import {
 import type { NezhaWebsocketResponse } from "@/types/nezha-api";
 import { WebSocketContext } from "./websocket-context";
 
+type CachedSnapshot = {
+	nodes: Map<string, MonitorNode>;
+	showTrafficQuota: boolean;
+};
+
 export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const detailId = useMatch("/server/:id")?.params.id ?? null;
 	const home = !!useMatch("/");
 	const scope = detailId ?? (home ? "all" : null);
 	const config = useSiteConfig();
-	const snapshots = useRef(new Map<string, Map<string, MonitorNode>>());
+	const snapshots = useRef(new Map<string, CachedSnapshot>());
 	const [frame, setFrame] = useState<NezhaWebsocketResponse | null>(null);
 	const [siteOnlineCount, setSiteOnlineCount] = useState<number | null>(null);
 	const [frames, setFrames] = useState<NezhaWebsocketResponse[]>([]);
@@ -70,14 +75,17 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		let statusTimer: number | undefined;
 		let attempts = 0;
 		let received = false;
-		let nodes = snapshots.current.get(scope);
+		let cached = snapshots.current.get(scope);
 
 		const publish = () => {
 			window.clearTimeout(publishTimer);
 			window.clearTimeout(statusTimer);
 			publishTimer = statusTimer = undefined;
-			if (!nodes) return;
-			const snapshot = projectSnapshot(nodes.values());
+			if (!cached) return;
+			const snapshot = projectSnapshot(
+				cached.nodes.values(),
+				cached.showTrafficQuota,
+			);
 			setFrame(snapshot);
 			if (scope === "all") setSiteOnlineCount(snapshot.online ?? null);
 			const expires = snapshot.servers.reduce(
@@ -126,15 +134,19 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		async function start(refresh: boolean) {
 			if (!active || expired || document.hidden || ws || fetching) return;
 			setLoadError(null);
-			if (!nodes || refresh) {
+			if (!cached || refresh) {
 				const request = new AbortController();
 				fetching = request;
 				try {
 					const result = await fetchNodes(detailId, request.signal);
 					if (!active || request.signal.aborted) return;
-					nodes = new Map(result.servers.map((node) => [node.id, node]));
+					const nodes = new Map(result.servers.map((node) => [node.id, node]));
 					updateNodes(nodes, result.latestReportUpdates ?? []);
-					snapshots.current.set(scope!, nodes);
+					cached = {
+						nodes,
+						showTrafficQuota: result.sysConfig?.show_tf === true,
+					};
+					snapshots.current.set(scope!, cached);
 				} catch (cause) {
 					if (request.signal.aborted || !active) return;
 					if (cause instanceof ApiError && cause.status === 401)
@@ -147,7 +159,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			}
 			if (!active || expired || document.hidden) return;
 			publish();
-			const ids = [...nodes.keys()];
+			const ids = [...cached.nodes.keys()];
 			if (ids.length === 0) return;
 
 			const socket = new WebSocket(liveUrl(detailId));
@@ -175,7 +187,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				retry();
 			};
 			socket.onmessage = ({ data }) => {
-				if (typeof data !== "string" || !nodes) return;
+				if (typeof data !== "string" || !cached) return;
 				let message: { type?: string; updates?: MonitorUpdate[] };
 				try {
 					message = JSON.parse(data);
@@ -189,7 +201,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				if (message.type !== "batchUpdate" || !Array.isArray(message.updates))
 					return;
 				attempts = 0;
-				updateNodes(nodes, message.updates);
+				updateNodes(cached.nodes, message.updates);
 				received = true;
 				publishTimer ??= window.setTimeout(publish, 1000);
 			};

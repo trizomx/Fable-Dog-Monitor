@@ -12,8 +12,16 @@ export interface NezhaServer {
 	last_active: string;
 	online?: boolean;
 	country_code: string;
+	trafficQuota?: TrafficQuota;
 	host: NezhaServerHost;
 	state: NezhaServerStatus;
+}
+
+export interface TrafficQuota {
+	limit: number;
+	used?: number;
+	mode: "total" | "ul" | "dl" | "max";
+	resetDay?: number;
 }
 
 export interface NezhaServerHost {

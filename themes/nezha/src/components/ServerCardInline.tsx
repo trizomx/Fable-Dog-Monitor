@@ -16,6 +16,7 @@ import { cn, formatNezhaInfo, parsePublicNote } from "@/lib/utils";
 import type { NezhaServer } from "@/types/nezha-api";
 import BillingInfo from "./billingInfo";
 import PlanInfo from "./PlanInfo";
+import TrafficBar from "./TrafficBar";
 import { Card } from "./ui/card";
 import { Separator } from "./ui/separator";
 
@@ -196,6 +197,9 @@ function ServerCardInline({
 							</div>
 						</div>
 					</section>
+					{serverInfo.trafficQuota && (
+						<TrafficBar quota={serverInfo.trafficQuota} />
+					)}
 					{parsedData?.planDataMod && <PlanInfo parsedData={parsedData} />}
 				</div>
 			</Card>
@@ -241,6 +245,11 @@ function ServerCardInline({
 				</div>
 			</section>
 			<Separator orientation="vertical" className="h-8 ml-3 lg:ml-1 mr-3" />
+			{serverInfo.trafficQuota && (
+				<div className="w-full max-w-xs">
+					<TrafficBar quota={serverInfo.trafficQuota} />
+				</div>
+			)}
 			{parsedData?.planDataMod && <PlanInfo parsedData={parsedData} />}
 		</Card>
 	);

@@ -40,6 +40,18 @@
 		"totalUpload": "總上傳",
 		"totalDownload": "總下載"
 	},
+	"trafficQuota": {
+		"label": "流量配額",
+		"waiting": "等待回報",
+		"noReset": "不自動重設",
+		"resetIn": "{{days}} 天後重設",
+		"modes": {
+			"total": "雙向合計",
+			"ul": "只計上傳",
+			"dl": "只計下載",
+			"max": "取較大值"
+		}
+	},
 	"cycleTransfer": {
 		"used": "已使用",
 		"total": "總量",

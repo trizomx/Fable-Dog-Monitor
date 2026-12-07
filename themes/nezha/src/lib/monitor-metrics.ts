@@ -3,6 +3,7 @@ import type {
 	MetricType,
 	NezhaServer,
 	NezhaWebsocketResponse,
+	TrafficQuota,
 } from "@/types/nezha-api";
 
 const MiB = 1024 * 1024;
@@ -39,7 +40,31 @@ function gpuEntries(value: unknown): MonitorRow[] {
 		: [];
 }
 
-export function projectNode(row: MonitorNode, now: number): NezhaServer {
+function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
+	const limit = n(row.traffic_limit) * 1024 ** 3;
+	if (!Number.isFinite(limit) || limit <= 0) return;
+
+	const rx = numeric(row.net_rx_monthly);
+	const tx = numeric(row.net_tx_monthly);
+	const mode = row.traffic_calc_type;
+	const resetDay = numeric(row.reset_day);
+	const quota: TrafficQuota = {
+		limit,
+		mode: mode === "max" || mode === "ul" || mode === "dl" ? mode : "total",
+		resetDay,
+	};
+	if (quota.mode === "ul") quota.used = tx;
+	else if (quota.mode === "dl") quota.used = rx;
+	else if (rx !== undefined && tx !== undefined)
+		quota.used = quota.mode === "max" ? Math.max(rx, tx) : rx + tx;
+	return quota;
+}
+
+export function projectNode(
+	row: MonitorNode,
+	now: number,
+	showTrafficQuota = false,
+): NezhaServer {
 	const updated = time(row.last_updated) || time(row.timestamp);
 	const boot = time(row.boot_time);
 	const load = string(row.load_avg).trim().split(/\s+/).map(n);
@@ -50,6 +75,7 @@ export function projectNode(row: MonitorNode, now: number): NezhaServer {
 		name: row.name,
 		group: string(row.server_group),
 		public_note: "",
+		trafficQuota: showTrafficQuota ? projectTrafficQuota(row) : undefined,
 		last_active: new Date(updated).toISOString(),
 		online: updated > 0 && now - updated < onlineWindow,
 		country_code: /^[A-Za-z]{2}$/.test(string(row.region))
@@ -119,9 +145,12 @@ export function updateNodes(
 
 export function projectSnapshot(
 	nodes: Iterable<MonitorNode>,
+	showTrafficQuota: boolean,
 	now = Date.now(),
 ): NezhaWebsocketResponse {
-	const servers = Array.from(nodes, (node) => projectNode(node, now));
+	const servers = Array.from(nodes, (node) =>
+		projectNode(node, now, showTrafficQuota),
+	);
 	return { now, servers, online: servers.filter((node) => node.online).length };
 }
 

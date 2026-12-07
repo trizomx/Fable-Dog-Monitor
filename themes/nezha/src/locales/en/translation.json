@@ -40,6 +40,18 @@
 		"totalUpload": "Upload",
 		"totalDownload": "Download"
 	},
+	"trafficQuota": {
+		"label": "Traffic quota",
+		"waiting": "Awaiting data",
+		"noReset": "No automatic reset",
+		"resetIn": "Resets in {{days}}d",
+		"modes": {
+			"total": "Upload + download",
+			"ul": "Upload only",
+			"dl": "Download only",
+			"max": "Greater of both"
+		}
+	},
 	"cycleTransfer": {
 		"used": "used",
 		"total": "total",

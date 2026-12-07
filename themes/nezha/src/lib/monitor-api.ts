@@ -44,6 +44,12 @@ export type MonitorSample = {
 };
 export type MonitorUpdate = { serverId: string; samples: MonitorSample[] };
 
+type NodeSnapshot = {
+	servers: MonitorNode[];
+	latestReportUpdates?: MonitorUpdate[];
+	sysConfig?: { show_tf?: boolean };
+};
+
 let turnstileEnabled = true;
 
 async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
@@ -88,7 +94,10 @@ export async function fetchConfig(signal?: AbortSignal, challenge?: string) {
 	}
 }
 
-export async function fetchNodes(id: string | null, signal: AbortSignal) {
+export async function fetchNodes(
+	id: string | null,
+	signal: AbortSignal,
+): Promise<NodeSnapshot> {
 	if (id) {
 		const node = await read<MonitorNode>(
 			`/api/server?${new URLSearchParams({ id })}`,
@@ -99,10 +108,7 @@ export async function fetchNodes(id: string | null, signal: AbortSignal) {
 			latestReportUpdates: (node.latestReportUpdates ?? []) as MonitorUpdate[],
 		};
 	}
-	return read<{
-		servers: MonitorNode[];
-		latestReportUpdates?: MonitorUpdate[];
-	}>("/api/servers", signal);
+	return read<NodeSnapshot>("/api/servers", signal);
 }
 
 export type HistoryPeriod = "realtime" | "1d" | "7d" | "30d";

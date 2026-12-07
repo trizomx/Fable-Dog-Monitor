@@ -16,6 +16,7 @@ import { cn, formatNezhaInfo, parsePublicNote } from "@/lib/utils";
 import type { NezhaServer } from "@/types/nezha-api";
 import BillingInfo from "./billingInfo";
 import PlanInfo from "./PlanInfo";
+import TrafficBar from "./TrafficBar";
 import { Badge } from "./ui/badge";
 import { Card } from "./ui/card";
 
@@ -214,6 +215,9 @@ function ServerCard({
 						</Badge>
 					</section>
 				)}
+				{serverInfo.trafficQuota && (
+					<TrafficBar quota={serverInfo.trafficQuota} />
+				)}
 				{parsedData?.planDataMod && <PlanInfo parsedData={parsedData} />}
 			</div>
 		</Card>
@@ -279,6 +283,11 @@ function ServerCard({
 			>
 				{parsedData?.billingDataMod && <BillingInfo parsedData={parsedData} />}
 			</div>
+			{serverInfo.trafficQuota && (
+				<div className="w-full max-w-xs">
+					<TrafficBar quota={serverInfo.trafficQuota} />
+				</div>
+			)}
 			{parsedData?.planDataMod && <PlanInfo parsedData={parsedData} />}
 		</Card>
 	);

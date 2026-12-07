@@ -3,12 +3,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { useNavigate, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import ServerCard from "@/components/ServerCard";
+import ServerCardInline from "@/components/ServerCardInline";
 import ServerDetailOverview from "@/components/ServerDetailOverview";
+import TrafficBar from "@/components/TrafficBar";
 import { StatusProvider } from "@/context/status-provider";
 import { SiteConfigGate } from "@/context/site-config";
 import { WebSocketProvider } from "@/context/websocket-provider";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { useMetricHistory } from "@/hooks/use-metric-history";
+import type { MonitorNode } from "@/lib/monitor-api";
 
 vi.mock("@/hooks/use-theme", () => ({
 	useTheme: () => ({ setTheme: vi.fn() }),
@@ -16,7 +20,8 @@ vi.mock("@/hooks/use-theme", () => ({
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
 		i18n: { changeLanguage: vi.fn() },
-		t: (text: string) => text,
+		t: (text: string, values?: { days: number }) =>
+			values?.days === undefined ? text : `${text} ${values.days}`,
 	}),
 }));
 
@@ -83,7 +88,8 @@ function createTransport(
 	isPublic: boolean,
 	challenge: boolean,
 	loggedIn: boolean,
-	homeServers = [node],
+	homeServers: MonitorNode[] = [node],
+	showTrafficQuota?: boolean,
 ) {
 	return vi.fn(async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
@@ -102,7 +108,10 @@ function createTransport(
 			});
 		}
 		if (url.pathname === "/api/servers")
-			return Response.json({ servers: homeServers });
+			return Response.json({
+				servers: homeServers,
+				sysConfig: { show_tf: showTrafficQuota },
+			});
 		if (url.pathname === "/api/server") return Response.json(node);
 		if (url.pathname === "/api/history/all") return Response.json([node]);
 		return Response.json({ error: "unexpected request" }, { status: 400 });
@@ -131,12 +140,28 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	Object.defineProperty(window, "turnstile", {
 		configurable: true,
 		value: undefined,
 	});
+});
+
+test.each([
+	[31, "trafficQuota.resetIn 1"],
+	[0, "trafficQuota.noReset"],
+])("quota summary honors reset day %s near the end of February", (resetDay, text) => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-02-27T23:59:00Z"));
+	render(
+		<TrafficBar
+			quota={{ limit: 1024 ** 3, used: 0, mode: "total", resetDay }}
+		/>,
+	);
+	act(() => vi.advanceTimersByTime(3000));
+	expect(screen.getByText(text)).toBeTruthy();
 });
 
 describe.each([
@@ -279,4 +304,109 @@ test("detail renders the flag before the node name without a region row", async 
 	const flag = heading.querySelector('img[src="/flags/us.svg"]');
 	expect(flag?.nextElementSibling?.textContent).toBe(node.name);
 	expect(screen.queryByText("serverDetail.region")).toBeNull();
+});
+
+function QuotaCards() {
+	const { lastData } = useWebSocketContext();
+	if (!lastData) return null;
+	return lastData.servers.map((server) => (
+		<section key={server.id} aria-label={server.name}>
+			<ServerCard now={lastData.now} serverInfo={server} />
+			<ServerCardInline now={lastData.now} serverInfo={server} />
+		</section>
+	));
+}
+
+const quotaNode = {
+	...node,
+	traffic_limit: "1",
+	net_rx_monthly: 256 * 1024 ** 2,
+	net_tx_monthly: 512 * 1024 ** 2,
+	net_rx: 10 * 1024 ** 3,
+	net_tx: 20 * 1024 ** 3,
+};
+
+test.each([
+	undefined,
+	false,
+])("dashboard quota is hidden when the backend switch is %s", async (show) => {
+	vi.stubGlobal(
+		"fetch",
+		createTransport(true, false, false, [quotaNode], show),
+	);
+	mount(<QuotaCards />);
+	await screen.findByRole("region", { name: node.name });
+	expect(
+		screen.queryByRole("progressbar", { name: "trafficQuota.label" }),
+	).toBeNull();
+});
+
+test.each([
+	["total", 75],
+	["ul", 50],
+	["dl", 25],
+	["max", 50],
+])("dashboard cards apply the configured quota mode %s", async (mode, percent) => {
+	vi.stubGlobal(
+		"fetch",
+		createTransport(
+			true,
+			false,
+			false,
+			[
+				{
+					...quotaNode,
+					traffic_calc_type: mode,
+					last_updated: 1,
+					timestamp: 1,
+				},
+				{
+					...quotaNode,
+					id: "unlimited",
+					name: "Unlimited",
+					traffic_limit: "0",
+				},
+			],
+			true,
+		),
+	);
+	mount(<QuotaCards />);
+	const bars = await screen.findAllByRole("progressbar", {
+		name: "trafficQuota.label",
+	});
+	expect(bars.map((bar) => bar.getAttribute("aria-valuenow"))).toEqual([
+		String(percent),
+		String(percent),
+	]);
+});
+
+test("live quota uses monthly counters and reports overage above a full bar", async () => {
+	const fetcher = createTransport(true, false, false, [quotaNode], true);
+	vi.stubGlobal("fetch", fetcher);
+	mount(<QuotaCards />);
+	const bars = await screen.findAllByRole("progressbar", {
+		name: "trafficQuota.label",
+	});
+	act(() =>
+		TestSocket.connections[0].onmessage?.({
+			data: JSON.stringify({
+				type: "batchUpdate",
+				updates: [
+					{
+						serverId: node.id,
+						samples: [{ ts: now + 1, data: { net_tx_monthly: 1024 ** 3 } }],
+					},
+				],
+			}),
+		}),
+	);
+	await waitFor(
+		() =>
+			expect(bars[0].getAttribute("aria-valuetext")).toBe(
+				"1.25 GiB / 1.00 GiB (125.00%)",
+			),
+		{ timeout: 2000 },
+	);
+	expect(bars[0].getAttribute("aria-valuenow")).toBe("100");
+	expect(fetcher.mock.calls).toHaveLength(2);
 });
