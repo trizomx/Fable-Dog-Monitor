@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { useNavigate, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import ServerCard from "@/components/ServerCard";
 import ServerCardInline from "@/components/ServerCardInline";
+import ServerDetailOnlineHistory from "@/components/ServerDetailOnlineHistory";
 import ServerDetailOverview from "@/components/ServerDetailOverview";
 import TrafficBar from "@/components/TrafficBar";
 import { StatusProvider } from "@/context/status-provider";
@@ -147,6 +155,47 @@ afterEach(() => {
 		configurable: true,
 		value: undefined,
 	});
+});
+
+test.each([
+	false,
+	true,
+])("online history honors the selected range with login=%s", async (loggedIn) => {
+	const transport = createTransport(true, false, loggedIn);
+	const requestedDays: string[] = [];
+	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		if (url.pathname !== "/api/server/online-history")
+			return transport(input, init);
+		expect(url.searchParams.get("id")).toBe(node.id);
+		const days = url.searchParams.get("days") ?? "";
+		requestedDays.push(days);
+		return Response.json({
+			server_id: node.id,
+			days: Number(days),
+			max_days: 30,
+			timezone: "UTC",
+			window_start: "2026-12-06T00:00:00.000Z",
+			window_end: "2026-12-06T01:00:00.000Z",
+			total_online_seconds: 0,
+			online_rate: 0,
+			currently_online: false,
+			periods: [],
+			daily: days === "30" ? [] : [{ date: "2026-12-06", online_seconds: 0 }],
+		});
+	});
+	mount(
+		<ServerDetailOnlineHistory server_id={node.id} />,
+		`/server/${node.id}`,
+	);
+	await screen.findByText("serverOnlineHistory.onlineRate");
+	const month = screen.getByText("serverOnlineHistory.days30");
+	expect(month.parentElement?.getAttribute("aria-disabled")).toBe(
+		String(!loggedIn),
+	);
+	await act(async () => fireEvent.click(month));
+	if (loggedIn) await screen.findByText("serverOnlineHistory.noData");
+	expect(requestedDays).toEqual(loggedIn ? ["1", "30"] : ["1"]);
 });
 
 test.each([

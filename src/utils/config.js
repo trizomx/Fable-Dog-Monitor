@@ -23,6 +23,7 @@ export const DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE = 500;
 // 最新上报回放缓存：Worker isolate 与 Durable Object 使用同一组保留时长/容量。
 export const LATEST_REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
 export const LATEST_REPORT_CACHE_MAX_SERVERS = 1000;
+export const SERVER_ONLINE_WINDOW_MS = 5 * 60 * 1000;
 
 // /update 上报后的实时广播批处理参数；资源告警无前端订阅时使用较长窗口降低 DO 请求。
 export const UPDATE_REALTIME_BATCH_WINDOW_MS = 5 * 1000;

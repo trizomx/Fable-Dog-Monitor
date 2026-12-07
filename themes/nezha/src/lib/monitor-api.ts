@@ -1,5 +1,6 @@
 import { ApiError, requestJson } from "./http";
 import { safeLocalStorage } from "./storage";
+import type { OnlineHistoryData } from "@/types/nezha-api";
 
 const base = new URL(
 	document
@@ -109,6 +110,17 @@ export async function fetchNodes(
 		};
 	}
 	return read<NodeSnapshot>("/api/servers", signal);
+}
+
+export function fetchServerOnlineHistory(
+	id: string,
+	days: number,
+	signal?: AbortSignal,
+) {
+	return read<OnlineHistoryData>(
+		`/api/server/online-history?${new URLSearchParams({ id, days: String(days) })}`,
+		signal,
+	);
 }
 
 export type HistoryPeriod = "realtime" | "1d" | "7d" | "30d";

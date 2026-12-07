@@ -1,9 +1,10 @@
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from '../middleware/auth.js';
 import { getDashboardLatencyHistory, getLatestMetrics, getLatestMetricsForAllServers } from '../database/schema.js';
+import { getOnlineHistory } from '../database/onlineHistory.js';
 import { getAllServers, getServerDetail } from '../utils/cache.js';
 import { mergeMetricsIntoServer, coerceNumericMetricFields } from '../utils/metrics.js';
 import { normalizeLongHistoryPoints } from '../utils/settings.js';
-import { createSuccessResponse, createBadRequestResponse, createNotFoundResponse } from '../utils/errors.js';
+import { createSuccessResponse, createBadRequestResponse, createNotFoundResponse, createUnauthorizedResponse, createErrorResponse } from '../utils/errors.js';
 import {
   cacheLatestReportUpdate,
   getLatestReportSampleTimestamp,
@@ -13,7 +14,8 @@ import { markFrontendRealtimeActive } from '../utils/realtimeBroadcastGate.js';
 import {
   DASHBOARD_LATENCY_WINDOW_HOURS,
   DASHBOARD_LATENCY_WINDOW_POINTS,
-  DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE
+  DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE,
+  SERVER_ONLINE_WINDOW_MS
 } from '../utils/config.js';
 
 const PROBE_FIELDS = ['ct', 'cu', 'cm', 'bd', 'node_1', 'node_2', 'node_3', 'node_4'];
@@ -209,6 +211,34 @@ export async function handleServerAPI(request, env, sys) {
   return createSuccessResponse(omitNullLossProbeFields(withoutPrivateServerFields(server)));
 }
 
+export async function handleServerOnlineHistoryAPI(request, env, sys) {
+  const { searchParams } = new URL(request.url);
+  const id = searchParams.get('id');
+  const days = Number(searchParams.get('days') ?? 1);
+  if (!id) return createBadRequestResponse('Missing ID');
+  if (![1, 7, 30].includes(days)) return createBadRequestResponse('Invalid days parameter');
+
+  const isLoggedIn = await checkAuth(request, env, sys);
+  const canViewPrivate = isLoggedIn || hasAppPasswordAccess(request, sys);
+  if (sys.is_public !== 'true' && !canViewPrivate) return simpleAuthResponse();
+
+  const server = await getServerDetail(env.DB, id, canViewPrivate);
+  if (!server) return createNotFoundResponse('Server not found');
+  if ((days > 1 && !canViewPrivate) || (days === 30 && !isLoggedIn)) {
+    return createUnauthorizedResponse();
+  }
+
+  try {
+    const { latestReportUpdates } = await getRealtimeStateForServers(env, [id]);
+    const timestamps = latestReportUpdates.flatMap(update => update.samples.map(sample => Number(sample.ts)));
+    return createSuccessResponse(await getOnlineHistory(env.DB, server, days, Date.now(), timestamps), {
+      'Cache-Control': 'private, no-store'
+    });
+  } catch (error) {
+    return createErrorResponse(error);
+  }
+}
+
 export async function handleServersAPI(request, env, sys) {
   const isLoggedIn = await checkAuth(request, env, sys);
   const canViewPrivate = isLoggedIn || hasAppPasswordAccess(request, sys);
@@ -242,7 +272,7 @@ export async function handleServersAPI(request, env, sys) {
     let isOnline = false;
     
     if (latestMetrics) {
-      isOnline = (now - latestMetrics.timestamp) < 300000;
+      isOnline = (now - latestMetrics.timestamp) < SERVER_ONLINE_WINDOW_MS;
       mergeMetricsIntoServer(server, latestMetrics);
     }
     normalizePublicIpFields(server);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useParams } from "react-router-dom";
+import OnlineHistorySkeleton from "@/components/loading/OnlineHistorySkeleton";
 import { ServerDetailChartLoading } from "@/components/loading/ServerDetailLoading";
 import NetworkChartLoading from "@/components/NetworkChartLoading";
 import RetryableLazy from "@/components/RetryableLazy";
@@ -17,13 +18,16 @@ const loadNetworkChart = () =>
 		default: module.NetworkChart,
 	}));
 
+const loadOnlineHistory = () =>
+	import("@/components/ServerDetailOnlineHistory");
+
 export default function ServerDetail() {
 	const { t } = useTranslation();
 	useEffect(() => {
 		window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 	}, []);
 
-	const tabs = ["Detail", "Network"];
+	const tabs = ["Detail", "Network", "Online"];
 	const [currentTab, setCurrentTab] = useState(tabs[0]);
 
 	const { id: server_id } = useParams();
@@ -70,7 +74,15 @@ export default function ServerDetail() {
 					title={t("error.chartFailed")}
 				/>
 			)}
-
+			{currentTab === tabs[2] && (
+				<RetryableLazy
+					load={loadOnlineHistory}
+					componentProps={{ server_id }}
+					fallback={<OnlineHistorySkeleton />}
+					resetKey={server_id}
+					title={t("error.chartFailed")}
+				/>
+			)}
 		</div>
 	);
 }
