@@ -283,7 +283,7 @@ test('cold settings failures still use defaults without repeated reads and recov
   assert.equal(db.stats.writes, 0);
 });
 
-test('cron keeps weekly rotation skip and does not force refresh without a DO binding', async t => {
+test('minute cron continues on Sunday and does not force refresh without a DO binding', async t => {
   setup(t);
   const db = makeDb(makeSettings({ tg_notify: '0', tg_bot_token: '' }));
   await worker.scheduled({ cron: '*/1 * * * *' }, { DB: db }, {});
@@ -292,7 +292,7 @@ test('cron keeps weekly rotation skip and does not force refresh without a DO bi
   clearAllCaches();
   t.mock.timers.setTime(Date.UTC(2026, 9, 25, 0, 2));
   await worker.scheduled({ cron: '*/1 * * * *' }, { DB: db }, {});
-  assert.equal(db.stats.settings, 1);
+  assert.equal(db.stats.settings, 2, 'daily pruning does not pause the minute cron');
 });
 
 test('offline queries exclude disabled nodes and preserve trigger/recovery deduplication', async t => {

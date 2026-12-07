@@ -114,6 +114,8 @@ Go Agent 的完整更新记录见 [cfsm-agent releases](https://github.com/huila
 
 ## 快速部署
 
+在 Cloudflare 安装这个 fork，请参考 [Fable-Dog-Monitor 安装教程](INSTALL-CLOUDFLARE.md)。
+
 ### 前置要求
 
 - Cloudflare 账户
@@ -158,7 +160,7 @@ Go Agent 的完整更新记录见 [cfsm-agent releases](https://github.com/huila
 
 ### 方式三：一键部署
 
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/huilang-me/CF-Server-Monitor)
+[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Ftrizomx%2FFable-Dog-Monitor)
 
 部署时请确认：
 

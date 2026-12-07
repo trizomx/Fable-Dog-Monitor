@@ -1,0 +1,59 @@
+name: Build Nezha theme
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'themes/nezha/**'
+      - '.github/workflows/build-nezha-theme.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-nezha-theme-dist
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: themes/nezha/package.json
+      - run: pnpm --dir themes/nezha install --frozen-lockfile
+      - run: pnpm --dir themes/nezha test
+      - run: pnpm --dir themes/nezha run build
+      - name: Apply optional static-hosting settings
+        run: node themes/nezha/prepare-static.mjs
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          TITLE: ${{ secrets.TITLE }}
+          BACKGROUND_IMAGE: ${{ secrets.BACKGROUND_IMAGE }}
+          CSP_API: ${{ secrets.CSP_API }}
+          CSP_STATIC: ${{ secrets.CSP_STATIC }}
+      - name: Append the theme build to dist
+        run: |
+          build_dir=$(mktemp -d)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code --heads origin dist > /dev/null; then
+            git fetch origin refs/heads/dist:refs/remotes/origin/dist
+            git worktree add -b dist "$build_dir" origin/dist
+          else
+            git worktree add --detach "$build_dir" HEAD
+            git -C "$build_dir" switch --orphan dist
+          fi
+          git -C "$build_dir" rm -r -q --ignore-unmatch -- .
+          cp -a themes/nezha/dist/. "$build_dir"/
+          git -C "$build_dir" add -A
+          if git -C "$build_dir" diff --cached --quiet; then
+            exit 0
+          fi
+          git log -1 --format=%B HEAD | git -C "$build_dir" commit -F -
+          git -C "$build_dir" push origin HEAD:refs/heads/dist

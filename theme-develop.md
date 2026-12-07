@@ -472,7 +472,7 @@ Headers: (按需) Authorization, X-Turnstile-Token/Verified
 **参数**：
 
 - `id`（必填）：服务器 UUID
-- `hours`（可选，默认 24）：查询时长，可选 `0.167`、`0.5`、`1`、`6`、`12`、`24`、`48`、`96`、`168`，最大 168（7 天）
+- `hours`（可选，默认 24）：查询时长，可选 `0.167`、`0.5`、`1`、`6`、`12`、`24`、`48`、`96`、`168`、`720`（30 天）
 
 **Response**
 
@@ -513,7 +513,7 @@ Headers: (按需) Authorization, X-Turnstile-Token/Verified
 
 **注意**：
 
-- 未登录用户 `hours > 24` 时返回 `401`
+- 访客可查询 24 小时。720 小时只接受有效登录会话，App 口令可查询的最大范围为 168 小时。
 - 服务端按后台 `long_history_points` 配置返回采样点，默认 120 个点
 - 历史行有磁盘 IO 数据时以 `disk` 对象返回；缺失时不应展示磁盘 IO 图表
 - 数据库字段缺失且需要升级时可能返回 `409 { "message": "databaseUpgradeRequired" }`

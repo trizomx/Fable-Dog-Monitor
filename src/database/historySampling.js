@@ -1,4 +1,5 @@
 const SPARSE_HISTORY_MIN_HOURS = 1;
+export const MAX_HISTORY_HOURS = 30 * 24;
 
 export function shouldUseSparseHistorySampling(queryHours) {
   return queryHours > SPARSE_HISTORY_MIN_HOURS;

@@ -1,4 +1,5 @@
-import { initDatabase, weeklyCleanup, getMetricsHistory, clearHistory } from './database/schema.js';
+import { initDatabase, pruneHistory, getMetricsHistory, clearHistory } from './database/schema.js';
+import { MAX_HISTORY_HOURS } from './database/historySampling.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
 import { handleAdminAPI } from './handlers/admin.js';
@@ -104,7 +105,7 @@ async function isTurnstileVerified(request, env, sys) {
 async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
   if (!id) return createBadRequestResponse('Missing ID');
 
-  const ALLOWED_HOURS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168];
+  const ALLOWED_HOURS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168, MAX_HISTORY_HOURS];
   if (!ALLOWED_HOURS.includes(hours)) {
     return createBadRequestResponse('Invalid hours parameter');
   }
@@ -120,15 +121,14 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     return simpleAuthResponse();
   }
   
-  if (hours > 24 && !canViewPrivate) {
+  if ((hours > 24 && !canViewPrivate) || (hours === MAX_HISTORY_HOURS && !isLoggedIn)) {
     return createUnauthorizedResponse();
   }
   
   const server = await getServerDetail(env.DB, id, canViewPrivate);
   if (!server) return createNotFoundResponse();
   
-  // 最多查询7天数据
-  const clampedHours = Math.min(hours, 168);
+  const clampedHours = hours;
   const cacheDuration = getCacheDuration(clampedHours);
   const longHistoryPoints = clampedHours > 1
     ? Number(normalizeLongHistoryPoints(sys.long_history_points))
@@ -469,38 +469,28 @@ export default {
     debug(`[Cron] 定时任务触发: ${cron}`);
 
     const now = new Date();
-    const day = now.getUTCDay();
     const hour = now.getUTCHours();
     const minute = now.getUTCMinutes();
     
     if (cron === '*/1 * * * *') {
-      if (day === 0 && hour === 0 && minute < 5) {
-        debug('[Cron] 每周日0:00-0:05表轮换期间，跳过离线节点检测');
-      } else {
-        // 两项检测共用本轮设置，避免偶数分钟再次强制刷新。
-        const siteSettings = await loadSiteSettings(env.DB, {
-          forceRefresh: !!env.METRICS_BROADCASTER && minute % 2 === 0
-        });
-        debug('[Cron] 开始执行离线节点检测');
-        await checkOfflineNodes(env.DB, { siteSettings });
-        debug('[Cron] 离线节点检测完成');
-        debug('[Cron] 开始执行资源负载告警检测');
-        await checkResourceAlerts(env, { siteSettings });
-        debug('[Cron] 资源负载告警检测完成');
-      }
+      const siteSettings = await loadSiteSettings(env.DB, {
+        forceRefresh: !!env.METRICS_BROADCASTER && minute % 2 === 0
+      });
+      await checkOfflineNodes(env.DB, { siteSettings });
+      await checkResourceAlerts(env, { siteSettings });
     } else if (cron === '0 * * * *') {
-      if (day === 0 && hour === 0) {
-        debug('[Cron] 开始执行每周数据清理任务（表轮换）');
-        await weeklyCleanup(env.DB);
-        debug('[Cron] 每周数据清理任务完成');
+      if (hour === 0) {
+        try {
+          await pruneHistory(env.DB, now.getTime());
+        } catch (error) {
+          console.error('[Cron] 历史数据清理失败:', error);
+        }
       }
       debug('[Cron] 检查是否到达服务器到期检测时间');
       await checkExpiringServers(env.DB, { scheduled: true, now: now.getTime() });
     }else if(env.DEBUG == 1){
       if (cron === '0 0 * * 0') {
-        debug('[Cron DEBUG] 开始执行每周数据清理任务（表轮换）');
-        await weeklyCleanup(env.DB);
-        debug('[Cron DEBUG] 每周数据清理任务完成');
+        await pruneHistory(env.DB, now.getTime());
       } else if (cron === '0 12 * * *') {
         debug('[Cron DEBUG] 开始执行服务器到期检测');
         await checkExpiringServers(env.DB);

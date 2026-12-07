@@ -5,6 +5,7 @@ import { ensureServerOptimization, buildHistoryId, getServerHistoryInfo, getHist
 import { addHistoryColumns } from './updateDatabase.js';
 import {
   buildSparseHistoryQuery,
+  MAX_HISTORY_HOURS,
   shouldUseSparseHistorySampling
 } from './historySampling.js';
 import {
@@ -178,7 +179,7 @@ export async function getMetricsHistory(
 ) {
   const now = Date.now();
   const cacheDuration = getCacheDuration(hours);
-  const queryHours = Math.min(hours, 168);
+  const queryHours = Math.min(hours, MAX_HISTORY_HOURS);
   const configuredLongHistoryPoints = queryHours > 1
     ? Number(normalizeLongHistoryPoints(longHistoryPoints))
     : null;
@@ -549,37 +550,19 @@ export async function getDashboardLatencyHistory(db, servers, options = {}) {
 }
 
 
-export async function weeklyCleanup(db) {
-  try {
-    debug('[Cleanup] 开始执行表轮换操作...');
-    
-    // 1. 删除旧的 metrics_history_old 表（如果存在）
-    await db.prepare(`DROP TABLE IF EXISTS metrics_history_old`).run();
-    debug('[Cleanup] 已删除旧的 metrics_history_old 表');
-    
-    // 2. 将 metrics_history 重命名为 metrics_history_old
-    const currentTable = await db.prepare(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history'`
-    ).first();
-    
-    if (currentTable) {
-      await db.prepare(`ALTER TABLE metrics_history RENAME TO metrics_history_old`).run();
-      debug('[Cleanup] 已将 metrics_history 重命名为 metrics_history_old');
-    }
-  
-    // 3. 重新初始化数据库以创建新的 metrics_history 表
-    dbInitialized = false;
-    await initDatabase(db);
-
-    debug('[Cleanup] 已创建新的 metrics_history 表');
-    
-    return {
-      success: true,
-      message: '表轮换成功'
-    };
-  } catch (e) {
-    console.error('[Cleanup] 表轮换失败:', e);
-    return { success: false, error: e.message };
+export async function pruneHistory(db, now = Date.now()) {
+  await initDatabase(db);
+  const cutoff = now - MAX_HISTORY_HOURS * 3_600_000;
+  const { results: partitions } = await db.prepare(
+    'SELECT DISTINCT history_partition_id FROM servers WHERE history_partition_id > 0'
+  ).all();
+  const removeExpired = db.prepare('DELETE FROM metrics_history WHERE id >= ? AND id < ?');
+  for (let offset = 0; offset < partitions.length; offset += 20) {
+    const statements = partitions.slice(offset, offset + 20).map(({ history_partition_id }) => {
+      const { startId, endId } = getHistoryIdRange(history_partition_id, null, cutoff);
+      return removeExpired.bind(startId, endId);
+    });
+    await db.batch(statements);
   }
 }
 

@@ -233,3 +233,53 @@ test('D1-compatible SQLite samples 6 hours without scanning the history table', 
     await miniflare.dispose();
   }
 });
+
+test('30-day queries require a login and cross weekly boundaries in the same table', async () => {
+  const { default: worker } = await import('../src/index.js');
+  const { initDatabase, pruneHistory } = await import('../src/database/schema.js');
+  const { buildHistoryId } = await import('../src/database/indexOptimization.js');
+  const { generateToken, AUTH_COOKIE_NAME } = await import('../src/middleware/auth.js');
+  const { saveSiteOptions, loadSiteSettings } = await import('../src/utils/settings.js');
+  const miniflare = new Miniflare({
+    modules: true,
+    script: 'export default { fetch() { return new Response("OK"); } }',
+    d1Databases: { DB: '30-day-history-test' }
+  });
+
+  try {
+    const db = await miniflare.getD1Database('DB');
+    const env = { DB: db, API_SECRET: 'integration-only-agent-credential' };
+    const id = '42699e81-0b48-4061-9d58-dd78ef751c13';
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const day = 86_400_000;
+    await initDatabase(db);
+    await saveSiteOptions(db, { is_public: 'true', app_password: 'integration-app-pass' });
+    await db.prepare('INSERT INTO servers (id,name,history_partition_id,timestamp) VALUES (?,?,?,?)')
+      .bind(id, 'Test node', 15, now - 35 * day).run();
+
+    const samples = [now - 31 * day, now - 27 * day, now - 13 * day, now - 5000];
+    await db.batch(samples.map((timestamp, index) => db.prepare(
+      'INSERT INTO metrics_history (id, server_id, timestamp, cpu, processes, tcp_conn) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(buildHistoryId(15, timestamp), id, timestamp, index, 81, 24)));
+
+    const getHistory = (hours, headers) => worker.fetch(new Request(
+      `https://test.example/api/history/all?id=${id}&hours=${hours}`, { headers }
+    ), env, {});
+    assert.equal((await getHistory(720)).status, 401);
+    assert.equal((await getHistory(720, { 'X-App-Password': 'integration-app-pass' })).status, 401);
+    assert.equal((await getHistory(24)).status, 200);
+    const token = await generateToken(env, await loadSiteSettings(db));
+    const history = await getHistory(720, { Cookie: `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}` });
+    assert.equal(history.status, 200);
+    const rows = await history.json();
+    assert.deepEqual(rows.map(({ timestamp }) => timestamp), samples.slice(1));
+    assert.equal(rows[0].processes, 81);
+
+    await pruneHistory(db, now);
+    await pruneHistory(db, now); // retrying the scheduled task is harmless
+    const { results } = await db.prepare('SELECT timestamp FROM metrics_history ORDER BY id').all();
+    assert.deepEqual(results.map(({ timestamp }) => timestamp), samples.slice(1));
+  } finally {
+    await miniflare.dispose();
+  }
+});

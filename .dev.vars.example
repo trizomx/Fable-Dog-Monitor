@@ -1,0 +1,2 @@
+# Generate a new value with: openssl rand -hex 32
+API_SECRET=

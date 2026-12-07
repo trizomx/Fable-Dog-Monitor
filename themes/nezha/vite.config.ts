@@ -1,0 +1,31 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+const revision = readFileSync(
+	new URL("./.upstream-revision", import.meta.url),
+	"utf8",
+).trim();
+export default defineConfig({
+	base: "./",
+	publicDir: false,
+	plugins: [react()],
+	define: {
+		"import.meta.env.VITE_GIT_HASH": JSON.stringify(revision.slice(0, 7)),
+	},
+	resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+	server: {
+		proxy: process.env.MONITOR_URL
+			? {
+					"/api/ws": {
+						target: process.env.MONITOR_URL,
+						ws: true,
+						changeOrigin: true,
+					},
+					"/api": { target: process.env.MONITOR_URL, changeOrigin: true },
+					"/flags": { target: process.env.MONITOR_URL, changeOrigin: true },
+				}
+			: undefined,
+	},
+});

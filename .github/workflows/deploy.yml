@@ -50,14 +50,14 @@ jobs:
       - name: 📝 Create wrangler.toml
         run: |
           cat > wrangler.toml << 'WEOF'
-          name = "server-monitor-pro"
+          name = "fable-dog-monitor"
           main = "src/index.js"
           compatibility_date = "2024-12-01"
           compatibility_flags = ["nodejs_compat"]
 
           # 定时任务配置（UTC）
           # - 每分钟：执行离线节点检测
-          # - 每小时：合并执行其他定时任务（每月1号数据清理、每月8号清理旧表、每天12点服务器到期检测）
+          # - 每小时：检查服务器到期；UTC 00:00 清理 30 天前的历史
           [triggers]
           crons = ["*/1 * * * *", "0 * * * *"]
 
@@ -67,7 +67,7 @@ jobs:
 
           [[d1_databases]]
           binding = "DB"
-          database_name = "server-monitor-db"
+          database_name = "fable-dog-monitor-db"
           database_id = "D1_PLACEHOLDER"
 
           # Durable Objects：实时指标广播中心
