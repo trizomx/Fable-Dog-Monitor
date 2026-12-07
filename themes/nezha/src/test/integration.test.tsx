@@ -161,7 +161,11 @@ test.each([
 		/>,
 	);
 	act(() => vi.advanceTimersByTime(3000));
-	expect(screen.getByText(text)).toBeTruthy();
+	expect(screen.getByText("0.00%").style.opacity).toBe("0");
+	act(() => vi.advanceTimersByTime(499));
+	expect(screen.queryByText(text)).toBeNull();
+	act(() => vi.advanceTimersByTime(1));
+	expect(screen.getByText(text).style.opacity).toBe("1");
 });
 
 describe.each([

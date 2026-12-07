@@ -302,7 +302,10 @@ function Overview({ loading }: { loading: boolean }) {
 
 	return (
 		<section className="mt-5 flex flex-col md:mt-7 header-timer">
-			<p className="text-base font-semibold">{t("overview")}</p>
+			<p className="text-base font-semibold">
+				<span aria-hidden="true">👋 </span>
+				{t("overview")}
+			</p>
 			<div className="flex items-center gap-1">
 				<p className="text-sm font-medium opacity-50">{t("whereTheTimeIs")}</p>
 				{mounted ? (

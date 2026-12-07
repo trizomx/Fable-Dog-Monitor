@@ -5,6 +5,8 @@ import { formatBytes } from "@/lib/format";
 import type { TrafficQuota } from "@/types/nezha-api";
 
 const dayMs = 86_400_000;
+const summaryIntervalMs = 3000;
+const summaryFadeMs = 500;
 
 function daysUntilReset(now: number, day?: number) {
 	if (day === undefined || !Number.isInteger(day) || day < 1 || day > 31)
@@ -28,12 +30,29 @@ function daysUntilReset(now: number, day?: number) {
 export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 	const { t } = useTranslation();
 	const [summaryIndex, setSummaryIndex] = useState(0);
+	const [summaryFading, setSummaryFading] = useState(false);
 	useEffect(() => {
-		const timer = window.setInterval(
-			() => setSummaryIndex((index) => (index + 1) % 3),
-			3000,
+		const reducedMotion = window.matchMedia?.(
+			"(prefers-reduced-motion: reduce)",
 		);
-		return () => window.clearInterval(timer);
+		let fadeTimer: number | undefined;
+		const showNextSummary = () => {
+			setSummaryIndex((index) => (index + 1) % 3);
+			setSummaryFading(false);
+		};
+		const timer = window.setInterval(() => {
+			window.clearTimeout(fadeTimer);
+			if (reducedMotion?.matches) {
+				showNextSummary();
+				return;
+			}
+			setSummaryFading(true);
+			fadeTimer = window.setTimeout(showNextSummary, summaryFadeMs);
+		}, summaryIntervalMs);
+		return () => {
+			window.clearInterval(timer);
+			window.clearTimeout(fadeTimer);
+		};
 	}, []);
 
 	const used = quota.used === undefined ? undefined : Math.max(0, quota.used);
@@ -56,7 +75,15 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 					<span className="sr-only">{t("trafficQuota.label")} </span>
 					{amounts}
 				</span>
-				<span className="text-muted-foreground">{summary[summaryIndex]}</span>
+				<span
+					className="text-muted-foreground transition-opacity motion-reduce:transition-none"
+					style={{
+						opacity: summaryFading ? 0 : 1,
+						transitionDuration: `${summaryFadeMs}ms`,
+					}}
+				>
+					{summary[summaryIndex]}
+				</span>
 			</div>
 			<Progress
 				className="h-1.5"
