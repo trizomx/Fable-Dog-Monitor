@@ -3,11 +3,6 @@
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   1. Google Fonts Import
-   -------------------------------------------------------------------------- */
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
-/* --------------------------------------------------------------------------
    2. CSS Variables (Design Tokens)
    -------------------------------------------------------------------------- */
 @property --ring-value {
@@ -59,7 +54,7 @@
     --color-active: #fff;
 
     /* Typography */
-    --terminal-font: 'JetBrains Mono', 'Courier New', monospace;
+    --terminal-font: 'JetBrains Mono Variable', 'JetBrains Mono', 'Courier New', monospace;
 }
 
 /* --------------------------------------------------------------------------
@@ -4010,7 +4005,7 @@ body.server-row-drag-active * {
     border-radius: 4px;
     text-decoration: none;
     color: var(--accent-cyan);
-    font-family: 'JetBrains Mono', 'Courier New', monospace;
+    font-family: var(--terminal-font);
     font-size: 13px;
     transition: border-color 0.2s, background 0.2s;
 }
