@@ -2,6 +2,7 @@ import {
 	createContext,
 	type ReactNode,
 	useContext,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -12,6 +13,7 @@ import { BackendErrorState } from "@/features/servers/server-states";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 import {
+	accessExpired,
 	adminUrl,
 	fetchConfig,
 	type SiteConfig,
@@ -143,18 +145,83 @@ export function SiteConfigGate({ children }: { children: ReactNode }) {
 	const { i18n } = useTranslation();
 	const { setTheme } = useTheme();
 
+	const needsChallenge = useRef(false);
+	const session = useRef(0);
+	const onVerified = useCallback((next: SiteConfig) => {
+		needsChallenge.current = false;
+		setConfig({ ...next, historySession: session.current });
+	}, []);
+
 	useEffect(() => {
-		const abort = new AbortController();
-		void fetchConfig(abort.signal)
-			.then(setConfig)
-			.catch((cause: Error) => {
-				if (!abort.signal.aborted) setError(cause);
-			});
-		const expire = () =>
+		let pending: AbortController | undefined;
+		let loaded = false;
+		const refresh = (identityChanged = false) => {
+			if (identityChanged) {
+				pending?.abort();
+				session.current++;
+				setConfig(null);
+			} else if (pending || needsChallenge.current) return;
+			const abort = new AbortController();
+			pending = abort;
+			void fetchConfig(abort.signal)
+				.then((next) => {
+					if (abort.signal.aborted) return;
+					loaded = true;
+					needsChallenge.current = next.turnstile_enabled && !next.verified;
+					setError(null);
+					setConfig({ ...next, historySession: session.current });
+				})
+				.catch((cause: Error) => {
+					if (abort.signal.aborted) return;
+					if (!loaded || identityChanged) setError(cause);
+					else
+						setConfig(
+							(current) => current && { ...current, plugins: undefined },
+						);
+				})
+				.finally(() => {
+					if (pending === abort) pending = undefined;
+				});
+		};
+		const visible = () => {
+			if (!document.hidden) refresh();
+		};
+		const revoke = (event: Event) => {
+			// A 401 can also mean a public visitor asked for a private node.
+			// Do not remount/refetch that same failed URL in a loop.
+			pending?.abort();
+			const pluginOnly = (event as CustomEvent).detail === "plugin";
+			setConfig(
+				(current) =>
+					current &&
+					(pluginOnly
+						? { ...current, plugins: undefined }
+						: { ...current, authorization: false }),
+			);
+		};
+		const storage = (e: StorageEvent) => {
+			if (e.key === null || e.key === "jwt_token") refresh(true);
+		};
+		const expire = () => {
+			pending?.abort();
+			needsChallenge.current = true;
 			setConfig((current) => current && { ...current, verified: false });
+		};
+		// The admin can toggle the plugin in another tab (or on another device).
+		const timer = window.setInterval(visible, 60_000);
+		window.addEventListener("focus", visible);
+		document.addEventListener("visibilitychange", visible);
+		window.addEventListener("storage", storage);
+		window.addEventListener(accessExpired, revoke);
 		window.addEventListener(verificationExpired, expire);
+		refresh();
 		return () => {
-			abort.abort();
+			pending?.abort();
+			window.clearInterval(timer);
+			window.removeEventListener("focus", visible);
+			document.removeEventListener("visibilitychange", visible);
+			window.removeEventListener("storage", storage);
+			window.removeEventListener(accessExpired, revoke);
 			window.removeEventListener(verificationExpired, expire);
 		};
 	}, []);
@@ -189,7 +256,7 @@ export function SiteConfigGate({ children }: { children: ReactNode }) {
 	if (error) return <BackendErrorState error={error} />;
 	if (!config || !canShowSite) return null;
 	if (config.turnstile_enabled && !config.verified)
-		return <Challenge config={config} onVerified={setConfig} />;
+		return <Challenge config={config} onVerified={onVerified} />;
 
 	return (
 		<ConfigContext.Provider value={config}>{children}</ConfigContext.Provider>

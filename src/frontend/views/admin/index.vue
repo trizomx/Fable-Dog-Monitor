@@ -597,7 +597,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onScopeDispose, watch, nextTick, inject } from 'vue'
+import { ref, computed, onBeforeMount, onMounted, onUnmounted, onScopeDispose, watch, nextTick, inject } from 'vue'
 import { startAuthentication, WebAuthnAbortService } from '@simplewebauthn/browser'
 import { useRoute, useRouter } from 'vue-router'
 import '../../styles/admin-nezha.css'
@@ -2643,7 +2643,15 @@ watch(() => route.query.apiIndex, async (value) => {
   }
 })
 
+onBeforeMount(() => {
+  document.documentElement.classList.add('nz-admin-route')
+})
+
 onMounted(() => {
   initAdmin()
+})
+
+onUnmounted(() => {
+  document.documentElement.classList.remove('nz-admin-route')
 })
 </script>

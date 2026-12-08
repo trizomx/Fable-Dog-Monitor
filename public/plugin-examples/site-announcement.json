@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "site-maintenance-notice",
+  "name": "站点维护公告",
+  "developer": "Fable Dog Monitor",
+  "version": "0.1.0",
+  "description": "在监控首页显示维护公告。可在导入前用文本编辑器修改公告内容与级别。",
+  "type": "site_announcement",
+  "config": {
+    "level": "warning",
+    "message": "示例：本周六 02:00–03:00 进行例行维护，期间监控数据可能暂时中断。"
+  }
+}

@@ -8,8 +8,10 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { useNavigate, MemoryRouter } from "react-router-dom";
+import { Routes, Route, useNavigate, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { NetworkChart as ProbeNetworkChart } from "@/components/NetworkChart";
+import ServerDetail from "@/pages/ServerDetail";
 import ServerCard from "@/components/ServerCard";
 import ServerCardInline from "@/components/ServerCardInline";
 import ServerDetailChart from "@/components/ServerDetailChart";
@@ -114,6 +116,13 @@ function createTransport(
 			return Response.json({
 				is_public: isPublic,
 				authorization: loggedIn,
+				plugins: {
+					advanced_history: {
+						enabled: true,
+						online_history_days: [1, 7, 30],
+						metric_history_max_hours: 720,
+					},
+				},
 				turnstile_enabled: challenge,
 				turnstile_site_key: "test-key",
 				verified,
@@ -194,12 +203,12 @@ test.each([
 		`/server/${node.id}`,
 	);
 	await screen.findByText("serverOnlineHistory.onlineRate");
-	const month = screen.getByText("serverOnlineHistory.days30");
-	expect(month.parentElement?.getAttribute("aria-disabled")).toBe(
-		String(!loggedIn),
-	);
-	await act(async () => fireEvent.click(month));
-	if (loggedIn) await screen.findByText("serverOnlineHistory.noData");
+	const month = screen.queryByText("serverOnlineHistory.days30");
+	if (loggedIn) {
+		expect(month).not.toBeNull();
+		await act(async () => fireEvent.click(month!));
+		await screen.findByText("serverOnlineHistory.noData");
+	} else expect(month).toBeNull();
 	expect(requestedDays).toEqual(loggedIn ? ["1", "30"] : ["1"]);
 });
 
@@ -350,6 +359,7 @@ test("hiding the page closes its socket and showing it refreshes the snapshot on
 	expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
 		"/api/config",
 		"/api/servers",
+		"/api/config",
 		"/api/servers",
 	]);
 });
@@ -710,4 +720,153 @@ test("live quota uses monthly counters and reports overage above a full bar", as
 	);
 	expect(bars[0].getAttribute("aria-valuenow")).toBe("100");
 	expect(fetcher.mock.calls).toHaveLength(2);
+});
+
+function pluginTransport() {
+	const transport = createTransport(true, false, true);
+	const state: { enabled?: boolean; loggedIn: boolean } = {
+		enabled: true,
+		loggedIn: true,
+	};
+	const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		if (url.pathname === "/api/config")
+			return Response.json({
+				authorization: state.loggedIn,
+				is_public: true,
+				...(state.enabled === undefined
+					? {}
+					: {
+							plugins: {
+								advanced_history: {
+									enabled: state.enabled,
+									online_history_days: state.enabled ? [1, 7, 30] : [],
+									metric_history_max_hours: state.enabled ? 720 : 168,
+								},
+							},
+						}),
+			});
+		if (url.pathname === "/api/server/online-history")
+			return Response.json({ error: "read failed" }, { status: 500 });
+		return transport(input, init);
+	});
+	return { state, fetcher };
+}
+
+test.each([
+	false,
+	undefined,
+])("disabled/older Worker (%s) retains ordinary history without exposing or fetching advanced data", async (enabled) => {
+	const { state, fetcher } = pluginTransport();
+	state.enabled = enabled;
+	vi.stubGlobal("fetch", fetcher);
+	mount(
+		<Routes>
+			<Route path="/server/:id" element={<ServerDetail />} />
+		</Routes>,
+		`/server/${node.id}`,
+	);
+	await screen.findByText("serverDetailChart.period7d");
+	expect(screen.queryByText("tabSwitch.Online")).toBeNull();
+	expect(screen.queryByText("serverDetailChart.period30d")).toBeNull();
+	act(() => fireEvent.click(screen.getByText("serverDetailChart.period7d")));
+	await waitFor(() =>
+		expect(fetcher.mock.calls.some(([url]) => url.includes("hours=168"))).toBe(
+			true,
+		),
+	);
+	expect(
+		fetcher.mock.calls.some(([url]) => /hours=720|online-history/.test(url)),
+	).toBe(false);
+});
+
+test("revoking the plugin while Online is open returns to Detail without displaying an invented zero", async () => {
+	vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	const { state, fetcher } = pluginTransport();
+	vi.stubGlobal("fetch", fetcher);
+	mount(
+		<Routes>
+			<Route path="/server/:id" element={<ServerDetail />} />
+		</Routes>,
+		`/server/${node.id}`,
+	);
+	const online = await screen.findByText("tabSwitch.Online");
+	act(() => fireEvent.click(online));
+	await screen.findByText("error.backendUnavailableTitle");
+	expect(screen.queryByText("0.0%")).toBeNull();
+	state.enabled = false;
+	act(() => window.dispatchEvent(new Event("focus")));
+	await screen.findByText("serverDetailChart.period7d");
+	expect(screen.queryByText("tabSwitch.Online")).toBeNull();
+	expect(screen.queryByText("error.backendUnavailableTitle")).toBeNull();
+	state.enabled = true;
+	act(() => window.dispatchEvent(new Event("focus")));
+	await screen.findByText("tabSwitch.Online");
+	expect(screen.getByText("serverDetailChart.period7d")).toBeTruthy();
+});
+
+test.each([
+	"disabled",
+	"logout",
+])("selected month is revoked on %s and late month results cannot reappear", async (reason) => {
+	vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	const { state, fetcher } = pluginTransport();
+	let monthSignal: AbortSignal | null | undefined;
+	let resolveMonth!: (value: Response) => void;
+	const late = new Promise<Response>((resolve) => {
+		resolveMonth = resolve;
+	});
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		if (url.includes("hours=720")) {
+			monthSignal = init?.signal;
+			return late;
+		}
+		return fetcher(url, init);
+	});
+	mount(<ServerDetailChart server_id={node.id} />, `/server/${node.id}`);
+	await screen.findByText("serverDetailChart.period30d");
+	act(() => fireEvent.click(screen.getByText("serverDetailChart.period30d")));
+	await waitFor(() => expect(monthSignal).toBeTruthy());
+	if (reason === "disabled") state.enabled = false;
+	else state.loggedIn = false;
+	act(() => window.dispatchEvent(new Event("focus")));
+	await waitFor(() =>
+		expect(screen.queryByText("serverDetailChart.period30d")).toBeNull(),
+	);
+	expect(monthSignal?.aborted).toBe(true);
+	await act(async () => resolveMonth(Response.json([node])));
+	expect(fetcher.mock.calls.some(([url]) => url.includes("hours=24"))).toBe(
+		true,
+	);
+	state.enabled = state.loggedIn = true;
+	act(() => window.dispatchEvent(new Event("focus")));
+	await screen.findByText("serverDetailChart.period30d");
+	expect(
+		screen.getByText("serverDetailChart.period1d").parentElement?.className,
+	).toContain("text-foreground");
+});
+
+test("network ranges follow capability, but normal seven-day probe history remains available", async () => {
+	vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	const { state, fetcher } = pluginTransport();
+	const hours: string[] = [];
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		const endpoint = new URL(url);
+		if (endpoint.pathname !== "/api/history/all") return fetcher(url, init);
+		hours.push(endpoint.searchParams.get("hours")!);
+		return Response.json([{ ...node, ping_ct: 20, loss_ct: 0 }]);
+	});
+	mount(<ProbeNetworkChart server_id={node.id} show />, `/server/${node.id}`);
+	const month = await screen.findByText("monitor.period30d");
+	act(() => fireEvent.click(month));
+	await waitFor(() => expect(hours).toContain("720"));
+	state.enabled = false;
+	act(() => window.dispatchEvent(new Event("focus")));
+	await waitFor(() =>
+		expect(screen.queryByText("monitor.period30d")).toBeNull(),
+	);
+	const week = await screen.findByText("monitor.period7d");
+	act(() => fireEvent.click(week));
+	await waitFor(() => expect(hours).toContain("168"));
+	expect(hours.filter((value) => value === "720")).toHaveLength(1);
 });

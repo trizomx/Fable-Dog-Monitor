@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { useSiteConfig } from "@/context/site-config";
+import { historyAccess } from "@/lib/history-access";
 import { historyQuery } from "@/lib/monitor-api";
 import { projectMetric } from "@/lib/monitor-metrics";
 import type { MetricPeriod, MetricType } from "@/types/nezha-api";
@@ -12,13 +14,21 @@ export function useMetricHistory(
 	metrics: readonly MetricType[],
 	period: ChartPeriod,
 ) {
-	const query = useQuery({ ...historyQuery(serverId, period), enabled: period !== "realtime" });
-	const status: HistoryStatus = period === "realtime" ? "idle" : query.status;
+	const access = historyAccess(useSiteConfig());
+	const enabled = period !== "realtime" && access.canQuery(period);
+	const query = useQuery({
+		...historyQuery(serverId, period, access.scope),
+		enabled,
+	});
+	const status: HistoryStatus = !enabled ? "idle" : query.status;
 	return {
 		status,
 		error: query.error,
 		dataPeriod: status === "success" ? period : null,
-		data: status === "success" ? metrics.map((metric) => projectMetric(query.data ?? [], metric)) : [],
+		data:
+			status === "success"
+				? metrics.map((metric) => projectMetric(query.data ?? [], metric))
+				: [],
 		isLoading: status === "pending",
 	};
 }

@@ -1,6 +1,12 @@
 <template>
   <div class="container" :class="{ 'mikus-dashboard': isMikusTheme }">
     <TerminalHeader :title="sysConfig.site_title || DEFAULT_SITE_TITLE" />
+
+    <div v-for="notice in siteNotices" :key="notice.key" class="alert alert-stack alert-info"
+      :class="{ 'site-notice-warning': notice.level === 'warning' }">
+      <strong>{{ notice.title }}</strong>
+      <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ notice.message }}</span>
+    </div>
     
     <div v-if="isLoading" class="loading-state" :class="{ 'mikus-loading-state': isMikusTheme }">
       <template v-if="isMikusTheme">
@@ -378,6 +384,7 @@ import ServerRingCard from '../components/ServerRingCard.vue'
 import Footer from '../components/Footer.vue'
 import OsIcon from '../components/OsIcon.vue'
 import LiveConnectionTimeoutModal from '../components/LiveConnectionTimeoutModal.vue'
+import { http } from '../utils/http.js'
 import { fetchConfig, fetchServersAll, fetchServersAllWithProgress, formatBytes, createLiveSocket, getFlagRegionCode, isServerOnline, normalizeLiveSocketTimeoutMinutes } from '../utils/api.js'
 import { calcTrafficUsagePercent, getUsageColor } from '../composables/useServerCardData'
 import { getTitle, hasMultipleApiBases, getApiBases, getPublicAssetUrl } from '../utils/config'
@@ -401,6 +408,7 @@ import {
 } from '../utils/finance.js'
 
 const servers = ref([])
+const siteNotices = ref([])
 const stats = ref({ total: '-', online: 0, offline: 0, globalNetRx: 0, globalNetTx: 0, globalSpeedIn: 0, globalSpeedOut: 0 })
 const unknownStats = ref(0)
 const appConfig = inject('appConfig', null)
@@ -969,6 +977,18 @@ const mergeServersIntoList = (rawServers) => {
   })
 }
 
+const loadSiteNotices = async () => {
+  const results = await Promise.all(getApiBases().map((_, index) =>
+    http.getByIndex('/api/config', index, { autoRedirect: false, timeoutMs: 5000 })
+  ))
+  siteNotices.value = results.flatMap((result, index) => {
+    const notices = result.data?.plugins?.site_notices
+    return Array.isArray(notices)
+      ? notices.map(notice => ({ ...notice, key: index + ':' + notice.id }))
+      : []
+  })
+}
+
 const loadDashboardConfig = async () => {
   try {
     const localTitle = String(getTitle() || '').trim()
@@ -1325,6 +1345,7 @@ onMounted(async () => {
   financeCurrency.value = getStoredFinanceCurrency()
   loadFinanceRates()
 
+  void loadSiteNotices().catch(() => {})
   await loadDashboardConfig()
   const rawSavedView = localStorage.getItem(STORAGE.VIEW_PREFERENCE)
   const savedView = normalizeDashboardView(rawSavedView, sysConfig.value.display_mode)

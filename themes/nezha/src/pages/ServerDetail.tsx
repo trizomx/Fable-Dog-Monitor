@@ -6,6 +6,8 @@ import { ServerDetailChartLoading } from "@/components/loading/ServerDetailLoadi
 import NetworkChartLoading from "@/components/NetworkChartLoading";
 import RetryableLazy from "@/components/RetryableLazy";
 import ServerDetailOverview from "@/components/ServerDetailOverview";
+import { useSiteConfig } from "@/context/site-config";
+import { historyAccess } from "@/lib/history-access";
 import TabSwitch from "@/components/TabSwitch";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -27,8 +29,15 @@ export default function ServerDetail() {
 		window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 	}, []);
 
-	const tabs = ["Detail", "Network", "Online"];
-	const [currentTab, setCurrentTab] = useState(tabs[0]);
+	const access = historyAccess(useSiteConfig());
+	const tabs = access.days.length
+		? ["Detail", "Network", "Online"]
+		: ["Detail", "Network"];
+	const [requestedTab, setCurrentTab] = useState("Detail");
+	const currentTab = tabs.includes(requestedTab) ? requestedTab : "Detail";
+	useEffect(() => {
+		if (requestedTab !== currentTab) setCurrentTab(currentTab);
+	}, [requestedTab, currentTab]);
 
 	const { id: server_id } = useParams();
 

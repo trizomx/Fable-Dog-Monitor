@@ -600,6 +600,8 @@ CORS_ALLOWED_ORIGINS=https://status.example.com,https://admin.example.com
 
 **可选插件能力**：`plugins.advanced_history` 对匿名主题也可读，只包含 `enabled`（布尔）、`online_history_days`（启用时为 `[1,7,30]`，停用时为 `[]`）和 `metric_history_max_hours`（启用 `720`，停用 `168`）。能力不代表用户授权。配置响应不缓存；首次升级或未配置时默认启用。
 
+启用的站点公告通过 `plugins.site_notices` 返回数组，形如 `[{ "id": "site-maintenance-notice", "title": "维护公告", "level": "warning", "message": "周六凌晨维护" }]`。禁用的公告不返回；私有站点及全局 Turnstile 的访问限制仍然适用。公告标题和内容都是纯文本，定制主题必须按文本渲染，不要插入 HTML。
+
 ### 2.1.1 `POST /api/theme_options` - 保存第三方主题配置
 
 **Request**
@@ -1160,7 +1162,15 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 
 ***
 
-**插件管理**（仅管理员）：`POST /admin/api` 的 `{"action":"get_plugins"}` 读取可管理的插件；`{"action":"set_advanced_history","enabled":false}` 设置在线率与 30 天历史插件。两个操作成功都返回 `{"advanced_history":{...}}`，字段与公开能力对象相同。写入只接受布尔值（其他类型 400）；App 口令不是管理凭证。插件开关是独立的站点设置，不随服务器/站点配置备份导出或导入。
+**插件管理**（仅管理员，`POST /admin/api`；App 口令不可写入）：
+
+- `{"action":"get_plugins"}` 返回 `{advanced_history, plugins}`。内置插件拥有 `id`、`name`、`developer`、`version`、`source: "built_in"` 和 `enabled`；导入插件额外返回清单字段及 `source: "imported"`。
+- `{"action":"set_advanced_history","enabled":false}` 保留既有协议，返回 `{advanced_history}`。模式与访问权限不变。
+- `{"action":"install_plugin","manifest":"<JSON 文件的全部文本>"}` 安装声明式插件，返回 `{plugin}`。同一 ID 不覆盖，新插件默认关闭。重复 ID 或数量达到上限返回 409。
+- `{"action":"set_imported_plugin","id":"site-maintenance-notice","enabled":true}` 返回 `{id,enabled}`。启用参数必须是布尔值。不存在返回 404。
+- `{"action":"remove_plugin","id":"site-maintenance-notice"}` 删除导入插件的清单与状态，返回 `{id}`，不影响内置插件或历史。请保留原清单以便重装。
+
+清单最多 8 KiB，单站最多安装 16 个导入插件。当前只支持 `manifest_version: 1` 的 `type: "site_announcement"`（仅纯文本）；可从插件商店下载 [安装示例](public/plugin-examples/site-announcement.json)。不支持外部 URL、脚本、HTML 渲染或未实现的插件类型。插件设置不随站点配置备份导入/导出，公告编辑目前需修改原清单并重新安装。
 
 ### 3.1.1 Passkey 登录与管理
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,9 +39,10 @@ import {
 	type MonitorChartPoint,
 } from "@/features/network-monitor/monitor-series";
 import { useActiveIndicator } from "@/hooks/use-active-indicator";
-import { useLoginUser } from "@/hooks/use-login-user";
+import { historyAccess } from "@/lib/history-access";
 import {
 	historyQuery,
+	monitorOrigin,
 	type SiteConfig,
 	type MonitorRow,
 } from "@/lib/monitor-api";
@@ -114,16 +115,13 @@ export function NetworkChart({
 	show: boolean;
 }) {
 	const { t } = useTranslation();
-	const [period, setPeriod] = React.useState<MonitorPeriod>("1d");
-	const { isAuthenticated: isLogin } = useLoginUser();
-
-	React.useEffect(() => {
-		if (!isLogin && period !== "1d") {
-			setPeriod("1d");
-		}
-	}, [isLogin, period]);
-
 	const config = useSiteConfig();
+	const access = historyAccess(config);
+	const [requested, setPeriod] = React.useState<MonitorPeriod>("1d");
+	const period = access.canQuery(requested) ? requested : "1d";
+	React.useEffect(() => {
+		if (requested !== period) setPeriod(period);
+	}, [requested, period]);
 	const { lastData } = useWebSocketContext();
 	const name =
 		lastData?.servers.find((node) => node.id === server_id)?.name ?? "";
@@ -135,9 +133,15 @@ export function NetworkChart({
 		isPlaceholderData,
 		refetch,
 	} = useQuery({
-		...historyQuery(server_id, period),
-		enabled: show && (isLogin || period === "1d"),
-		placeholderData: keepPreviousData,
+		...historyQuery(server_id, period, access.scope),
+		enabled: show,
+		// A range transition may keep the current node’s graph, never an old identity or Worker.
+		placeholderData: (previous, query) =>
+			query?.queryKey[1] === monitorOrigin &&
+			query.queryKey[2] === access.scope &&
+			query.queryKey[3] === server_id
+				? previous
+				: undefined,
 	});
 	const monitors = useMemo(
 		() => toMonitors(rows ?? [], config, server_id, name),
@@ -213,7 +217,8 @@ export function NetworkChart({
 					isPeriodLoading={isPlaceholderData}
 					period={period}
 					onPeriodChange={setPeriod}
-					isLogin={isLogin}
+					isLogin={access.authenticated}
+					showMonth={access.month}
 				/>
 			)}
 		</div>
@@ -230,6 +235,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 	period,
 	onPeriodChange,
 	isLogin,
+	showMonth,
 }: {
 	chartDataKey: string[];
 	chartConfig: ChartConfig;
@@ -240,6 +246,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 	period: MonitorPeriod;
 	onPeriodChange: (period: MonitorPeriod) => void;
 	isLogin: boolean;
+	showMonth: boolean;
 }) {
 	const { t } = useTranslation();
 	const [showPeriodLoading, setShowPeriodLoading] = React.useState(false);
@@ -249,9 +256,11 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		() => [
 			{ value: "1d", label: t("monitor.period1d") },
 			{ value: "7d", label: t("monitor.period7d") },
-			{ value: "30d", label: t("monitor.period30d") },
+			...(showMonth
+				? [{ value: "30d" as const, label: t("monitor.period30d") }]
+				: []),
 		],
-		[t],
+		[showMonth, t],
 	);
 	const timeRangeValues = useMemo(
 		() => TIME_RANGE_OPTIONS.map((option) => option.value),

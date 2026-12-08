@@ -11,7 +11,8 @@ import { NetworkChart } from "@/features/server-detail/NetworkChart";
 import { PeriodSelector } from "@/features/server-detail/PeriodSelector";
 import { ProcessChart } from "@/features/server-detail/ProcessChart";
 import { projectRealtimeSeries } from "@/features/server-detail/realtime-series";
-import { useLoginUser } from "@/hooks/use-login-user";
+import { useSiteConfig } from "@/context/site-config";
+import { historyAccess } from "@/lib/history-access";
 import type { ChartPeriod } from "@/hooks/use-metric-history";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 export default function ServerDetailChart({
@@ -21,21 +22,18 @@ export default function ServerDetailChart({
 }) {
 	const { t } = useTranslation();
 	const { lastData, connected, messageHistory } = useWebSocketContext();
-	const [selectedPeriod, setSelectedPeriod] = useState<ChartPeriod>("realtime");
+	const [requested, setSelectedPeriod] = useState<ChartPeriod>("realtime");
 
 	const series = useMemo(
 		() => projectRealtimeSeries(messageHistory, lastData, server_id),
 		[messageHistory, lastData, server_id],
 	);
 
-	// Check if user is logged in
-	const { isAuthenticated: isLogin } = useLoginUser();
-
+	const access = historyAccess(useSiteConfig());
+	const selectedPeriod = access.canQuery(requested) ? requested : "1d";
 	useEffect(() => {
-		if (!isLogin && (selectedPeriod === "7d" || selectedPeriod === "30d")) {
-			setSelectedPeriod("1d");
-		}
-	}, [isLogin, selectedPeriod]);
+		if (requested !== selectedPeriod) setSelectedPeriod(selectedPeriod);
+	}, [requested, selectedPeriod]);
 
 	if (!connected && !lastData) {
 		return <ServerDetailChartLoading />;
@@ -65,7 +63,8 @@ export default function ServerDetailChart({
 			<PeriodSelector
 				selectedPeriod={selectedPeriod}
 				onPeriodChange={setSelectedPeriod}
-				isLogin={isLogin}
+				isLogin={access.authenticated}
+				showMonth={access.month}
 				isTsdbEnabled
 			/>
 			<section className="grid md:grid-cols-2 lg:grid-cols-3 grid-cols-1 gap-3 server-charts">

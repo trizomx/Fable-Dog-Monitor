@@ -2,7 +2,7 @@ import { ApiError, requestJson } from "./http";
 import { safeLocalStorage } from "./storage";
 import type { OnlineHistoryData } from "@/types/nezha-api";
 
-const base = new URL(
+export const monitorOrigin = new URL(
 	document
 		.querySelector<HTMLMetaElement>('meta[name="apiBase"]')
 		?.content.split(",")[0]
@@ -10,10 +10,20 @@ const base = new URL(
 	window.location.origin,
 ).origin;
 const verificationKey = "turnstile_verified";
-export const adminUrl = new URL("/admin#/admin", base).href;
+export const adminUrl = new URL("/admin#/admin", monitorOrigin).href;
 export const verificationExpired = "monitor:verification-expired";
 
+export const accessExpired = "monitor:access-expired";
 export type SiteConfig = {
+	/** Local identity generation; never sent to the Worker. */
+	historySession?: number;
+	plugins?: {
+		advanced_history?: {
+			enabled?: boolean;
+			online_history_days?: number[];
+			metric_history_max_hours?: number;
+		};
+	};
 	version: string;
 	is_public: boolean;
 	authorization: boolean;
@@ -70,19 +80,37 @@ async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
 	else if (verified) headers.set("X-Turnstile-Verified", verified);
 
 	try {
-		return await requestJson<T>(new URL(path, base).href, {
+		return await requestJson<T>(new URL(path, monitorOrigin).href, {
 			headers,
 			signal,
 			credentials: "include",
 		});
 	} catch (error) {
+		if (signal?.aborted) throw error;
 		if (error instanceof ApiError && error.status === 403 && turnstileEnabled) {
 			safeLocalStorage.removeItem(verificationKey);
 			if (path !== "/api/config")
 				window.dispatchEvent(new Event(verificationExpired));
 		}
-		if (error instanceof ApiError && error.status === 401)
+		if (
+			error instanceof ApiError &&
+			error.status === 401 &&
+			token === safeLocalStorage.getItem("jwt_token")
+		) {
 			safeLocalStorage.removeItem("jwt_token");
+			if (path !== "/api/config")
+				window.dispatchEvent(
+					new CustomEvent(accessExpired, { detail: "session" }),
+				);
+		}
+		if (
+			error instanceof ApiError &&
+			error.status === 404 &&
+			error.message === "Advanced history plugin disabled"
+		)
+			window.dispatchEvent(
+				new CustomEvent(accessExpired, { detail: "plugin" }),
+			);
 		throw error;
 	}
 }
@@ -90,6 +118,7 @@ async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
 export async function fetchConfig(signal?: AbortSignal, challenge?: string) {
 	try {
 		const config = await read<SiteConfig>("/api/config", signal, challenge);
+		signal?.throwIfAborted();
 		turnstileEnabled = config.turnstile_enabled;
 		if (config.turnstile_verified)
 			safeLocalStorage.setItem(verificationKey, config.turnstile_verified);
@@ -118,15 +147,28 @@ export async function fetchNodes(
 	return read<NodeSnapshot>("/api/servers", signal);
 }
 
-export function fetchServerOnlineHistory(
+export async function fetchServerOnlineHistory(
 	id: string,
 	days: number,
 	signal?: AbortSignal,
 ) {
-	return read<OnlineHistoryData>(
+	const result = await read<OnlineHistoryData>(
 		`/api/server/online-history?${new URLSearchParams({ id, days: String(days) })}`,
 		signal,
 	);
+	if (
+		!result ||
+		result.server_id !== id ||
+		result.days !== days ||
+		!Array.isArray(result.daily) ||
+		!Array.isArray(result.periods) ||
+		!Number.isFinite(result.online_rate) ||
+		!Number.isFinite(result.total_online_seconds) ||
+		!Number.isFinite(Date.parse(result.window_start)) ||
+		!Number.isFinite(Date.parse(result.window_end))
+	)
+		throw new Error("Invalid online history response");
+	return result;
 }
 
 export type HistoryPeriod = "realtime" | "1d" | "7d" | "30d";
@@ -137,13 +179,18 @@ const hours = {
 	"30d": "720",
 } as const;
 
-export const historyQuery = (id: string, period: HistoryPeriod) => ({
-	queryKey: ["history", id, period] as const,
+export const historyQuery = (
+	id: string,
+	period: HistoryPeriod,
+	scope: string,
+) => ({
+	queryKey: ["history", monitorOrigin, scope, id, period] as const,
 	queryFn: ({ signal }: { signal: AbortSignal }) =>
 		read<MonitorRow[]>(
 			`/api/history/all?${new URLSearchParams({ id, hours: hours[period] })}`,
 			signal,
 		),
+	gcTime: period === "30d" || period === "7d" ? 0 : 5 * 60_000,
 	staleTime: period === "realtime" ? 30_000 : 60_000,
 	refetchOnMount: true as const,
 	refetchOnWindowFocus: false as const,
@@ -152,11 +199,11 @@ export const historyQuery = (id: string, period: HistoryPeriod) => ({
 });
 
 export function liveUrl(id: string | null) {
-	const url = new URL("/api/ws", base);
+	const url = new URL("/api/ws", monitorOrigin);
 	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 	url.searchParams.set("subscribe", id ?? "all");
 	const token = safeLocalStorage.getItem("jwt_token");
-	if (base !== window.location.origin && token)
+	if (monitorOrigin !== window.location.origin && token)
 		url.searchParams.set("token", token);
 	return url;
 }

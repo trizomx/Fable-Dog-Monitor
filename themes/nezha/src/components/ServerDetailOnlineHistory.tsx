@@ -13,10 +13,11 @@ import {
 } from "@/components/ui/tooltip";
 import { BackendErrorState } from "@/features/servers/server-states";
 import { useActiveIndicator } from "@/hooks/use-active-indicator";
-import { useLoginUser } from "@/hooks/use-login-user";
+import { useSiteConfig } from "@/context/site-config";
+import { historyAccess } from "@/lib/history-access";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
-import { fetchServerOnlineHistory } from "@/lib/monitor-api";
+import { fetchServerOnlineHistory, monitorOrigin } from "@/lib/monitor-api";
 import {
 	buildDailyOnlineRows,
 	buildOfflineGroups,
@@ -29,7 +30,6 @@ import {
 import { useRuntimeConfig } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
-const DAY_OPTIONS = [1, 7, 30];
 // Online periods 默认展开最近 3 天，每次「展开更多」追加 10 天
 const PERIODS_INITIAL_DAYS = 3;
 const PERIODS_EXPAND_STEP = 10;
@@ -119,16 +119,18 @@ function WindowShade({
 
 function DaysSelector({
 	selectedDays,
+	options,
 	maxDays,
 	onDaysChange,
 }: {
 	selectedDays: number;
+	options: number[];
 	maxDays: number;
 	onDaysChange: (days: number) => void;
 }) {
 	const { t } = useTranslation();
 	const { containerRef, enableIndicatorAnimation, indicator, setItemRef } =
-		useActiveIndicator<number>(DAY_OPTIONS, selectedDays);
+		useActiveIndicator<number>(options, selectedDays);
 
 	return (
 		<div
@@ -149,7 +151,7 @@ function DaysSelector({
 					}}
 				/>
 			)}
-			{DAY_OPTIONS.map((days, index) => {
+			{options.map((days, index) => {
 				const isLocked = days > maxDays;
 				return (
 					<div
@@ -250,17 +252,17 @@ export default function ServerDetailOnlineHistory({
 }) {
 	const { t } = useTranslation();
 	const { lastData } = useWebSocketContext();
-	const { isAuthenticated: isLogin } = useLoginUser();
-	const [days, setDays] = useState(DAY_OPTIONS[0]);
+	const access = historyAccess(useSiteConfig());
+	const [days, setDays] = useState(1);
 	const [periodMode, setPeriodMode] = useState<PeriodMode>("online");
 	const [visibleDays, setVisibleDays] = useState(PERIODS_INITIAL_DAYS);
 	// 桌面为四列，手机为两行指标，两端统一使用在线率进度条。
 	const isDesktop = useMediaQuery("(min-width: 768px)");
 
-	const requestDays = isLogin ? days : 1;
+	const requestDays = access.days.includes(days) ? days : access.days[0];
 	useEffect(() => {
-		if (!isLogin) setDays(1);
-	}, [isLogin]);
+		if (requestDays !== undefined && requestDays !== days) setDays(requestDays);
+	}, [requestDays, days]);
 
 	const {
 		data: online,
@@ -268,7 +270,15 @@ export default function ServerDetailOnlineHistory({
 		isPending,
 		error: queryError,
 	} = useQuery({
-		queryKey: ["online-history", server_id, requestDays, isLogin],
+		enabled: requestDays !== undefined,
+		queryKey: [
+			"online-history",
+			monitorOrigin,
+			access.scope,
+			server_id,
+			requestDays,
+		],
+		gcTime: 0,
 		queryFn: ({ signal }) =>
 			fetchServerOnlineHistory(server_id, requestDays, signal),
 		staleTime: 60_000,
@@ -326,15 +336,17 @@ export default function ServerDetailOnlineHistory({
 		? `${panelDay(online.window_start, tz).format("MM-DD")} – ${panelDay(online.window_end, tz).format("MM-DD")}`
 		: "";
 
+	if (requestDays === undefined) return null;
 	if (isPending) {
 		return <OnlineHistorySkeleton days={requestDays} />;
 	}
-	if (isError && !online) return <BackendErrorState error={queryError} />;
+	if (isError || !online) return <BackendErrorState error={queryError} />;
 
 	const daysSelector = (
 		<DaysSelector
 			selectedDays={requestDays}
-			maxDays={isLogin ? (online?.max_days ?? DAY_OPTIONS[2]) : 1}
+			options={access.days}
+			maxDays={online.max_days}
 			onDaysChange={(nextDays) => {
 				setDays(nextDays);
 				setVisibleDays(PERIODS_INITIAL_DAYS);

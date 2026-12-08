@@ -11,4 +11,8 @@ pnpm --dir themes/nezha run build
 
 本地开发可以用 `MONITOR_URL=http://127.0.0.1:8787 pnpm --dir themes/nezha run dev` 把公开 API 和 WebSocket 转到正在运行的 Worker。
 
-历史档位是实时、1 天、7 天和 30 天。上游 Worker 负责检验登录，并写入 D1 后按 30 天滚动清理。30 天视图与新 Worker 一同部署。哪吒主题的原始许可见同目录的 [LICENSE](LICENSE)。
+实时和普通历史不依赖插件：访客可看 1 天，已登录用户还可看 7 天。主题从提供该节点、WebSocket 和历史数据的同一 Worker 的 `GET /api/config` 读取 `plugins.advanced_history`。启用后才显示在线记录；指标图和网络图的 30 天入口还要求 Worker 支持 720 小时且当前用户已登录。插件关闭、旧 Worker 没有这个字段或能力未能确认时，不展示高级入口，也不请求高级数据。权限仍由 Worker 最终校验。
+
+后台切换后，刷新主题即可看到变化；已打开的主题回到前台或保持前台约一分钟也会重新核对设置。当前哪吒主题仅展示第一个 `apiBase` 的节点，不会将其他 Worker 的授权或插件设置应用到这些节点。
+
+哪吒主题的原始许可见同目录的 [LICENSE](LICENSE)。

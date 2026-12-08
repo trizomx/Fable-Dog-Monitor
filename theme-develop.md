@@ -135,6 +135,8 @@ const show30Days = showUptime && cfg.authorization === true && history.metric_hi
 
 ***
 
+内置仪表盘会显示已启用的站点公告。第三方主题可在通过站点访问校验后，读取 `GET /api/config` 返回的 `plugins.site_notices` 数组。每条公告为 `{ id, title, level, message }`，级别取值 `info` 或 `warning`。用纯文本渲染（例如 `textContent`），不要使用 HTML 插入 API。站点未发布公告、插件停用或当前访问者无权限时，该数组为空；老版本可能没有此字段。
+
 ## 1. 鉴权与 Turnstile 流程
 
 ### 1.1 鉴权机制

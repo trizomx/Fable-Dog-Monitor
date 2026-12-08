@@ -13,12 +13,14 @@ export function PeriodSelector({
 	selectedPeriod,
 	onPeriodChange,
 	isLogin,
+	showMonth,
 	isTsdbEnabled,
 	historyPeriods,
 }: {
 	selectedPeriod: ChartPeriod;
 	onPeriodChange: (period: ChartPeriod) => void;
 	isLogin: boolean;
+	showMonth: boolean;
 	isTsdbEnabled: boolean;
 	historyPeriods?: readonly ChartPeriod[];
 }) {
@@ -29,9 +31,11 @@ export function PeriodSelector({
 			{ value: "realtime", label: t("serverDetailChart.realtime") },
 			{ value: "1d", label: t("serverDetailChart.period1d") },
 			{ value: "7d", label: t("serverDetailChart.period7d") },
-			{ value: "30d", label: t("serverDetailChart.period30d") },
+			...(showMonth
+				? [{ value: "30d" as const, label: t("serverDetailChart.period30d") }]
+				: []),
 		],
-		[t],
+		[showMonth, t],
 	);
 	const periodValues = useMemo(
 		() => periods.map((period) => period.value),

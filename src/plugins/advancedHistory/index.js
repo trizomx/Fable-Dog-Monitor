@@ -29,10 +29,6 @@ export async function getAdvancedHistoryCapabilities(db) {
   return capabilities(await isAdvancedHistoryEnabled(db));
 }
 
-export async function handleGetPlugins({ env }) {
-  return createSuccessResponse({ advanced_history: await getAdvancedHistoryCapabilities(env.DB) }, NO_STORE);
-}
-
 export async function handleSetAdvancedHistory({ env, data }) {
   if (typeof data.enabled !== 'boolean') return createBadRequestResponse('enabled must be a boolean');
   await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')

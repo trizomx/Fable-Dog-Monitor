@@ -52,7 +52,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const [loadError, setLoadError] = useState<Error | null>(null);
 	const resume = useRef<() => void>(() => {});
 	const history = useQuery({
-		...historyQuery(detailId ?? "", "realtime"),
+		...historyQuery(
+			detailId ?? "",
+			"realtime",
+			[config.historySession ?? 0, config.authorization].join(":"),
+		),
 		enabled: !!detailId,
 	});
 

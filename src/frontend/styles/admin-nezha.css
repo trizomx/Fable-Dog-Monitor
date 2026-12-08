@@ -306,7 +306,6 @@ body.light #admin-content {
 #admin-content .nz-nav-tab.active {
     color: var(--nz-fg);
     border-bottom-color: var(--nz-fg);
-    font-weight: 600;
 }
 
 #admin-content .nz-admin-nav-meta {
@@ -2301,13 +2300,8 @@ body:not(.light):has(#admin-content) .help-tooltip-panel::before {
     background: #171717;
 }
 
-/* Keep the centered admin shell from shifting when a tab changes page height. */
-html:has(#admin-content, .nz-login-page) {
-    scrollbar-gutter: stable;
-}
-
-@supports not (scrollbar-gutter: stable) {
-    html:has(#admin-content, .nz-login-page) {
-        overflow-y: scroll;
-    }
+/* Keep classic scrollbar space consistent between short and tall admin tabs,
+   without depending on support for :has() or scrollbar-gutter. */
+html.nz-admin-route {
+    overflow-y: scroll;
 }

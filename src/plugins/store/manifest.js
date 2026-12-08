@@ -1,0 +1,37 @@
+// Version 1 describes content for a bundled runtime. A manifest cannot load code or remote assets.
+export const MAX_MANIFEST_BYTES = 8192;
+export const MAX_IMPORTED_PLUGINS = 16;
+export const ANNOUNCEMENT_TYPE = 'site_announcement';
+const validKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const text = (value, limit) => typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
+
+export function isStorePluginId(id) {
+  return typeof id === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id) && id.length <= 48;
+}
+
+export function parsePluginManifest(input) {
+  if (typeof input !== 'string' || input.length > MAX_MANIFEST_BYTES
+    || new TextEncoder().encode(input).byteLength > MAX_MANIFEST_BYTES) return null;
+  try {
+    const value = JSON.parse(input);
+    if (!validKeys(value, ['manifest_version','id','name','developer','version','description','type','config'])
+      || value.manifest_version !== 1 || !isStorePluginId(value.id)
+      || !text(value.name,80) || !text(value.developer,80) || !text(value.description,600)
+      || typeof value.version !== 'string' || !/^v?(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(value.version)
+      || value.type !== ANNOUNCEMENT_TYPE || !validKeys(value.config, ['level','message'])
+      || !['info','warning'].includes(value.config.level) || !text(value.config.message,600)) return null;
+    return {
+      manifest_version: 1,
+      id: value.id,
+      name: value.name.trim(),
+      developer: value.developer.trim(),
+      version: value.version.replace(/^v/, ''),
+      description: value.description.trim(),
+      type: ANNOUNCEMENT_TYPE,
+      config: { level: value.config.level, message: value.config.message.trim() }
+    };
+  } catch {
+    return null;
+  }
+}

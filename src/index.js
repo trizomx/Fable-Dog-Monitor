@@ -1,5 +1,6 @@
 import { initDatabase, pruneHistory, getMetricsHistory, clearHistory } from './database/schema.js';
 import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
+import { getPublicSiteNotices } from './plugins/store/index.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
 import { handleAdminAPI } from './handlers/admin.js';
@@ -325,7 +326,11 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          plugins: { advanced_history: await getAdvancedHistoryCapabilities(env.DB) },
+          plugins: {
+            advanced_history: await getAdvancedHistoryCapabilities(env.DB),
+            site_notices: ((sys.is_public === 'true' || isLoggedIn) && (!turnstileEnabled || verified)
+              || hasAppPasswordAccess(request, sys)) ? await getPublicSiteNotices(env.DB) : []
+          },
           turnstile_enabled: turnstileEnabled,
           turnstile_login_enabled: turnstileEnabled || turnstileLoginEnabled,
           turnstile_site_key: sys.turnstile_site_key || '',
