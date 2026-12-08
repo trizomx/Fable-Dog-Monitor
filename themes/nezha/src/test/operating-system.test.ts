@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { operatingSystem } from "@/lib/operating-system";
+import {
+	operatingSystem,
+	operatingSystemDetailLabel,
+} from "@/lib/operating-system";
 
 test.each([
 	["Debian GNU/Linux 12 (bookworm)", "Debian", "os-debian.svg"],
@@ -40,4 +43,16 @@ test("preserves a separately reported Nezha version without repeating an embedde
 	expect(operatingSystem("Debian GNU/Linux 12 (bookworm)", "12").detail).toBe(
 		"Debian GNU/Linux 12 (bookworm)",
 	);
+});
+
+test.each([
+	["Debian GNU/Linux 12 (bookworm)", "", "Debian 12"],
+	["debian GNU/Linux 13 (trixie)", "", "Debian 13"],
+	["Debian GNU/Linux 12.5 (bookworm)", "", "Debian 12.5"],
+	["Debian GNU/Linux (bookworm)", "", "Debian"],
+	["debian", "12", "Debian 12"],
+	["Debian GNU/kFreeBSD 8.0", "", "Debian GNU/kFreeBSD 8.0"],
+	["ExampleOS 4 (Debian compatible)", "", "ExampleOS 4 (Debian compatible)"],
+])("shortens the detail label %s without inferring a version", (platform, version, label) => {
+	expect(operatingSystemDetailLabel(platform, version)).toBe(label);
 });

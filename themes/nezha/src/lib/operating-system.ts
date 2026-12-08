@@ -76,3 +76,14 @@ export function operatingSystem(platform: string, version = "") {
 			: undefined,
 	};
 }
+
+/** Shorten the recognized Debian display name without guessing its release. */
+export function operatingSystemDetailLabel(platform: string, version = "") {
+	const { detail } = operatingSystem(platform, version);
+	const debian =
+		/^debian(?:\s+gnu\/linux)?(?:\s+(\d+(?:\.\d+)*))?(?:\s+\([^()]*\))?$/i.exec(
+			detail,
+		);
+	if (!debian) return detail;
+	return debian[1] ? `Debian ${debian[1]}` : "Debian";
+}

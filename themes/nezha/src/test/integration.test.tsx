@@ -485,11 +485,11 @@ test("detail renders the flag before the node name without a region row", async 
 });
 
 test.each([
-	["Debian GNU/Linux 12 (bookworm)", "Debian GNU/Linux 12 (bookworm)", true],
-	["Linux", "Linux", false],
-	["ExampleOS 4", "ExampleOS 4", false],
-	["", "serverDetail.notReported", false],
-])("detail renders only the reported OS (%s) independently of kernel and agent", async (os, label, brand) => {
+	["Debian GNU/Linux 12 (bookworm)", "Debian 12"],
+	["Linux", "Linux"],
+	["ExampleOS 4", "ExampleOS 4"],
+	["", "serverDetail.notReported"],
+])("detail renders a text-only OS label for %s and keeps the separate agent metadata", async (os, label) => {
 	const transport = createTransport(true, false, false);
 	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
 		new URL(url).pathname === "/api/server"
@@ -497,20 +497,9 @@ test.each([
 			: transport(url, init));
 	mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
 	const row = (await screen.findByText("serverDetail.system")).nextElementSibling!;
-	expect(row.textContent).toContain(label);
-	expect(row.textContent).toContain("aarch64");
-	expect(row.textContent).toMatch(/Agent\s+v2.0/);
-	expect(row.textContent).not.toContain("6.1-debian");
-	if (brand) {
-		const image = row.querySelector("img")!;
-		expect(image.getAttribute("src")).toContain("os-debian.svg");
-		expect(image.alt).toBe("");
-		expect(image.nextElementSibling?.textContent).toBe(label);
-		fireEvent.error(image);
-	}
-	expect(row.querySelector("img")).toBeNull();
-	expect(row.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-	expect(row.textContent).toContain(label);
+	expect(row.firstElementChild?.textContent).toBe(label);
+	expect(row.children[1]?.textContent).toBe("aarch64 · Agent\u00a0v2.0");
+	expect(row.querySelector("img, svg")).toBeNull();
 });
 
 test("both dashboard layouts put the Debian logo beside its name below the system label", async () => {
