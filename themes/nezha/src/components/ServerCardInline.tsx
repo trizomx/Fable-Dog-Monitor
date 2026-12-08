@@ -4,11 +4,8 @@ import { useNavigate } from "react-router-dom";
 import ServerFlag from "@/components/ServerFlag";
 import ServerUsageBar from "@/components/ServerUsageBar";
 import { formatBytes } from "@/lib/format";
-import {
-	GetFontLogoClass,
-	GetOsName,
-	MageMicrosoftWindows,
-} from "@/lib/logo-class";
+import OperatingSystemLogo from "@/components/OperatingSystemLogo";
+import { operatingSystem } from "@/lib/operating-system";
 import { saveMainPageScrollPosition } from "@/lib/navigation";
 import { useRuntimeConfig } from "@/lib/runtime-config";
 import { preloadServerDetail } from "@/lib/server-detail-preload";
@@ -44,6 +41,8 @@ function ServerCardInline({
 		net_out_transfer,
 		public_note,
 	} = formatNezhaInfo(now, serverInfo);
+
+	const os = operatingSystem(platform);
 
 	const cardClick = () => {
 		saveMainPageScrollPosition();
@@ -101,21 +100,16 @@ function ServerCardInline({
 						<div
 							className={"items-center flex flex-row gap-2 whitespace-nowrap"}
 						>
-							<div className="text-xs font-semibold">
-								{platform.includes("Windows") ? (
-									<MageMicrosoftWindows className="size-[10px]" />
-								) : (
-									<p className={`fl-${GetFontLogoClass(platform)}`} />
-								)}
-							</div>
+							<OperatingSystemLogo src={os.icon} className="size-3" />
 							<div className={"flex w-14 flex-col"}>
 								<p className="text-xs text-muted-foreground">
 									{t("serverCard.system")}
 								</p>
-								<div className="flex items-center text-[10.5px] font-semibold">
-									{platform.includes("Windows")
-										? "Windows"
-										: GetOsName(platform)}
+								<div
+									className="truncate text-[10.5px] font-semibold"
+									title={os.detail || undefined}
+								>
+									{os.compact || t("serverDetail.notReported")}
 								</div>
 							</div>
 						</div>

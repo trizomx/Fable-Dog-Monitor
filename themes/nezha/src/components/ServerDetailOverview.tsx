@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { BackIcon } from "@/components/Icon";
 import { ServerDetailLoading } from "@/components/loading/ServerDetailLoading";
+import OperatingSystemLogo from "@/components/OperatingSystemLogo";
+import { operatingSystem } from "@/lib/operating-system";
 import ServerFlag from "@/components/ServerFlag";
 import { Badge } from "@/components/ui/badge";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
@@ -121,11 +123,8 @@ export default function ServerDetailOverview({
 	// Match the live status window even if snapshots stop arriving.
 	const reportIsRecent =
 		online && Math.max(clock, nezhaWsData.now) - lastReport < 30_000;
-	const platformSummary = [
-		[platform, platform_version].filter(Boolean).join(" "),
-		arch,
-		version && `Agent\u00a0${version}`,
-	]
+	const os = operatingSystem(platform, platform_version);
+	const systemMetadata = [arch, version && `Agent\u00a0${version}`]
 		.filter(Boolean)
 		.join(" · ");
 	const cpuModels = cpu_info.map((model) => model.trim()).filter(Boolean);
@@ -245,7 +244,19 @@ export default function ServerDetailOverview({
 					<dt className="text-xs text-muted-foreground">
 						{t("serverDetail.system")}
 					</dt>
-					<dd className="mt-0.5 wrap-anywhere">{platformSummary || "—"}</dd>
+					<dd className="mt-0.5">
+						<span className="flex min-w-0 items-center gap-1.5 font-medium">
+							<OperatingSystemLogo src={os.icon} />
+							<span className="wrap-anywhere">
+								{os.detail || t("serverDetail.notReported")}
+							</span>
+						</span>
+						{systemMetadata && (
+							<span className="mt-0.5 block text-[11px] wrap-anywhere text-muted-foreground">
+								{systemMetadata}
+							</span>
+						)}
+					</dd>
 				</div>
 				<div
 					className={cn(

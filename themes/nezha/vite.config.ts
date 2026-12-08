@@ -16,6 +16,13 @@ export default defineConfig({
 	},
 	resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
 	server: {
+		// Serve only the theme and the shared brand artwork in development/tests.
+		fs: {
+			allow: [
+				fileURLToPath(new URL(".", import.meta.url)),
+				fileURLToPath(new URL("../../public/os-icons", import.meta.url)),
+			],
+		},
 		proxy: process.env.MONITOR_URL
 			? {
 					"/api/ws": {

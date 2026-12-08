@@ -484,6 +484,42 @@ test("detail renders the flag before the node name without a region row", async 
 	expect(screen.queryByText("serverDetail.region")).toBeNull();
 });
 
+test.each([
+	["Debian GNU/Linux 12 (bookworm)", "Debian GNU/Linux 12 (bookworm)", true],
+	["Linux", "Linux", false],
+	["ExampleOS 4", "ExampleOS 4", false],
+	["", "serverDetail.notReported", false],
+])("detail renders only the reported OS (%s) independently of kernel and agent", async (os, label, brand) => {
+	const transport = createTransport(true, false, false);
+	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+		new URL(url).pathname === "/api/server"
+			? Response.json({ ...node, os, arch: "aarch64", kernel_version: "6.1-debian", agent_version: "v2.0" })
+			: transport(url, init));
+	mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
+	const row = (await screen.findByText("serverDetail.system")).nextElementSibling!;
+	expect(row.textContent).toContain(label);
+	expect(row.textContent).toContain("aarch64");
+	expect(row.textContent).toMatch(/Agent\s+v2.0/);
+	expect(row.textContent).not.toContain("6.1-debian");
+	if (brand) {
+		const image = row.querySelector("img")!;
+		expect(image.getAttribute("src")).toContain("os-debian.svg");
+		expect(image.alt).toBe("");
+		fireEvent.error(image);
+	}
+	expect(row.querySelector("img")).toBeNull();
+	expect(row.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+	expect(row.textContent).toContain(label);
+});
+
+test("the dashboard cards no longer call a full Debian release Linux", async () => {
+	vi.stubGlobal("fetch", createTransport(true, false, false, [{ ...node, os: "Debian GNU/Linux 13 (trixie)" }]));
+	mount(<QuotaCards />);
+	const label = (await screen.findAllByText("Debian"))[0];
+	expect(label.title).toBe("Debian GNU/Linux 13 (trixie)");
+	expect(label.closest("section")?.querySelector('img[src*="os-debian"]')).not.toBeNull();
+});
+
 test("the memory chart keeps Swap visible across historical periods", async () => {
 	const fetcher = createTransport(true, false, true);
 	vi.stubGlobal("fetch", fetcher);
