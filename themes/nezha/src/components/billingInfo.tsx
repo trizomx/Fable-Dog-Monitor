@@ -10,9 +10,11 @@ dayjs.extend(utc);
 export default function BillingInfo({
 	billing,
 	now,
+	className,
 }: {
 	billing?: NodeBilling;
 	now: number;
+	className?: string;
 }) {
 	const { t, i18n } = useTranslation();
 	if (!billing) return null;
@@ -40,12 +42,19 @@ export default function BillingInfo({
 			: Math.min(100, Math.max(0, (100 * daysLeft) / cycleDays));
 
 	return (
-		<div className="flex min-w-0 flex-col gap-px text-[10px] leading-tight text-muted-foreground">
+		<div
+			className={cn(
+				"flex min-w-0 flex-col gap-px text-[10px] leading-tight text-muted-foreground",
+				className,
+			)}
+		>
 			{amount === 0 && (
-				<p className="text-green-600">{t("billingInfo.free")}</p>
+				<p className="whitespace-nowrap text-green-600">
+					{t("billingInfo.free")}
+				</p>
 			)}
 			{amount !== undefined && amount > 0 && (
-				<p>
+				<p className="whitespace-nowrap">
 					{t("billingInfo.price")}: {currency}
 					{amount.toLocaleString(locale, {
 						minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
@@ -56,7 +65,10 @@ export default function BillingInfo({
 			)}
 			{daysLeft !== undefined && (
 				<>
-					<p className={cn(daysLeft < 0 && "text-red-600")} title={expiresOn}>
+					<p
+						className={cn("whitespace-nowrap", daysLeft < 0 && "text-red-600")}
+						title={expiresOn}
+					>
 						{t(daysLeft < 0 ? "billingInfo.expired" : "billingInfo.remaining")}:{" "}
 						{Math.abs(daysLeft)} {t("billingInfo.days")}
 					</p>

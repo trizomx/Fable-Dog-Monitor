@@ -49,8 +49,6 @@ function ServerCard({
 		navigate(`/server/${serverInfo.id}`);
 	};
 
-	const showFlag = true;
-
 	const {
 		backgroundImage: customBackgroundImage,
 		showNetTransfer,
@@ -58,6 +56,35 @@ function ServerCard({
 	} = useRuntimeConfig();
 
 	const parsedData = parsePublicNote(public_note);
+
+	const heading = (
+		<section
+			className={cn(
+				"flex max-w-full flex-col items-center gap-2 md:grid md:grid-cols-[auto_auto_minmax(0,1fr)] md:gap-x-2 md:gap-y-0",
+				{ "lg:w-40": !fixedTopServerName },
+			)}
+		>
+			<div className="flex max-w-full items-center justify-center gap-2 md:contents">
+				<span
+					className={cn("h-2 w-2 shrink-0 rounded-full md:row-span-2", {
+						"bg-green-500": online,
+						"bg-red-500": !online,
+					})}
+				/>
+				<div className="flex min-w-[17px] shrink-0 justify-center md:row-span-2">
+					<ServerFlag country_code={country_code} />
+				</div>
+				<p className="min-w-0 break-words text-center text-xs font-bold tracking-tight md:text-start">
+					{name}
+				</p>
+			</div>
+			<BillingInfo
+				billing={serverInfo.billing}
+				now={now}
+				className="flex-row flex-wrap items-center justify-center gap-x-2 md:col-start-3 md:flex-col md:items-start"
+			/>
+		</section>
+	);
 
 	return online ? (
 		<Card
@@ -76,38 +103,15 @@ function ServerCard({
 			onPointerDown={preloadServerDetail}
 			onFocus={preloadServerDetail}
 		>
-			<section
-				className={cn("grid items-center gap-2", {
-					"lg:w-40": !fixedTopServerName,
-				})}
-				style={{ gridTemplateColumns: "auto auto 1fr" }}
-			>
-				<span className="h-2 w-2 shrink-0 rounded-full bg-green-500 self-center"></span>
-				<div
-					className={cn(
-						"flex items-center justify-center",
-						showFlag ? "min-w-[17px]" : "min-w-0",
-					)}
-				>
-					{showFlag ? <ServerFlag country_code={country_code} /> : null}
-				</div>
-				<div className="relative flex flex-col">
-					<p
-						className={cn(
-							"break-normal font-bold tracking-tight",
-							showFlag ? "text-xs " : "text-sm",
-						)}
-					>
-						{name}
-					</p>
-					<BillingInfo billing={serverInfo.billing} now={now} />
-				</div>
-			</section>
-			<div className="flex flex-col lg:items-start items-center gap-2">
+			{heading}
+			<div className="flex w-full flex-col items-center gap-2 md:w-auto lg:items-start">
 				<section
-					className={cn("grid grid-cols-5 items-center gap-3", {
-						"lg:grid-cols-6 lg:gap-4": fixedTopServerName,
-					})}
+					className={cn(
+						"grid w-full grid-cols-5 items-center gap-2 md:w-auto md:gap-3",
+						{
+							"lg:grid-cols-6 lg:gap-4": fixedTopServerName,
+						},
+					)}
 				>
 					{fixedTopServerName && (
 						<div
@@ -122,7 +126,7 @@ function ServerCard({
 									<p className={`fl-${GetFontLogoClass(platform)}`} />
 								)}
 							</div>
-							<div className={"flex w-14 flex-col"}>
+							<div className="flex min-w-0 flex-col md:w-14">
 								<p className="text-xs text-muted-foreground">
 									{t("serverCard.system")}
 								</p>
@@ -134,14 +138,14 @@ function ServerCard({
 							</div>
 						</div>
 					)}
-					<div className={"flex w-14 flex-col"}>
+					<div className="flex min-w-0 flex-col md:w-14">
 						<p className="text-xs text-muted-foreground">{"CPU"}</p>
 						<div className="flex items-center text-xs font-semibold">
 							{cpu.toFixed(2)}%
 						</div>
 						<ServerUsageBar value={cpu} />
 					</div>
-					<div className={"flex w-14 flex-col"}>
+					<div className="flex min-w-0 flex-col md:w-14">
 						<p className="text-xs text-muted-foreground">
 							{t("serverCard.mem")}
 						</p>
@@ -150,7 +154,7 @@ function ServerCard({
 						</div>
 						<ServerUsageBar value={mem} />
 					</div>
-					<div className={"flex w-14 flex-col"}>
+					<div className="flex min-w-0 flex-col md:w-14">
 						<p className="text-xs text-muted-foreground">
 							{t("serverCard.stg")}
 						</p>
@@ -159,7 +163,7 @@ function ServerCard({
 						</div>
 						<ServerUsageBar value={stg} />
 					</div>
-					<div className={"flex w-14 flex-col"}>
+					<div className="flex min-w-0 flex-col md:w-14">
 						<p className="text-xs text-muted-foreground">
 							{t("serverCard.upload")}
 						</p>
@@ -171,7 +175,7 @@ function ServerCard({
 									: `${(up * 1024).toFixed(2)}K/s`}
 						</div>
 					</div>
-					<div className={"flex w-14 flex-col"}>
+					<div className="flex min-w-0 flex-col md:w-14">
 						<p className="text-xs text-muted-foreground">
 							{t("serverCard.download")}
 						</p>
@@ -226,35 +230,9 @@ function ServerCard({
 			onPointerDown={preloadServerDetail}
 			onFocus={preloadServerDetail}
 		>
-			<section
-				className={cn("grid items-center gap-2", {
-					"lg:w-40": !fixedTopServerName,
-				})}
-				style={{ gridTemplateColumns: "auto auto 1fr" }}
-			>
-				<span className="h-2 w-2 shrink-0 rounded-full bg-red-500 self-center"></span>
-				<div
-					className={cn(
-						"flex items-center justify-center",
-						showFlag ? "min-w-[17px]" : "min-w-0",
-					)}
-				>
-					{showFlag ? <ServerFlag country_code={country_code} /> : null}
-				</div>
-				<div className="relative flex flex-col">
-					<p
-						className={cn(
-							"break-normal font-bold tracking-tight max-w-[108px]",
-							showFlag ? "text-xs" : "text-sm",
-						)}
-					>
-						{name}
-					</p>
-					<BillingInfo billing={serverInfo.billing} now={now} />
-				</div>
-			</section>
+			{heading}
 			{serverInfo.trafficQuota && (
-				<div className="w-full max-w-xs">
+				<div className="w-full md:max-w-xs">
 					<TrafficBar quota={serverInfo.trafficQuota} />
 				</div>
 			)}
