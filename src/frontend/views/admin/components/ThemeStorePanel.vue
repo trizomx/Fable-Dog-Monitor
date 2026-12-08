@@ -1,11 +1,9 @@
 <template>
   <div id="tab-theme-store" class="tab-content" :class="{ active: activeTab === 'themeStore' }">
     <div class="settings-section">
-      <div class="section-title"><span>▸</span> {{ trans.themeStore }}</div>
-
       <div class="warning-box mb-4">
         <div class="flex-center-gap-sm">
-          <span class="warning-icon text-xl">⚠️</span>
+          <span class="warning-icon text-xl">!</span>
           <span style="color: var(--accent-yellow); font-weight: 600;">{{ trans.themeStoreWarning }}</span>
         </div>
         <p class="text-secondary text-sm mt-2" style="line-height: 1.6;">{{ trans.themeStoreWarningDesc }}</p>
@@ -37,32 +35,32 @@
             @click="previewCustomTheme"
             class="btn"
             :disabled="!customThemeUrl || previewingThemeId === '__custom__'"
-          >👁 {{ previewingThemeId === '__custom__' ? trans.saving : trans.preview }}</button>
+          >{{ previewingThemeId === '__custom__' ? trans.saving : trans.preview }}</button>
           <button
             @click="applyCustomTheme"
             class="btn btn-primary"
             :disabled="!customThemeUrl || applyingThemeId === '__custom__'"
-          >⇄ {{ applyingThemeId === '__custom__' ? trans.saving : trans.applyCustomTheme }}</button>
+          >{{ applyingThemeId === '__custom__' ? trans.saving : trans.applyCustomTheme }}</button>
           <button
             v-if="currentThemeUrl"
             @click="clearTheme"
             class="btn"
             :disabled="applyingThemeId === '__builtin__'"
-          >↩ {{ trans.useBuiltinTheme }}</button>
+          >{{ trans.useBuiltinTheme }}</button>
         </div>
       </div>
 
       <div v-if="loading" class="theme-loading">
         <div class="loading-spinner"></div>
-        <div class="loading-text">$ {{ trans.themeStoreLoading }}...</div>
+        <div class="loading-text">{{ trans.themeStoreLoading }}...</div>
       </div>
 
       <div v-else-if="error" class="danger-box mb-4">
         <div class="flex-center-gap-sm">
-          <span class="danger-icon text-xl">❌</span>
+          <span class="danger-icon text-xl">×</span>
           <span class="danger-label">{{ error }}</span>
         </div>
-        <button @click="loadThemes" class="btn btn-lg mt-2">↻ {{ trans.refresh }}</button>
+        <button @click="loadThemes" class="btn btn-lg mt-2">{{ trans.refresh }}</button>
       </div>
 
       <div class="theme-grid">
@@ -86,14 +84,14 @@
                 class="btn btn-sm"
                 :class="{ 'btn-primary': applyingThemeId !== '__mikus_enable__' && !isMikusThemeActive }"
                 :disabled="applyingThemeId === '__mikus_enable__' || isMikusThemeActive"
-              >✓ {{ applyingThemeId === '__mikus_enable__' ? trans.saving : trans.enable }}</button>
+              >{{ applyingThemeId === '__mikus_enable__' ? trans.saving : trans.enable }}</button>
               <button
                 @click="disableMikusTheme"
                 class="btn btn-sm"
                 :class="{ 'btn-primary': applyingThemeId !== '__mikus_disable__' && isMikusThemeActive }"
                 :disabled="applyingThemeId === '__mikus_disable__' || !isMikusThemeActive"
-              >✕ {{ applyingThemeId === '__mikus_disable__' ? trans.saving : trans.close }}</button>
-              <a href="https://github.com/mikus-loli/komari-mikus" target="_blank" rel="noopener noreferrer" class="btn btn-sm">↗ {{ trans.view }}</a>
+              >{{ applyingThemeId === '__mikus_disable__' ? trans.saving : trans.close }}</button>
+              <a href="https://github.com/mikus-loli/komari-mikus" target="_blank" rel="noopener noreferrer" class="btn btn-sm">{{ trans.view }}</a>
             </div>
           </div>
         </div>
@@ -150,13 +148,13 @@
                 @click="previewTheme(theme)"
                 class="btn btn-sm"
                 :disabled="!getSelectedThemeUrl(theme) || previewingThemeId === theme.id"
-              >👁 {{ previewingThemeId === theme.id ? trans.saving : trans.preview }}</button>
+              >{{ previewingThemeId === theme.id ? trans.saving : trans.preview }}</button>
               <button
                 @click="applyTheme(theme)"
                 class="btn btn-sm btn-primary"
                 :disabled="!getSelectedThemeUrl(theme) || applyingThemeId === theme.id"
-              >⇄ {{ applyingThemeId === theme.id ? trans.saving : trans.switchTheme }}</button>
-              <a v-if="getSafeExternalUrl(theme.url)" :href="getSafeExternalUrl(theme.url)" target="_blank" rel="noopener noreferrer" class="btn btn-sm">↗ {{ trans.view }}</a>
+              >{{ applyingThemeId === theme.id ? trans.saving : trans.switchTheme }}</button>
+              <a v-if="getSafeExternalUrl(theme.url)" :href="getSafeExternalUrl(theme.url)" target="_blank" rel="noopener noreferrer" class="btn btn-sm">{{ trans.view }}</a>
             </div>
           </div>
         </div>
@@ -177,9 +175,9 @@
             <p class="theme-desc">{{ trans.themeStoreCreateDesc }}</p>
             <div class="theme-space"></div>
             <div class="theme-actions">
-              <a :href="THEME_DEV_DOC_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm">↗ {{ trans.themeStoreDevDoc }}</a>
-              <a :href="THEME_AI_PROMPT_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm">↗ {{ trans.themeStoreAiPrompt }}</a>
-              <a :href="THEME_SUBMIT_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">↗ {{ trans.themeStoreSubmit }}</a>
+              <a :href="THEME_DEV_DOC_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm">{{ trans.themeStoreDevDoc }}</a>
+              <a :href="THEME_AI_PROMPT_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm">{{ trans.themeStoreAiPrompt }}</a>
+              <a :href="THEME_SUBMIT_URL" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">{{ trans.themeStoreSubmit }}</a>
             </div>
           </div>
         </div>

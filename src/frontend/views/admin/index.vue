@@ -22,172 +22,180 @@
       @api-index-change="handleApiIndexChange"
     />
 
-    <div v-else class="container admin-container" id="admin-content">
-      <TerminalHeader :title="trans.adminPanel" />
-      <div v-if="adminSiteLoading" class="admin-loading-overlay">
-        <div class="loading-content">
-          <div class="loading-spinner"></div>
-          <div class="loading-text">$ {{ trans.switchingSite }}</div>
-        </div>
-      </div>
+    <div v-else class="nz-admin" id="admin-content">
+      <header class="nz-admin-header">
+        <div class="nz-admin-header-inner">
+          <a class="nz-admin-brand" href="/">
+            <span class="nz-admin-brand-logo"><img src="/favicon.png" alt="" /></span>
+            <span class="nz-admin-brand-name">{{ settings.site_title || 'Fable Dog Monitor' }}</span>
+            <span class="nz-admin-brand-badge">{{ trans.adminPanel }}</span>
+          </a>
 
-      <div class="main-panel">
-        <div class="panel-header">
-          <div class="panel-title">
-            <span class="prompt">$</span> {{ trans.sudoStatus }}
-          </div>
-          <div class="header-actions">
-            <button @click="refreshServers" class="btn" :disabled="adminSiteLoading">↻ {{ trans.refresh }}</button>
+          <div class="nz-admin-header-actions">
+            <a class="nz-admin-home" href="/">
+              <span>{{ trans.backToHome }}</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17 17 7" /><path d="M7 7h10v10" />
+              </svg>
+            </a>
             <select
               v-if="isMultipleMode"
               v-model.number="selectedApiIndex"
-              class="form-select admin-site-select"
+              class="nz-site-select"
               :disabled="adminSiteLoading"
+              :aria-label="trans.apiEndpoint"
               @change="handleAdminApiIndexChange"
             >
-              <option
-                v-for="(base, index) in apiBases"
-                :key="index"
-                :value="index"
-              >
-                [{{ index }}] {{ base }}
-              </option>
+              <option v-for="(base, index) in apiBases" :key="index" :value="index">[{{ index }}] {{ base }}</option>
             </select>
             <HelpTooltip v-if="isMultipleMode" :text="trans.apiEndpoint" />
-            <button @click="logout" class="btn btn-red">🚪 {{ trans.logout }}</button>
+            <button
+              type="button"
+              class="nz-icon-btn"
+              :disabled="adminSiteLoading"
+              :aria-label="trans.refresh"
+              :title="trans.refresh"
+              @click="refreshServers"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" />
+              </svg>
+            </button>
+            <TerminalHeader controls-only class="nz-admin-preferences" />
+            <button type="button" class="nz-avatar-btn" :title="trans.logout" @click="logout">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
+              </svg>
+              <span>{{ trans.logout }}</span>
+            </button>
           </div>
         </div>
 
-        <div class="stats-grid" id="stats-panel">
-          <div class="stat-card">
-            <div class="stat-main-value" id="stat-total">{{ stats.total }}</div>
-            <div class="stat-label">{{ trans.totalServers }}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-main-value" id="stat-online">{{ stats.online }}</div>
-            <div class="stat-label">{{ trans.online }}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-main-value" id="stat-offline">{{ stats.offline }}</div>
-            <div class="stat-label">{{ trans.offline }}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-main-value" id="stat-avg-cpu">{{ stats.avg_cpu }}%</div>
-            <div class="stat-label">{{ trans.avgCpu }}</div>
+        <div class="nz-admin-nav-wrap">
+          <nav class="nz-admin-nav" aria-label="Admin navigation">
+            <button class="nz-nav-tab" :class="{ active: activeTab === 'servers' }" @click="activeTab = 'servers'">{{ trans.servers }}</button>
+            <button class="nz-nav-tab" :class="{ active: activeTab === 'settings' }" @click="activeTab = 'settings'">{{ trans.settings }}</button>
+            <button class="nz-nav-tab" :class="{ active: activeTab === 'database' }" @click="activeTab = 'database'">{{ trans.dbManagement }}</button>
+            <button class="nz-nav-tab" :class="{ active: activeTab === 'themeStore' }" @click="activeTab = 'themeStore'">{{ trans.themeStore }}</button>
+          </nav>
+          <span v-if="isMultipleMode" class="nz-admin-nav-meta">{{ selectedApiBase }}</span>
+        </div>
+      </header>
+
+      <main class="nz-admin-main">
+        <div v-if="adminSiteLoading" class="admin-loading-overlay">
+          <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <div class="loading-text">{{ trans.switchingSite }}</div>
           </div>
         </div>
-      </div>
 
-      <div class="main-panel">
-        <div class="tabs">
-          <button
-            class="tab-btn"
-            :class="{ active: activeTab === 'servers' }"
-            @click="activeTab = 'servers'"
-          >{{ trans.servers }}</button>
-          <button
-            class="tab-btn"
-            :class="{ active: activeTab === 'settings' }"
-            @click="activeTab = 'settings'"
-          >{{ trans.settings }}</button>
-          <button
-            class="tab-btn"
-            :class="{ active: activeTab === 'database' }"
-            @click="activeTab = 'database'"
-          >{{ trans.dbManagement }}</button>
-          <button
-            class="tab-btn"
-            :class="{ active: activeTab === 'themeStore' }"
-            @click="activeTab = 'themeStore'"
-          >{{ trans.themeStore }}</button>
-          <button
-            class="tab-btn"
-            :class="{ active: activeTab === 'donation' }"
-            @click="activeTab = 'donation'"
-          >{{ trans.donation }}</button>
+        <div v-if="activeTab !== 'settings'" class="nz-page-head">
+          <div>
+            <h1>{{ activeTabTitle }}</h1>
+            <p v-if="isMultipleMode">{{ selectedApiBase }}</p>
+          </div>
         </div>
 
-        <ServerTable
-          v-model:new-server-name="newServerName"
-          v-model:new-server-group="newServerGroup"
-          :trans="trans"
-          :servers="servers"
-          :selected-servers="selectedServers"
-          :groups="groups"
-          :active-tab="activeTab"
-          :selected-api-index="selectedApiIndex"
-          :latest-agent-version="latestAgentVersion"
-          :cache-refreshing="cacheRefreshing"
-          :copied-server-id="copiedServerId"
-          :copied-note-server-id="copiedNoteServerId"
-          :copied-spec-key="copiedSpecKey"
-          @add-server="addServer"
-          @auto-discovery-cmd="openAutoDiscoveryModal"
-          @batch-edit="openBatchEditModal"
-          @batch-delete="batchDelete"
-          @toggle-select-all="toggleSelectAll"
-          @refresh-cache="refreshServersCache"
-          @select-all="handleSelectAll"
-          @drag-start="handleDragStart"
-          @drop="handleDrop"
-          @toggle-server="toggleServer"
-          @copy-note="copyServerNote"
-          @copy-spec="copyServerSpec"
-          @copy-cmd="copyCmd"
-          @edit="openEditModal"
-          @delete="openDeleteModal"
-        />
+        <div v-if="activeTab === 'servers'" class="nz-stat-grid" id="stats-panel">
+          <div class="nz-stat-card">
+            <div class="nz-stat-label">{{ trans.totalServers }}</div>
+            <div class="nz-stat-value" id="stat-total">{{ stats.total }}</div>
+          </div>
+          <div class="nz-stat-card accent">
+            <div class="nz-stat-label">{{ trans.online }}</div>
+            <div class="nz-stat-value" id="stat-online">{{ stats.online }}</div>
+          </div>
+          <div class="nz-stat-card">
+            <div class="nz-stat-label">{{ trans.offline }}</div>
+            <div class="nz-stat-value" id="stat-offline">{{ stats.offline }}</div>
+          </div>
+          <div class="nz-stat-card">
+            <div class="nz-stat-label">{{ trans.avgCpu }}</div>
+            <div class="nz-stat-value" id="stat-avg-cpu">{{ stats.avg_cpu }}%</div>
+          </div>
+        </div>
 
-        <SettingsPanel
-          ref="settingsPanelRef"
-          :trans="trans"
-          :settings="settings"
-          :servers="servers"
-          :password-visible="passwordVisible"
-          :active-tab="activeTab"
-          :selected-api-base="selectedApiBase"
-          :selected-api-index="selectedApiIndex"
-          :passkey-available="passkeyAvailable"
-          :current-origin="currentOrigin"
-          :saving="saving"
-          :change-admin-password="changeAdminPassword"
-          :test-notification-loading="testNotificationLoading"
-          :d1-usage-loading="d1UsageLoading"
-          @toggle-password="togglePassword"
-          @toggle-admin-password-change="toggleAdminPasswordChange"
-          @save-settings="saveSettings"
-          @upload-bg="uploadBg"
-          @upload-bg-mobile="uploadBgMobile"
-          @upload-favicon="uploadFavicon"
-          @send-test-notification="sendTestNotification"
-          @query-d1-usage="queryD1Usage"
-          @alert-message="alertMessage = $event"
-        />
+        <div class="nz-content">
+          <ServerTable
+            v-model:new-server-name="newServerName"
+            v-model:new-server-group="newServerGroup"
+            :trans="trans"
+            :servers="servers"
+            :selected-servers="selectedServers"
+            :groups="groups"
+            :active-tab="activeTab"
+            :selected-api-index="selectedApiIndex"
+            :latest-agent-version="latestAgentVersion"
+            :cache-refreshing="cacheRefreshing"
+            :copied-server-id="copiedServerId"
+            :copied-note-server-id="copiedNoteServerId"
+            :copied-spec-key="copiedSpecKey"
+            @add-server="addServer"
+            @auto-discovery-cmd="openAutoDiscoveryModal"
+            @batch-edit="openBatchEditModal"
+            @batch-delete="batchDelete"
+            @toggle-select-all="toggleSelectAll"
+            @refresh-cache="refreshServersCache"
+            @select-all="handleSelectAll"
+            @drag-start="handleDragStart"
+            @drop="handleDrop"
+            @toggle-server="toggleServer"
+            @copy-note="copyServerNote"
+            @copy-spec="copyServerSpec"
+            @copy-cmd="copyCmd"
+            @edit="openEditModal"
+            @delete="openDeleteModal"
+          />
 
-        <DatabasePanel
-          :trans="trans"
-          :active-tab="activeTab"
-          :db-loading="dbLoading"
-          :selected-api-index="selectedApiIndex"
-          @open-db-modal="openDbModal"
-        />
+          <SettingsPanel
+            ref="settingsPanelRef"
+            :trans="trans"
+            :settings="settings"
+            :servers="servers"
+            :password-visible="passwordVisible"
+            :active-tab="activeTab"
+            :selected-api-base="selectedApiBase"
+            :selected-api-index="selectedApiIndex"
+            :passkey-available="passkeyAvailable"
+            :current-origin="currentOrigin"
+            :saving="saving"
+            :change-admin-password="changeAdminPassword"
+            :test-notification-loading="testNotificationLoading"
+            :d1-usage-loading="d1UsageLoading"
+            @toggle-password="togglePassword"
+            @toggle-admin-password-change="toggleAdminPasswordChange"
+            @save-settings="saveSettings"
+            @upload-bg="uploadBg"
+            @upload-bg-mobile="uploadBgMobile"
+            @upload-favicon="uploadFavicon"
+            @send-test-notification="sendTestNotification"
+            @query-d1-usage="queryD1Usage"
+            @alert-message="alertMessage = $event"
+          />
 
-        <ThemeStorePanel
-          :trans="trans"
-          :active-tab="activeTab"
-          :selected-api-index="selectedApiIndex"
-          :current-theme-url="settings.theme_url"
-          :settings="settings"
-          @theme-applied="settings.theme_url = $event"
-          @theme-options-applied="handleThemeOptionsApplied"
-          @alert-message="alertMessage = $event"
-        />
+          <DatabasePanel
+            :trans="trans"
+            :active-tab="activeTab"
+            :db-loading="dbLoading"
+            :selected-api-index="selectedApiIndex"
+            @open-db-modal="openDbModal"
+          />
 
-        <DonationPanel
-          :trans="trans"
-          :active-tab="activeTab"
-        />
-      </div>
+          <ThemeStorePanel
+            :trans="trans"
+            :active-tab="activeTab"
+            :selected-api-index="selectedApiIndex"
+            :current-theme-url="settings.theme_url"
+            :settings="settings"
+            @theme-applied="settings.theme_url = $event"
+            @theme-options-applied="handleThemeOptionsApplied"
+            @alert-message="alertMessage = $event"
+          />
+        </div>
+      </main>
+
+      <Footer class="nz-admin-footer" />
 
       <EditServerModal
         :trans="trans"
@@ -217,12 +225,12 @@
         <div class="modal-dialog">
           <div class="modal-header">
             <div class="modal-title">{{ trans.autoUpdateRiskTitle }}</div>
-            <button class="modal-close" @click="cancelAutoUpdateWarning">✕</button>
+            <button class="modal-close" @click="cancelAutoUpdateWarning">×</button>
           </div>
 
           <div class="danger-box mb-4">
             <div class="flex-center-gap-sm mb-2">
-              <span class="danger-icon text-xl">⚠️</span>
+              <span class="danger-icon text-xl">!</span>
               <span class="danger-label">{{ trans.autoUpdateRiskTitle }}</span>
             </div>
             <p class="text-secondary text-sm line-height-1-6">
@@ -327,13 +335,13 @@
       <div id="dbModal" class="modal-overlay" :class="{ active: showDbModal }">
         <div class="modal-dialog">
           <div class="modal-header">
-            <div class="modal-title">$ {{ dbOperation === 'clearHistory' ? 'CLEAR HISTORY' : 'ALTER DATABASE' }}</div>
-            <button class="modal-close" @click="closeDbModal" :disabled="dbLoading">✕</button>
+            <div class="modal-title">{{ dbOperation === 'clearHistory' ? trans.clearHistory : trans.upgradeDatabase }}</div>
+            <button class="modal-close" @click="closeDbModal" :disabled="dbLoading">×</button>
           </div>
 
           <div v-if="dbOperation === 'clearHistory'" class="mb-4">
             <div class="flex-center-gap-sm mb-3">
-              <span class="danger-icon text-xl">⚠️</span>
+              <span class="danger-icon text-xl">!</span>
               <span class="danger-label">{{ trans.dangerOperation }}</span>
             </div>
             <p class="text-secondary text-sm line-height-1-6">
@@ -343,7 +351,7 @@
 
           <div v-if="dbOperation === 'upgrade'" class="mb-4">
             <div class="flex-center-gap-sm mb-3">
-              <span class="warning-icon text-xl">ℹ️</span>
+              <span class="warning-icon text-xl">i</span>
               <span style="color: var(--accent-yellow); font-weight: 600;">{{ trans.upgradeDatabase }}</span>
             </div>
             <p class="text-secondary text-sm line-height-1-6">
@@ -354,7 +362,7 @@
           <div v-if="dbResult" :class="dbResult.success ? 'warning-box' : 'danger-box'" class="mb-4">
             <div class="flex-center-gap-sm">
               <span :style="{ color: dbResult.success ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: '600' }">
-                {{ dbResult.success ? '✅' : '❌' }} {{ getMessage(dbResult.message) || (dbResult.success ? trans.operationSuccess : trans.operationFailed) }}
+                {{ getMessage(dbResult.message) || (dbResult.success ? trans.operationSuccess : trans.operationFailed) }}
               </span>
             </div>
             <div v-if="dbResult.error" class="text-red mt-2">
@@ -379,8 +387,8 @@
       <div v-if="d1UsageResult" id="d1UsageModal" class="modal-overlay active">
         <div class="modal-dialog">
           <div class="modal-header">
-            <div class="modal-title">$ D1, Workers & Durable Objects quota --utc</div>
-            <button class="modal-close" @click="d1UsageResult = null">✕</button>
+            <div class="modal-title">D1 / Workers / Durable Objects</div>
+            <button class="modal-close" @click="d1UsageResult = null">×</button>
           </div>
 
           <div v-if="d1UsageResult.success" class="mb-4">
@@ -538,13 +546,13 @@
       <div v-if="validationError" id="validationErrorModal" class="modal-overlay active">
         <div class="modal-dialog">
           <div class="modal-header">
-            <div class="modal-title">$ {{ trans.validationError }}</div>
-            <button class="modal-close" @click="validationError = null">✕</button>
+            <div class="modal-title">{{ trans.validationError }}</div>
+            <button class="modal-close" @click="validationError = null">×</button>
           </div>
 
           <div class="danger-box mb-4">
             <div class="flex-center-gap-sm">
-              <span class="danger-icon text-xl">⚠️</span>
+              <span class="danger-icon text-xl">!</span>
               <span class="danger-label">{{ validationError }}</span>
             </div>
           </div>
@@ -559,21 +567,21 @@
       <div v-if="saveResult" class="modal-overlay active">
         <div class="modal-dialog">
           <div class="modal-header">
-            <div class="modal-title">$ save --result</div>
-            <button class="modal-close" @click="saveResult = null">✕</button>
+            <div class="modal-title">{{ trans.saveConfig }}</div>
+            <button class="modal-close" @click="saveResult = null">×</button>
           </div>
 
           <div v-if="saveResult.success" class="success-box mb-4">
             <div class="flex-center-gap-sm">
               <span style="color: var(--accent-green); font-weight: 600;">
-                ✅ {{ saveResult.message || trans.saveSuccess }}
+                {{ saveResult.message || trans.saveSuccess }}
               </span>
             </div>
           </div>
 
           <div v-else class="danger-box mb-4">
             <div class="flex-center-gap-sm">
-              <span class="danger-label">❌ {{ saveResult.error }}</span>
+              <span class="danger-label">{{ saveResult.error }}</span>
             </div>
           </div>
 
@@ -587,8 +595,8 @@
       <div v-if="alertMessage" class="modal-overlay active">
         <div class="modal-dialog">
           <div class="modal-header">
-            <div class="modal-title">$ alert</div>
-            <button class="modal-close" @click="alertMessage = null">✕</button>
+            <div class="modal-title">{{ trans.adminPanel }}</div>
+            <button class="modal-close" @click="alertMessage = null">×</button>
           </div>
 
           <div class="mb-4">
@@ -602,7 +610,6 @@
         </div>
       </div>
 
-      <Footer />
     </div>
   </div>
 </template>
@@ -611,6 +618,7 @@
 import { ref, computed, onMounted, onScopeDispose, watch, nextTick, inject } from 'vue'
 import { startAuthentication, WebAuthnAbortService } from '@simplewebauthn/browser'
 import { useRoute, useRouter } from 'vue-router'
+import '../../styles/admin-nezha.css'
 import TerminalHeader from '../../components/TerminalHeader.vue'
 import Footer from '../../components/Footer.vue'
 import HelpTooltip from '../../components/HelpTooltip.vue'
@@ -619,7 +627,6 @@ import ServerTable from './components/ServerTable.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import DatabasePanel from './components/DatabasePanel.vue'
 import ThemeStorePanel from './components/ThemeStorePanel.vue'
-import DonationPanel from './components/DonationPanel.vue'
 import EditServerModal from './components/EditServerModal.vue'
 import BatchEditServersModal from './components/BatchEditServersModal.vue'
 import DeleteServerModal from './components/DeleteServerModal.vue'
@@ -968,6 +975,15 @@ const loginError = ref('')
 const loginLoading = ref(false)
 const adminSiteLoading = ref(false)
 const activeTab = ref('servers')
+const activeTabTitle = computed(() => {
+  const labels = {
+    servers: trans.value.servers,
+    settings: trans.value.settings,
+    database: trans.value.dbManagement,
+    themeStore: trans.value.themeStore
+  }
+  return labels[activeTab.value] || trans.value.adminPanel
+})
 const servers = ref([])
 const selectedServers = ref([])
 const stats = ref({ total: '-', online: 0, offline: 0, avg_cpu: 0 })

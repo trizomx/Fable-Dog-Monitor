@@ -1,17 +1,13 @@
 <template>
   <div id="tab-database" class="tab-content" :class="{ active: activeTab === 'database' }">
     <div class="settings-section">
-      <div class="section-title"><span>▸</span> {{ trans.dbManagement }}</div>
-
-      <div class="settings-grid">
+      <div class="database-actions">
         <div class="form-group">
-          <button @click="$emit('open-db-modal', 'upgrade')" class="btn btn-primary btn-lg" :disabled="dbLoading">⬆️ {{ trans.upgradeDatabase }}</button>
-          <p class="text-muted text-sm mt-2">{{ trans.upgradeDesc }}</p>
+          <button @click="$emit('open-db-modal', 'upgrade')" class="btn btn-primary btn-lg" :disabled="dbLoading">{{ trans.upgradeDatabase }}</button>
         </div>
 
         <div class="form-group">
-          <button @click="$emit('open-db-modal', 'clearHistory')" class="btn btn-red btn-lg" :disabled="dbLoading">🗑️ {{ trans.clearHistory }}</button>
-          <p class="text-muted text-sm mt-2">{{ trans.clearHistoryDesc }}</p>
+          <button @click="$emit('open-db-modal', 'clearHistory')" class="btn btn-red btn-lg" :disabled="dbLoading">{{ trans.clearHistory }}</button>
         </div>
       </div>
     </div>
@@ -19,13 +15,13 @@
     <div class="settings-section">
       <div class="section-title"><span>▸</span> {{ trans.exportServers }} / {{ trans.importServers }}</div>
 
-      <div class="settings-grid">
+      <div class="database-actions">
         <div class="form-group">
           <button @click="handleExport" class="btn btn-primary btn-lg" :disabled="dbLoading || exporting">
-            {{ exporting ? trans.exporting : '📤 ' + trans.exportServers }}
+            {{ exporting ? trans.exporting : trans.exportServers }}
           </button>
           <p v-if="exportNotice" class="text-sm mt-2" :style="{ color: exportNotice.success ? 'var(--accent-green)' : 'var(--accent-red)' }">
-            {{ exportNotice.success ? '✅' : '❌' }} {{ exportNotice.text }}
+            {{ exportNotice.text }}
           </p>
         </div>
 
@@ -38,18 +34,17 @@
             @change="handleFileSelect"
           />
           <button @click="$refs.fileInput.click()" class="btn btn-lg" :disabled="dbLoading || importing">
-            {{ importing ? trans.importing : '📥 ' + trans.importServers }}
+            {{ importing ? trans.importing : trans.importServers }}
           </button>
         </div>
       </div>
 
-      <p class="text-muted text-sm mt-2">{{ trans.importSettingsNote }}</p>
 
       <div v-if="importResult" class="mt-3">
         <div :class="importResult.success ? 'warning-box' : 'danger-box'" class="mb-2">
           <div class="flex-center-gap-sm">
             <span :style="{ color: importResult.success ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: '600' }">
-              {{ importResult.success ? '✅' : '❌' }} {{ trans.importResult }}
+              {{ trans.importResult }}
             </span>
           </div>
           <div class="mt-2 text-sm">

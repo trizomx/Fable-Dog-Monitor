@@ -3,7 +3,7 @@
     <div class="modal-dialog edit-server-modal">
       <div class="modal-header">
         <div class="modal-title">{{ currentServerName }}</div>
-        <button class="modal-close" @click="$emit('close')">✕</button>
+        <button class="modal-close" @click="$emit('close')">×</button>
       </div>
       <input type="hidden" v-model="editForm.id">
 

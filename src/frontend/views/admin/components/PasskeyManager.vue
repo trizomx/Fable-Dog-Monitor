@@ -20,7 +20,7 @@
         <input id="passkey-password" v-model="password" class="form-input" type="password" autocomplete="current-password" :disabled="busy" :placeholder="trans.passkeyPassword">
       </div>
       <p class="passkey-hint">{{ trans.passkeyPasswordHint }}</p>
-      <button type="button" class="btn btn-primary" :disabled="busy || !password" @click="add">{{ busy ? '⏳' : '+' }} {{ trans.passkeyAdd }}</button>
+      <button type="button" class="btn btn-primary" :disabled="busy || !password" @click="add">{{ busy ? '' : '+' }} {{ trans.passkeyAdd }}</button>
       <p v-if="message" role="status" class="passkey-message">{{ message }}</p>
     </template>
   </div>

@@ -1,7 +1,14 @@
 <template>
   <div id="tab-settings" class="tab-content" :class="{ active: activeTab === 'settings' }">
+    <div class="nz-settings-subnav" role="group" :aria-label="trans.settings">
+      <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'general'" :class="{ active: settingsSubTab === 'general' }" @click="settingsSubTab = 'general'">{{ trans.basicInfo }}</button>
+      <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'notifications'" :class="{ active: settingsSubTab === 'notifications' }" @click="settingsSubTab = 'notifications'">{{ trans.notifications }}</button>
+      <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'security'" :class="{ active: settingsSubTab === 'security' }" @click="settingsSubTab = 'security'">{{ trans.securitySettings }}</button>
+      <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'advanced'" :class="{ active: settingsSubTab === 'advanced' }" @click="settingsSubTab = 'advanced'">{{ trans.advancedSettings }}</button>
+    </div>
+
     <div class="settings-grid">
-      <div class="settings-section" v-if="canEditSiteSettings">
+      <div class="settings-section" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
         <div class="section-title"><span>▸</span> {{ trans.appearance }} 1</div>
 
         <div class="form-row">
@@ -56,7 +63,7 @@
                 >×</button>
               </div>
               <div class="upload-btn-wrapper">
-                <button class="btn btn-margin-0">📁 {{ trans.upload }}</button>
+                <button class="btn btn-margin-0">{{ trans.upload }}</button>
                 <input type="file" accept="image/*" @change="$emit('upload-bg', $event)">
               </div>
             </div>
@@ -79,7 +86,7 @@
                 >×</button>
               </div>
               <div class="upload-btn-wrapper">
-                <button class="btn btn-margin-0">📁 {{ trans.upload }}</button>
+                <button class="btn btn-margin-0">{{ trans.upload }}</button>
                 <input type="file" accept="image/*" @change="$emit('upload-bg-mobile', $event)">
               </div>
             </div>
@@ -102,7 +109,7 @@
                 >×</button>
               </div>
               <div class="upload-btn-wrapper">
-                <button class="btn btn-margin-0">📁 {{ trans.upload }}</button>
+                <button class="btn btn-margin-0">{{ trans.upload }}</button>
                 <input type="file" accept="image/*,.ico" @change="$emit('upload-favicon', $event)">
               </div>
             </div>
@@ -131,7 +138,7 @@
         </div>
       </div>
 
-      <div class="settings-section" v-if="canEditSiteSettings">
+      <div class="settings-section" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
         <div class="section-title"><span>▸</span> {{ trans.appearance }} 2</div>
 
         <div class="form-row">
@@ -163,7 +170,7 @@
 
       </div>
 
-      <div class="settings-section">
+      <div class="settings-section" v-show="settingsSubTab === 'general'">
         <div class="section-title"><span>▸</span> {{ trans.displayOptions }}</div>
 
         <div class="form-row">
@@ -263,7 +270,7 @@
         </div>
       </div>
 
-      <div class="settings-section">
+      <div class="settings-section" v-show="settingsSubTab === 'notifications'">
         <div class="section-title"><span>▸</span> {{ trans.notifications }}</div>
         <div class="form-row">
           <div class="form-group flex-1">
@@ -525,7 +532,7 @@
 
         <div class="form-row">
           <div class="form-group flex-1">
-            <button type="button" @click="$emit('send-test-notification')" class="btn btn-primary" :disabled="testNotificationLoading">{{ testNotificationLoading ? '⏳' : '📨' }} {{ trans.sendTestNotification }}</button>
+            <button type="button" @click="$emit('send-test-notification')" class="btn btn-primary" :disabled="testNotificationLoading">{{ trans.sendTestNotification }}</button>
           </div>
         </div>
 
@@ -621,7 +628,7 @@
         </div>
       </div>
 
-      <div class="settings-section">
+      <div class="settings-section" v-show="settingsSubTab === 'security'">
         <div class="section-title"><span>▸</span> {{ trans.securitySettings }}</div>
 
         <div class="form-row">
@@ -733,7 +740,7 @@
 
       </div>
 
-      <div class="settings-section">
+      <div class="settings-section" v-show="settingsSubTab === 'advanced'">
         <div class="section-title"><span>▸</span> {{ trans.cloudflareSettings }}</div>
 
         <div class="form-row">
@@ -758,13 +765,13 @@
 
         <div class="form-row">
           <div class="form-group  flex-1">
-            <button type="button" @click="$emit('query-d1-usage')" class="btn btn-primary btn-lg" :disabled="d1UsageLoading">{{ d1UsageLoading ? '⏳' : '🔍' }} {{ trans.queryD1Quota }}</button>
+            <button type="button" @click="$emit('query-d1-usage')" class="btn btn-primary btn-lg" :disabled="d1UsageLoading">{{ trans.queryD1Quota }}</button>
           </div>
         </div>
 
       </div>
 
-      <div class="settings-section">
+      <div class="settings-section" v-show="settingsSubTab === 'security'">
         <div class="section-title"><span>▸</span> {{ trans.adminLoginSettings }}</div>
 
         <div class="form-group">
@@ -836,9 +843,9 @@
 
       </div>
 
-      <PasskeyManager :trans="trans" :api-index="selectedApiIndex" :active="activeTab === 'settings'" :available="passkeyAvailable" />
+      <PasskeyManager v-show="settingsSubTab === 'security'" :trans="trans" :api-index="selectedApiIndex" :active="activeTab === 'settings'" :available="passkeyAvailable" />
 
-      <div class="settings-section">
+      <div class="settings-section" v-show="settingsSubTab === 'advanced'">
         <div class="section-title"><span>▸</span> {{ trans.pingNodes }}</div>
 
         <div class="ping-node-grid">
@@ -884,7 +891,7 @@
 
     <div class="settings-save-bar">
       <span class="settings-save-hint">{{ trans.saveHint }}</span>
-      <button @click="$emit('save-settings')" class="btn btn-primary btn-lg" :disabled="saving || hasPingNodeErrors || userAgentInvalid || appPasswordInvalid">{{ saving ? '⏳' : '💾' }} {{ saving ? trans.saving : trans.saveConfig }}</button>
+      <button @click="$emit('save-settings')" class="btn btn-primary btn-lg" :disabled="saving || hasPingNodeErrors || userAgentInvalid || appPasswordInvalid">{{ saving ? trans.saving : trans.saveConfig }}</button>
     </div>
   </div>
 </template>
@@ -923,6 +930,8 @@ const props = defineProps({
   testNotificationLoading: { type: Boolean, default: false },
   d1UsageLoading: { type: Boolean, default: false }
 })
+
+const settingsSubTab = ref('general')
 
 const emit = defineEmits([
   'toggle-password', 'toggle-admin-password-change',

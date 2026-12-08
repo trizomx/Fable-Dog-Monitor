@@ -4,13 +4,13 @@
       <div class="alert-line">
         <span>{{ trans.installCommand }}</span>
         <HelpTooltip>
-          <span>{{ trans.clickToCopy }} <strong>📋</strong> {{ trans.installCommand }}</span>
+          <span>{{ trans.clickToCopy }} {{ trans.installCommand }}</span>
         </HelpTooltip>
       </div>
     </div>
 
     <div class="toolbar">
-      <input type="text" v-model="newServerName" class="toolbar-input" :placeholder="'> ' + trans.serverName + '...'">
+      <input type="text" v-model="newServerName" class="toolbar-input" :placeholder="trans.serverName + '...'">
       <div class="toolbar-select-wrapper">
         <select v-model="selectedServerGroup" class="toolbar-select">
           <option v-for="group in serverGroupOptions" :key="group.value" :value="group.value">{{ group.label }}</option>
@@ -23,17 +23,35 @@
           class="toolbar-select toolbar-custom-input"
           :placeholder="trans.default || 'Default'"
         >
-        <button v-if="newServerGroup" @click="newServerGroup = ''" class="toolbar-select-clear" aria-label="Clear">✕</button>
+        <button v-if="newServerGroup" @click="newServerGroup = ''" class="toolbar-select-clear" aria-label="Clear">×</button>
       </div>
-      <button @click="$emit('add-server')" class="btn btn-primary">+ {{ trans.addServer }}</button>
-      <button @click="$emit('auto-discovery-cmd')" class="btn">🤖 {{ trans.autoAdd }}</button>
+      <button @click="$emit('add-server')" class="btn btn-primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        {{ trans.addServer }}
+      </button>
+      <button @click="$emit('auto-discovery-cmd')" class="btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="12" x="4" y="8" rx="3" /><path d="M9 12h.01M15 12h.01M9 16h6M12 4v4" /></svg>
+        {{ trans.autoAdd }}
+      </button>
     </div>
 
     <div class="batch-actions">
-      <button @click="$emit('batch-edit')" class="btn btn-blue" :disabled="selectedServers.length === 0">✏️ {{ trans.batchEdit }}</button>
-      <button @click="$emit('batch-delete')" class="btn btn-red">🗑 {{ trans.batchDelete }}</button>
-      <button @click="$emit('toggle-select-all')" class="btn">☐ {{ trans.toggleAll }}</button>
-      <button @click="$emit('refresh-cache')" class="btn" :disabled="cacheRefreshing">{{ cacheRefreshing ? '⏳' : '🔄' }} {{ trans.refreshCache }}</button>
+      <button @click="$emit('batch-edit')" class="btn btn-blue" :disabled="selectedServers.length === 0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+        {{ trans.batchEdit }}
+      </button>
+      <button @click="$emit('batch-delete')" class="btn btn-red">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" /></svg>
+        {{ trans.batchDelete }}
+      </button>
+      <button @click="$emit('toggle-select-all')" class="btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="3" /><path d="m8 12 2.5 2.5L16 9" /></svg>
+        {{ trans.toggleAll }}
+      </button>
+      <button @click="$emit('refresh-cache')" class="btn" :disabled="cacheRefreshing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
+        {{ trans.refreshCache }}
+      </button>
     </div>
 
     <div class="table-wrapper">
@@ -44,18 +62,18 @@
               <HelpTooltip :text="trans.dragSort" />
             </th>
             <th class="col-width-30"><input type="checkbox" id="select-all" @change="$emit('select-all', $event)" class="checkbox-accent-green"></th>
-            <th>{{ trans.hostname.toUpperCase() }}</th>
+            <th>{{ trans.hostname }}</th>
             <th>IP</th>
-            <th>{{ trans.group.toUpperCase() }}</th>
-            <th>{{ trans.tags.toUpperCase() }}</th>
-            <th>{{ trans.note.toUpperCase() }}</th>
-            <th>{{ trans.price.toUpperCase() }}</th>
-            <th>{{ trans.expirationDate.toUpperCase() }}</th>
-            <th>{{ trans.autoRenewal.toUpperCase() }}</th>
-            <th>{{ trans.traffic.toUpperCase() }}</th>
-            <th>{{ trans.agentVersion.toUpperCase() }}</th>
-            <th>{{ trans.status.toUpperCase() }}</th>
-            <th>{{ trans.actions.toUpperCase() }}</th>
+            <th>{{ trans.group }}</th>
+            <th>{{ trans.tags }}</th>
+            <th>{{ trans.note }}</th>
+            <th>{{ trans.price }}</th>
+            <th>{{ trans.expirationDate }}</th>
+            <th>{{ trans.autoRenewal }}</th>
+            <th>{{ trans.traffic }}</th>
+            <th>{{ trans.agentVersion }}</th>
+            <th>{{ trans.status }}</th>
+            <th>{{ trans.actions }}</th>
           </tr>
         </thead>
         <tbody>
@@ -153,14 +171,21 @@
               >{{ server.agent_version || '●' }}</span>
             </td>
             <td>
-              <span :style="{ color: server.is_online ? 'var(--accent-green)' : 'var(--accent-red)' }" class="font-bold">{{ (server.is_online ? '● ' + trans.online : '● ' + trans.offline).toUpperCase() }}</span>
+              <span :style="{ color: server.is_online ? 'var(--accent-green)' : 'var(--accent-red)' }" class="font-bold">{{ server.is_online ? '● ' + trans.online : '● ' + trans.offline }}</span>
             </td>
             <td>
               <div class="action-group">
                 <div class="action-btns">
-                  <button @click="$emit('copy-cmd', server.id)" class="btn btn-icon btn-green" :aria-label="trans.copy">{{ copiedServerId === server.id ? '✅' : '📋' }}</button>
-                  <button @click="$emit('edit', server)" class="btn btn-icon btn-blue" :aria-label="trans.edit">✏️</button>
-                  <button @click="$emit('delete', server.id)" class="btn btn-icon btn-red" :aria-label="trans.delete">🗑️</button>
+                  <button @click="$emit('copy-cmd', server.id)" class="btn btn-icon btn-green" :aria-label="copiedServerId === server.id ? trans.copied : trans.copy">
+                    <svg v-if="copiedServerId === server.id" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>
+                  </button>
+                  <button @click="$emit('edit', server)" class="btn btn-icon btn-blue" :aria-label="trans.edit">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                  </button>
+                  <button @click="$emit('delete', server.id)" class="btn btn-icon btn-red" :aria-label="trans.delete">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" /></svg>
+                  </button>
                 </div>
               </div>
             </td>

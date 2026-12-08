@@ -3,7 +3,7 @@
     <div class="modal-dialog">
       <div class="modal-header">
         <div class="modal-title">{{ trans.autoAdd }}</div>
-        <button class="modal-close" @click="$emit('close')">✕</button>
+        <button class="modal-close" @click="$emit('close')">×</button>
       </div>
 
       <div class="form-row">
@@ -116,7 +116,7 @@
       </div>
 
       <div class="modal-footer flex-justify-between">
-        <button @click="$emit('copy-cmd')" class="btn btn-primary">{{ copied ? '✅ ' + trans.copied : '📋 ' + trans.copy }}</button>
+        <button @click="$emit('copy-cmd')" class="btn btn-primary">{{ copied ? trans.copied : trans.copy }}</button>
         <button @click="$emit('close')" class="btn">{{ trans.cancel }}</button>
       </div>
     </div>
