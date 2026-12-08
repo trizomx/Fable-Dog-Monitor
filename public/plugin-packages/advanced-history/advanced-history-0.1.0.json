@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "advanced_history",
+  "name": "Uptime and 30-day history",
+  "developer": "Fable Dog Monitor",
+  "version": "0.1.0",
+  "description": "Server uptime for 1, 7 and 30 days, and up to 30 days of metric history.",
+  "type": "bundled_runtime",
+  "config": {}
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterAndSortPlugins } from '../src/frontend/views/admin/components/pluginList.js';
+import { canRemovePlugin, filterAndSortPlugins } from '../src/frontend/views/admin/components/pluginList.js';
 
 const rows = [
   { id: 'advanced_history', name: 'Advanced', developer: 'Fable Dog', version: '0.1.0', enabled: true },
@@ -26,4 +26,13 @@ test('plugin list combines status and search and sorts names and versions withou
   assert.deepEqual(select({query:'主题公告', sort:'name'}), ['notice-a','notice-c']);
   assert.deepEqual(select({sort:'version'}), ['notice-a','notice-c','advanced_history']);
   assert.deepEqual(select(), ['advanced_history','notice-c','notice-a']);
+});
+
+test('delete menu requires an imported plugin or explicit bundled-runtime removal support', () => {
+  assert.equal(canRemovePlugin({ id: 'advanced_history', source: 'built_in' }), false);
+  assert.equal(canRemovePlugin({ id: 'advanced_history', source: 'built_in', removable: true }), true);
+  assert.equal(canRemovePlugin({ source: 'built_in', removable: false }), false);
+  assert.equal(canRemovePlugin({ source: 'built_in', removable: 'true' }), false);
+  assert.equal(canRemovePlugin({ source: 'imported' }), true);
+  assert.equal(canRemovePlugin(null), false);
 });

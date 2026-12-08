@@ -62,7 +62,7 @@ const renderMikusStartupLoading = (siteTitle) => {
   `
 }
 
-const applyStartupThemeOptions = (config) => {
+const applyStartupThemeOptions = (config, isAdmin) => {
   const enabled = isMikusThemeEnabled(config?.theme_options)
   setMikusThemeClass(enabled)
   try {
@@ -70,7 +70,7 @@ const applyStartupThemeOptions = (config) => {
   } catch (error) {
     console.error('Failed to apply custom colors:', error)
   }
-  if (enabled) {
+  if (enabled && !isAdmin) {
     renderMikusStartupLoading(config?.site_title)
   }
 }
@@ -354,7 +354,7 @@ async function initApp() {
 
   applyDefaultTheme(config?.preferred_theme)
   await applyDefaultLanguage(config?.default_language)
-  applyStartupThemeOptions(config)
+  applyStartupThemeOptions(config, isAdmin)
 
   // 仅全局模式需要在启动时验证 Turnstile；登录模式在 Admin 页面的登录表单中验证
   if (config.turnstile_enabled) {
@@ -369,20 +369,38 @@ async function initApp() {
     }
   }
 
+  if (!isAdmin && !config.is_public && !config.authorization) {
+    window.location.replace(ADMIN_ENTRY_URL)
+    return
+  }
+
   const app = createApp(App)
   app.provide('appConfig', config || {})
   app.use(router)
-  app.mount('#app').$nextTick(() => {
-    if (!isAdmin && !config.is_public && !config.authorization) {
-      window.location.replace(ADMIN_ENTRY_URL)
-    }
+  // Lazy route JS and CSS can load after the initial mount. Keep the opaque
+  // startup screen up until the correct page is ready, not for a fixed delay.
+  try {
+    await router.isReady()
+    await app.mount('#app').$nextTick()
+    document.getElementById('loading')?.remove()
+  } catch (error) {
+    console.error('Could not load initial page:', error)
     const loading = document.getElementById('loading')
-    if (loading) {
-      setTimeout(() => {
-        loading.remove()
-      }, isAdmin ? 120 : 1000)
-    }
-  })
+    if (!loading) return
+    const panel = document.createElement('div')
+    panel.className = 'loading-content'
+    const message = document.createElement('p')
+    message.setAttribute('role', 'alert')
+    message.textContent = trans().refreshToRetry
+    const retry = document.createElement('button')
+    retry.type = 'button'
+    retry.className = 'btn'
+    retry.textContent = trans().refresh
+    retry.addEventListener('click', () => window.location.reload())
+    panel.append(message, retry)
+    loading.replaceChildren(panel)
+    retry.focus()
+  }
 }
 
 initApp()

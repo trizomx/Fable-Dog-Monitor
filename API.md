@@ -598,7 +598,7 @@ CORS_ALLOWED_ORIGINS=https://status.example.com,https://admin.example.com
 
 ***
 
-**可选插件能力**：`plugins.advanced_history` 对匿名主题也可读，只包含 `enabled`（布尔）、`online_history_days`（启用时为 `[1,7,30]`，停用时为 `[]`）和 `metric_history_max_hours`（启用 `720`，停用 `168`）。能力不代表用户授权。配置响应不缓存；首次升级或未配置时默认启用。
+**可选插件能力**：`plugins.advanced_history` 对匿名主题也可读，只包含 `enabled`（布尔）、`online_history_days`（启用时为 `[1,7,30]`，停用时为 `[]`）和 `metric_history_max_hours`（启用 `720`，停用 `168`）。能力不代表用户授权。配置响应不缓存；首次升级或未配置时默认启用。显式卸载与停用均对外返回关闭；卸载后重新安装默认关闭。
 
 启用的站点公告通过 `plugins.site_notices` 返回数组，形如 `[{ "id": "site-maintenance-notice", "title": "维护公告", "level": "warning", "message": "周六凌晨维护" }]`。禁用的公告不返回；私有站点及全局 Turnstile 的访问限制仍然适用。公告标题和内容都是纯文本，定制主题必须按文本渲染，不要插入 HTML。
 
@@ -1164,13 +1164,13 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 
 **插件管理**（仅管理员，`POST /admin/api`；App 口令不可写入）：
 
-- `{"action":"get_plugins"}` 返回 `{advanced_history, plugins}`。内置插件拥有 `id`、`name`、`developer`、`version`、`source: "built_in"` 和 `enabled`；导入插件额外返回清单字段及 `source: "imported"`。
-- `{"action":"set_advanced_history","enabled":false}` 保留既有协议，返回 `{advanced_history}`。模式与访问权限不变。
+- `{"action":"get_plugins"}` 返回 `{advanced_history, plugins}`。内置插件拥有 `id`、`name`、`developer`、`version`、`source: "built_in"` 和 `enabled`；支持清单重装的内置插件同时声明 `removable: true`。已卸载的插件不在列表中；导入公告额外返回清单字段及 `source: "imported"`。
+- `{"action":"set_advanced_history","enabled":false}` 保留既有协议，返回 `{advanced_history}`。未安装返回 404，旧版前端不能通过此操作重新激活已卸载插件。访问权限不变。
 - `{"action":"install_plugin","manifest":"<JSON 文件的全部文本>"}` 安装声明式插件，返回 `{plugin}`。同一 ID 不覆盖，新插件默认关闭。重复 ID 或数量达到上限返回 409。
 - `{"action":"set_imported_plugin","id":"site-maintenance-notice","enabled":true}` 返回 `{id,enabled}`。启用参数必须是布尔值。不存在返回 404。
-- `{"action":"remove_plugin","id":"site-maintenance-notice"}` 删除导入插件的清单与状态，返回 `{id}`，不影响内置插件或历史。请保留原清单以便重装。
+- `{"action":"remove_plugin","id":"site-maintenance-notice"}` 删除导入公告的清单与状态，返回 `{id}`。若 `id` 为 `advanced_history`，仅标记该运行时未安装；不删历史样本。再次删除返回 404。请保留原清单以便重装。
 
-清单最多 8 KiB，单站最多安装 16 个导入插件。当前只支持 `manifest_version: 1` 的 `type: "site_announcement"`（仅纯文本）；可从插件商店下载 [安装示例](public/plugin-examples/site-announcement.json)。不支持外部 URL、脚本、HTML 渲染或未实现的插件类型。插件设置不随站点配置备份导入/导出，公告编辑目前需修改原清单并重新安装。
+清单最多 8 KiB，单站最多安装 16 个导入公告。清单 v1 支持 [纯文本公告](public/plugin-examples/site-announcement.json) 和一个精确登记的 [高级历史 v0.1.0 包](public/plugin-packages/advanced-history/advanced-history-0.1.0.json)（不占公告名额）。高级历史包只声明当前宿主已编译的运行时；不从文件加载代码。[导出、重装和兼容性](public/plugin-packages/advanced-history/README.md)。不支持外部 URL、脚本、HTML 渲染或未实现的插件类型。插件设置不随站点配置备份导入/导出，公告编辑目前需修改原清单并重新安装。
 
 ### 3.1.1 Passkey 登录与管理
 

@@ -1,5 +1,6 @@
 import { ref, onMounted } from "vue";
 import { STORAGE } from "../utils/constants";
+import { applyAdminPalette } from "../utils/adminPaletteTransition.js";
 import { isAdminPath } from "../router/adminEntryUrl.js";
 
 const STORAGE_KEY = STORAGE.THEME_PREFERENCE;
@@ -33,19 +34,22 @@ const resolveTheme = (theme) => {
   return theme;
 };
 
-const applyTheme = (theme) => {
+const applyTheme = (theme, animate = false) => {
   const resolved = resolveTheme(theme);
-  document.body.classList.remove("dark", "light");
-  if (resolved !== "dark") {
-    document.body.classList.add(resolved);
-  }
-  if (isAdminPath() || /^#\/?admin(?:\?|$)/.test(window.location.hash)) {
-    document.documentElement.dataset.adminTheme = resolved;
-    try {
-      localStorage.setItem("admin_resolved_theme", resolved);
-    } catch (_) {}
-  }
-  themeChangeCallbacks.forEach((cb) => cb(resolved));
+  const admin = isAdminPath() || /^#\/?admin(?:\?|$)/.test(window.location.hash);
+  const commit = () => {
+    document.body.classList.remove("dark");
+    document.body.classList.toggle("light", resolved === "light");
+    if (admin) {
+      document.documentElement.dataset.adminTheme = resolved;
+      try {
+        localStorage.setItem("admin_resolved_theme", resolved);
+      } catch (_) {}
+    }
+    themeChangeCallbacks.forEach((cb) => cb(resolved));
+  };
+  if (admin) applyAdminPalette(resolved, commit, animate);
+  else commit();
 };
 
 // 模块级媒体查询监听器:仅注册一次,系统明暗变化且处于 auto 模式时实时切换
@@ -62,7 +66,7 @@ const ensureSystemThemeListener = () => {
   systemThemeMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
   systemThemeListener = () => {
     if (currentTheme.value === "auto") {
-      applyTheme("auto");
+      applyTheme("auto", true);
     }
   };
   // 兼容旧版 Safari:addListener 已废弃但部分浏览器仍需
@@ -83,7 +87,7 @@ export const useTheme = () => {
     const normalizedTheme = normalizeTheme(theme);
     localStorage.setItem(STORAGE_KEY, normalizedTheme);
     currentTheme.value = normalizedTheme;
-    applyTheme(normalizedTheme);
+    applyTheme(normalizedTheme, true);
   };
 
   const toggleTheme = () => {

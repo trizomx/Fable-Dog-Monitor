@@ -6,18 +6,16 @@ import { getServerDetail } from '../../utils/cache.js';
 import { getRealtimeStateForServers } from '../../handlers/dashboard.js';
 import { createSuccessResponse, createBadRequestResponse, createNotFoundResponse, createUnauthorizedResponse, createErrorResponse } from '../../utils/errors.js';
 import { getOnlineHistory } from './onlineHistory.js';
+import { getHistoryInstallation, setHistoryEnabled } from './lifecycle.js';
 
-const SETTING_KEY = 'plugin:advanced_history:enabled';
 const ONLINE_DAYS = [1, 7, 30];
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 async function isAdvancedHistoryEnabled(db) {
-  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(SETTING_KEY).first();
-  // Upgrade without a migration. Malformed existing values do not enable the feature.
-  return row === null || row.value === 'true';
+  return (await getHistoryInstallation(db)).enabled;
 }
 
-function capabilities(enabled) {
+export function historyCapabilities(enabled) {
   return {
     enabled,
     online_history_days: enabled ? [...ONLINE_DAYS] : [],
@@ -26,14 +24,13 @@ function capabilities(enabled) {
 }
 
 export async function getAdvancedHistoryCapabilities(db) {
-  return capabilities(await isAdvancedHistoryEnabled(db));
+  return historyCapabilities(await isAdvancedHistoryEnabled(db));
 }
 
 export async function handleSetAdvancedHistory({ env, data }) {
   if (typeof data.enabled !== 'boolean') return createBadRequestResponse('enabled must be a boolean');
-  await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-    .bind(SETTING_KEY, String(data.enabled)).run();
-  return createSuccessResponse({ advanced_history: capabilities(data.enabled) }, NO_STORE);
+  if (!await setHistoryEnabled(env.DB, data.enabled)) return createNotFoundResponse('pluginNotInstalled');
+  return createSuccessResponse({ advanced_history: historyCapabilities(data.enabled) }, NO_STORE);
 }
 
 function unavailable() {

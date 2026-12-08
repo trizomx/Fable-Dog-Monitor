@@ -12,3 +12,7 @@ export function filterAndSortPlugins(plugins, { query, status, sort, nameOf, des
   if (sort === 'version') rows.sort((a, b) => collator.compare(b.version, a.version));
   return rows;
 }
+
+// Older hosts omit removable for built-ins; never advertise deletion on those deployments.
+export const canRemovePlugin = plugin => plugin?.source === 'imported'
+  || (plugin?.source === 'built_in' && plugin.removable === true);

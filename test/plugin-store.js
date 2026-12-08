@@ -46,7 +46,7 @@ export async function assertPluginStoreLifecycle(db) {
   assert.deepEqual((await config()).site_notices, []);
   assert.equal((await set('true')).status, 400);
   assert.equal((await set(true, 'missing')).status, 404);
-  assert.equal((await remove('advanced_history')).status, 400);
+  assert.equal((await remove('unknown_builtin')).status, 400);
   assert.equal((await set(true)).status, 200);
   assert.equal((await list())[1].enabled, true);
   const notices = [{id:manifest.id,title:manifest.name,level:manifest.config.level,message:manifest.config.message}];

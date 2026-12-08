@@ -1,6 +1,8 @@
-import { getAdvancedHistoryCapabilities } from '../advancedHistory/index.js';
+import { historyCapabilities } from '../advancedHistory/index.js';
 import { AppError, createBadRequestResponse, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
-import { isStorePluginId, MAX_IMPORTED_PLUGINS, parsePluginManifest } from './manifest.js';
+import { getHistoryInstallation, reinstallHistory, uninstallHistory } from '../advancedHistory/lifecycle.js';
+import { HISTORY_PACKAGE } from '../advancedHistory/package.js';
+import { ANNOUNCEMENT_TYPE, isStorePluginId, MAX_IMPORTED_PLUGINS, parsePluginManifest } from './manifest.js';
 
 const STORE_KEY_PREFIX = 'plugin:manifest:';
 const STORE_KEYS = STORE_KEY_PREFIX + '*';
@@ -14,7 +16,7 @@ async function listImportedPlugins(db) {
     try {
       const stored = JSON.parse(row.value);
       const manifest = parsePluginManifest(JSON.stringify(stored.manifest));
-      if (!manifest || row.key !== STORE_KEY_PREFIX + manifest.id) return [];
+      if (manifest?.type !== ANNOUNCEMENT_TYPE || row.key !== STORE_KEY_PREFIX + manifest.id) return [];
       return [{ ...manifest, source: 'imported', enabled: stored.enabled === true }];
     } catch {
       return [];
@@ -28,24 +30,25 @@ export async function getPublicSiteNotices(db) {
     .map(({ id, name, config: { level, message } }) => ({ id, title: name, level, message }));
 }
 
+function historyEntry(enabled) {
+  return { ...HISTORY_PACKAGE, source: 'built_in', removable: true, enabled };
+}
+
 export async function handleGetPlugins({ env }) {
-  const advanced_history = await getAdvancedHistoryCapabilities(env.DB);
+  const { installed, enabled } = await getHistoryInstallation(env.DB);
   return createSuccessResponse({
-    advanced_history, // Backward compatible with the first version of the admin panel.
-    plugins: [{
-      id: 'advanced_history',
-      source: 'built_in',
-      name: 'Uptime and 30-day history',
-      version: '0.1.0',
-      developer: 'Fable Dog Monitor',
-      enabled: advanced_history.enabled
-    }, ...await listImportedPlugins(env.DB)]
+    advanced_history: historyCapabilities(enabled), // Preserves the first admin panel's capability contract.
+    plugins: [...(installed ? [historyEntry(enabled)] : []), ...await listImportedPlugins(env.DB)]
   }, NO_STORE);
 }
 
 export async function handleInstallPlugin({ env, data }) {
   const manifest = parsePluginManifest(data.manifest);
   if (!manifest) return createBadRequestResponse('pluginInvalidManifest');
+  if (manifest.id === HISTORY_PACKAGE.id) {
+    if (!await reinstallHistory(env.DB)) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
+    return createSuccessResponse({ plugin: historyEntry(false) }, NO_STORE);
+  }
   const key = STORE_KEY_PREFIX + manifest.id;
   const result = await env.DB.prepare(
     `INSERT INTO settings (key, value)
@@ -69,6 +72,10 @@ export async function handleSetImportedPlugin({ env, data }) {
 }
 
 export async function handleRemovePlugin({ env, data }) {
+  if (data.id === HISTORY_PACKAGE.id) {
+    if (!await uninstallHistory(env.DB)) return createNotFoundResponse('pluginNotInstalled');
+    return createSuccessResponse({ id: HISTORY_PACKAGE.id }, NO_STORE);
+  }
   if (!isStorePluginId(data.id)) return createBadRequestResponse('pluginInvalidState');
   const result = await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(STORE_KEY_PREFIX + data.id).run();
   if (!result.meta.changes) return createNotFoundResponse('pluginNotInstalled');

@@ -2292,3 +2292,40 @@ body:not(.light):has(#admin-content) .help-tooltip-panel::before {
 html.nz-admin-route {
     overflow-y: scroll;
 }
+
+/* Only an admin palette swap disables component transitions. The root snapshot
+   covers the header, scroll area, dialogs and any teleported overlays together. */
+html.admin-palette-change,
+html.admin-palette-change *,
+html.admin-palette-change *::before,
+html.admin-palette-change *::after {
+    transition: none !important;
+}
+
+/* Capture only the old root. Capturing the new root too removes the live
+   controls from hit-testing for the whole fade, even with pointer-events:none. */
+html.admin-theme-fade.admin-theme-live {
+    view-transition-name: none;
+}
+
+html.admin-theme-fade::view-transition {
+    pointer-events: none;
+}
+
+html.admin-theme-fade::view-transition-group(root) {
+    animation: none;
+}
+
+html.admin-theme-fade::view-transition-old(root) {
+    mix-blend-mode: normal;
+    animation: nz-admin-theme-out 280ms ease-in-out both;
+}
+
+@keyframes nz-admin-theme-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html.admin-theme-fade::view-transition-old(root) { animation-duration: 0s; }
+}

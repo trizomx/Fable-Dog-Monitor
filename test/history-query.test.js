@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Miniflare } from 'miniflare';
 import { assertAdvancedHistoryLifecycle } from './advanced-history-plugin.js';
+import { assertHistoryPackageRoundTrip } from './advanced-history-package.js';
 import { assertPluginStoreLifecycle } from './plugin-store.js';
 
 import {
@@ -285,6 +286,8 @@ test('30-day queries require a login and cross weekly boundaries in the same tab
       () => assertAdvancedHistoryLifecycle(db));
     await t.test('plugin store: validated import, access, toggles, removal and capacity',
       () => assertPluginStoreLifecycle(db));
+    await t.test('exported history package: install twice, toggle, uninstall, retain data and access controls',
+      () => assertHistoryPackageRoundTrip(db));
   } finally {
     await miniflare.dispose();
   }

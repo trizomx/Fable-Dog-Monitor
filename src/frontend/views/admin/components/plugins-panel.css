@@ -155,7 +155,67 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
 .plugin-dialog-header .plugin-icon-button { font-size: 22px; }
 .plugin-dialog p { margin-block: 8px; overflow-wrap: anywhere; }
 .plugin-dialog-actions { flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.plugin-dialog-actions input { max-width: 100%; min-width: 0; font: inherit; }
+.plugin-drop-area { margin-top: 12px; }
+.plugin-dropzone {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 150px;
+    padding: 20px 14px;
+    border: 1px dashed color-mix(in srgb, var(--nz-muted-fg) 55%, var(--nz-border));
+    border-radius: 9px;
+    background: var(--nz-muted);
+    color: var(--nz-fg);
+    font: inherit;
+    font-weight: 500;
+    text-align: center;
+    cursor: pointer;
+}
+.plugin-dropzone > * { pointer-events: none; }
+.plugin-dropzone:not(:disabled):hover,
+.plugin-dropzone-active {
+    border-color: var(--nz-info);
+    background: color-mix(in srgb, var(--nz-info) 9%, var(--nz-card));
+}
+.plugin-dropzone:focus-visible, .plugin-example-link:focus-visible {
+    outline: 2px solid var(--nz-info);
+    outline-offset: 2px;
+}
+.plugin-dropzone:disabled { opacity: .65; cursor: not-allowed; }
+.plugin-drop-glyph {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--nz-border);
+    border-radius: 9px;
+    background: var(--nz-card);
+    color: var(--nz-muted-fg);
+}
+.plugin-dropzone-active .plugin-drop-glyph { color: var(--nz-info); }
+.plugin-import-footer, .plugin-import-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+.plugin-import-footer { justify-content: space-between; margin-top: 16px; }
+.plugin-import-actions { justify-content: flex-end; margin-inline-start: auto; }
+.plugin-example-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    max-width: 100%;
+    border-radius: 4px;
+    color: var(--nz-muted-fg);
+    font-size: 13px;
+    text-decoration: none;
+}
+.plugin-example-link:hover { color: var(--nz-fg); text-decoration: underline; }
+.plugin-example-link svg { width: 15px; height: 15px; }
 .plugin-dialog-footer { justify-content: flex-end; }
 .plugin-subtle { color: var(--nz-muted-fg); }
 .plugin-preview { margin-top: 12px; padding: 12px; border: 1px solid var(--nz-border); border-radius: 7px; overflow-wrap: anywhere; }

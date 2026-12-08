@@ -70,9 +70,9 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
               </summary>
               <div class="plugin-menu-items">
-                <button type="button" @click="openDetails(plugin, $event)">{{ trans.pluginDetails }}</button>
-                <button v-if="plugin.source === 'imported'" type="button" :disabled="busy || !confirmed"
-                  class="plugin-danger-action" @click="openDetails(plugin, $event, true)">{{ trans.pluginRemove }}</button>
+                <button type="button" @click="openPluginDialog(plugin, $event)">{{ trans.pluginDetails }}</button>
+                <button v-if="canRemovePlugin(plugin)" type="button" :disabled="busy || !confirmed"
+                  class="plugin-danger-action" @click="openPluginDialog(plugin, $event, 'delete')">{{ trans.pluginRemove }}</button>
               </div>
             </details>
           </div>
@@ -84,49 +84,69 @@
     </div>
 
     <dialog ref="installDialog" class="plugin-dialog" aria-labelledby="plugin-install-heading"
-      @cancel="preventCloseWhileBusy" @close="clearInstall">
+      @cancel="preventCloseWhileBusy" @close="clearInstall" @dragover.prevent @drop.prevent>
       <div class="plugin-dialog-header">
         <h2 id="plugin-install-heading">{{ trans.pluginImport }}</h2>
         <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="installDialog.close()">×</button>
       </div>
-      <p>{{ trans.pluginImportHelp }}</p>
-      <div class="plugin-dialog-actions">
-        <input type="file" accept=".json,application/json" :aria-label="trans.pluginImport" :disabled="busy" @change="previewFile" />
-        <a class="btn" href="/plugin-examples/site-announcement.json" download>{{ trans.pluginExample }}</a>
+      <div class="plugin-drop-area" @dragenter.prevent="enterDropzone" @dragleave="leaveDropzone"
+        @dragover.prevent="overDropzone" @drop.prevent.stop="dropManifest">
+        <input ref="manifestInput" type="file" accept=".json,application/json" hidden @change="selectManifest" />
+        <button type="button" class="plugin-dropzone" :class="{ 'plugin-dropzone-active': dragDepth > 0 }"
+          :disabled="busy || !confirmed" autofocus @click="manifestInput.click()">
+          <span class="plugin-drop-glyph">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg>
+          </span>
+          <span>{{ trans.pluginDropzone }}</span>
+        </button>
       </div>
       <div v-if="preview" class="plugin-preview">
-        <strong>{{ preview.manifest.name }}</strong>
+        <strong>{{ preview.manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryName : preview.manifest.name }}</strong>
         <p class="plugin-subtle">{{ preview.manifest.developer }} · v{{ preview.manifest.version }}</p>
-        <p>{{ preview.manifest.description }}</p>
-        <p class="plugin-message">{{ preview.manifest.config.message }}</p>
+        <p>{{ preview.manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryHelp : preview.manifest.description }}</p>
+        <p v-if="preview.manifest.type === ANNOUNCEMENT_TYPE" class="plugin-message">{{ preview.manifest.config.message }}</p>
       </div>
       <p v-if="installError" class="plugin-error" role="alert">{{ trans[installError] }}</p>
-      <div class="plugin-dialog-actions plugin-dialog-footer">
-        <button type="button" class="btn" :disabled="busy" @click="installDialog.close()">{{ trans.cancel }}</button>
-        <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
-        <button type="button" class="btn btn-primary" :disabled="!preview || busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
-      </div>
+      <footer class="plugin-import-footer">
+        <a class="plugin-example-link" href="/plugin-examples/site-announcement.json" download>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg>
+          {{ trans.pluginExample }}
+        </a>
+        <div class="plugin-import-actions">
+          <button type="button" class="btn" :disabled="busy" @click="installDialog.close()">{{ trans.cancel }}</button>
+          <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+          <button type="button" class="btn btn-primary" :disabled="!preview || busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
+        </div>
+      </footer>
     </dialog>
 
     <dialog ref="detailDialog" class="plugin-dialog" aria-labelledby="plugin-detail-heading"
+      :aria-describedby="confirmRemove ? 'plugin-delete-description' : undefined"
       @cancel="preventCloseWhileBusy" @close="clearDetails">
       <template v-if="activePlugin">
         <div class="plugin-dialog-header">
-          <h2 id="plugin-detail-heading">{{ nameOf(activePlugin) }}</h2>
+          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : nameOf(activePlugin) }}</h2>
           <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="detailDialog.close()">×</button>
         </div>
         <div v-if="!confirmRemove">
           <p class="plugin-subtle">{{ trans.pluginDeveloper }}：{{ activePlugin.developer }} · v{{ activePlugin.version }}</p>
           <p>{{ descriptionOf(activePlugin) }}</p>
+          <p v-if="activePlugin.id === HISTORY_PACKAGE.id && activePlugin.removable === true && activePlugin.version === HISTORY_PACKAGE.version">
+            <a :href="HISTORY_PACKAGE_URL" :download="HISTORY_PACKAGE_FILE">{{ trans.pluginExportPackage }}</a>
+          </p>
           <p v-if="activePlugin.source === 'imported'" class="plugin-message">{{ activePlugin.config.message }}</p>
         </div>
-        <p v-else>{{ trans.pluginRemoveConfirm }}</p>
+        <div v-else id="plugin-delete-description">
+          <p><strong>{{ nameOf(activePlugin) }}</strong></p>
+          <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
+        </div>
         <p v-if="detailError" class="plugin-error" role="alert">{{ trans[detailError] }}</p>
         <div class="plugin-dialog-actions plugin-dialog-footer">
-          <button type="button" class="btn" :disabled="busy" @click="detailDialog.close()">{{ confirmRemove ? trans.cancel : trans.close }}</button>
+          <button type="button" class="btn" :autofocus="confirmRemove" :disabled="busy"
+            @click="detailDialog.close()">{{ confirmRemove ? trans.cancel : trans.close }}</button>
           <button v-if="confirmRemove && !confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
           <button v-if="confirmRemove" type="button" class="btn btn-red" :disabled="busy || !confirmed"
-            @click="remove(activePlugin)">{{ trans.pluginRemove }}</button>
+            @click="deletePlugin(activePlugin)">{{ trans.pluginRemove }}</button>
         </div>
       </template>
     </dialog>
@@ -136,8 +156,9 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { adminApi } from '../../../utils/api'
-import { MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
-import { filterAndSortPlugins } from './pluginList.js'
+import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
+import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
+import { canRemovePlugin, filterAndSortPlugins } from './pluginList.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -152,6 +173,8 @@ const query = ref('')
 const filter = ref('all')
 const sort = ref('default')
 const installDialog = ref(null)
+const manifestInput = ref(null)
+const dragDepth = ref(0)
 const detailDialog = ref(null)
 const activePlugin = ref(null)
 const confirmRemove = ref(false)
@@ -196,7 +219,9 @@ function closeMenuOnBlur(event) {
   if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false
 }
 
-async function openDetails(plugin, event, removing = false) {
+async function openPluginDialog(plugin, event, action = 'details') {
+  const removing = action === 'delete'
+  if (removing && (!canRemovePlugin(plugin) || busy.value || !confirmed.value)) return
   const menu = event.currentTarget.closest('details')
   rowMenuFocus = menu.querySelector('summary')
   menu.open = false
@@ -207,6 +232,7 @@ async function openDetails(plugin, event, removing = false) {
 }
 
 function clearInstall() {
+  dragDepth.value = 0
   preview.value = null
   installError.value = ''
 }
@@ -244,16 +270,46 @@ async function load() {
   }
 }
 
-async function previewFile(event) {
+function isFileDrag(event) {
+  return event.dataTransfer?.types.includes('Files')
+}
+
+function enterDropzone(event) {
+  if (isFileDrag(event) && !busy.value && confirmed.value) dragDepth.value++
+}
+
+function leaveDropzone() {
+  dragDepth.value = Math.max(0, dragDepth.value - 1)
+}
+
+function overDropzone(event) {
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = isFileDrag(event) && !busy.value && confirmed.value ? 'copy' : 'none'
+  }
+}
+
+function dropManifest(event) {
+  dragDepth.value = 0
+  if (isFileDrag(event)) void previewManifest(event.dataTransfer.files)
+}
+
+function selectManifest(event) {
   const input = event.target
-  const file = input.files?.[0]
+  if (input.files?.length) void previewManifest(input.files)
   input.value = ''
-  if (!file || busy.value) return
-  busy.value = true
+}
+
+async function previewManifest(files) {
+  if (busy.value || !confirmed.value) return
   installError.value = ''
   preview.value = null
+  const file = files?.length === 1 ? files[0] : null
+  if (!file || !/\.json$/i.test(file.name) || file.size > MAX_MANIFEST_BYTES) {
+    installError.value = 'pluginInvalidManifest'
+    return
+  }
+  busy.value = true
   try {
-    if (file.size > MAX_MANIFEST_BYTES) throw new Error()
     const raw = await file.text()
     const manifest = parsePluginManifest(raw)
     if (!manifest) throw new Error()
@@ -309,11 +365,14 @@ const toggle = plugin => mutate(plugin.source === 'built_in'
     if (!visiblePlugins.value.some(row => row.id === plugin.id)) searchInput.value?.focus()
   }
 })
-const remove = plugin => mutate({ action: 'remove_plugin', id: plugin.id }, {
-  success: 'pluginRemoved',
-  errorTarget: detailError,
-  onSuccess: () => detailDialog.value?.close()
-})
+function deletePlugin(plugin) {
+  if (!confirmRemove.value || !canRemovePlugin(plugin)) return
+  return mutate({ action: 'remove_plugin', id: plugin.id }, {
+    success: 'pluginRemoved',
+    errorTarget: detailError,
+    onSuccess: () => detailDialog.value?.close()
+  })
+}
 
 onMounted(() => {
   document.addEventListener('pointerdown', closeMenuOnOutsidePointer)

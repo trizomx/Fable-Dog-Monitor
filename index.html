@@ -23,17 +23,21 @@
     })();
   </script>
   <style>
-    html[data-admin-theme="light"], html[data-admin-theme="light"] #loading { background: #fff; color-scheme: light; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; z-index: 10001; background: var(--bg-primary, #0a0e14); }
+    #loading .loading-content { text-align: center; }
+    #loading .loading-text { color: var(--text-secondary, #8b949e); }
+    html[data-admin-theme="light"], html[data-admin-theme="light"] body, html[data-admin-theme="light"] #loading { background: #fafafa; color-scheme: light; }
     html[data-admin-theme="light"] #loading .loading-text { color: #525252; }
     html[data-admin-theme="light"] #loading .loading-spinner { border-color: #e5e5e5; border-top-color: #171717; }
-    html[data-admin-theme="dark"], html[data-admin-theme="dark"] #loading { background: #0a0a0a; color-scheme: dark; }
+    html[data-admin-theme="dark"], html[data-admin-theme="dark"] body, html[data-admin-theme="dark"] #loading { background: #0a0a0a; color-scheme: dark; }
     html[data-admin-theme="dark"] #loading .loading-text { color: #a3a3a3; }
     html[data-admin-theme="dark"] #loading .loading-spinner { border-color: #262626; border-top-color: #fafafa; }
+    html[data-admin-theme] body::before { content: none; }
   </style>
 </head>
 <body>
   <div id="loading">
-    <div class="loading-content">
+    <div class="loading-content" role="status">
       <div class="loading-spinner"></div>
       <div class="loading-text">$ Initializing...</div>
     </div>
