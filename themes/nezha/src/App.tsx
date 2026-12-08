@@ -21,7 +21,6 @@ import ErrorPage from "./pages/ErrorPage";
 import Server from "./pages/Server";
 
 import { useWebSocketContext } from "./hooks/use-websocket-context";
-import { Button } from "./components/ui/button";
 
 const loadNotFound = () => import("./pages/NotFound");
 function ServerDetail({
@@ -45,9 +44,7 @@ function ServerDetail({
 
 const MainApp: React.FC = () => {
 	const { pathname } = useLocation();
-	const { t } = useTranslation();
-	const { paused, reconnect, reconnecting, lastData, loadError } =
-		useWebSocketContext();
+	const { loadError } = useWebSocketContext();
 	const { mobileBackgroundImage: customMobileBackgroundImage } =
 		useRuntimeConfig();
 	const { backgroundImage: customBackgroundImage } = useBackground();
@@ -82,22 +79,6 @@ const MainApp: React.FC = () => {
 					)}
 				>
 					<Header />
-					{reconnecting && lastData && (
-						<p className="mx-auto text-xs text-muted-foreground" role="status">
-							{t("cfMonitor.reconnecting")}
-						</p>
-					)}
-					{paused && (
-						<div
-							className="mx-auto flex items-center gap-3 text-sm"
-							role="status"
-						>
-							<span>{t("cfMonitor.paused")}</span>
-							<Button variant="outline" onClick={reconnect}>
-								{t("cfMonitor.resume")}
-							</Button>
-						</div>
-					)}
 					<DashCommand />
 					<LocalErrorBoundary resetKey={pathname} allowReload>
 						<Routes>

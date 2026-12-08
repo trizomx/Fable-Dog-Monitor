@@ -383,7 +383,7 @@ test("detail navigation keeps the last site-wide online count during reconnect",
 });
 
 function RecoveryProbe() {
-	const { lastData, reconnecting } = useWebSocketContext();
+	const { lastData, connected } = useWebSocketContext();
 	const server = lastData?.servers[0];
 	return (
 		<>
@@ -391,7 +391,7 @@ function RecoveryProbe() {
 			<output aria-label="node and CPU">
 				{server?.name} {server?.state.cpu}
 			</output>
-			<output aria-label="reconnecting">{String(reconnecting)}</output>
+			<output aria-label="connected">{String(connected)}</output>
 		</>
 	);
 }
@@ -425,8 +425,9 @@ test("restoring a tab reconnects despite a failed snapshot and keeps newer telem
 	visibility.mockReturnValue(false);
 	act(() => document.dispatchEvent(new Event("visibilitychange")));
 	expect(TestSocket.connections).toHaveLength(2);
-	expect(screen.getByLabelText("reconnecting").textContent).toBe("true");
+	expect(screen.getByLabelText("connected").textContent).toBe("false");
 	act(() => TestSocket.connections[1].onopen?.());
+	expect(screen.getByLabelText("connected").textContent).toBe("true");
 	await screen.findByText("Renamed VPS 42", {}, { timeout: 2000 });
 	expect(screen.getByLabelText("report").textContent).toBe(
 		new Date(updated).toISOString(),
@@ -448,7 +449,7 @@ test("a socket that stops answering two pings is reconnected", async () => {
 	act(() => vi.advanceTimersByTime(21_000));
 	expect(socket.close).toHaveBeenCalledOnce();
 	expect(TestSocket.connections).toHaveLength(2);
-	expect(screen.getByLabelText("reconnecting").textContent).toBe("true");
+	expect(screen.getByLabelText("connected").textContent).toBe("false");
 });
 
 test("detail renders the flag before the node name without a region row", async () => {

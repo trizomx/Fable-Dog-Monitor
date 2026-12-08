@@ -48,8 +48,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const [siteOnlineCount, setSiteOnlineCount] = useState<number | null>(null);
 	const [frames, setFrames] = useState<NezhaWebsocketResponse[]>([]);
 	const [connected, setConnected] = useState(false);
-	const [reconnecting, setReconnecting] = useState(false);
-	const [paused, setPaused] = useState(false);
 	const [loadError, setLoadError] = useState<Error | null>(null);
 	const resume = useRef<() => void>(() => {});
 	const history = useQuery({
@@ -73,8 +71,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	}, [detailId, frame?.servers, history.data]);
 
 	useEffect(() => {
-		setPaused(false);
-		setReconnecting(false);
 		setLoadError(null);
 		setFrame(null);
 		setFrames([]);
@@ -170,7 +166,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		function retrySocket() {
 			closeSocket();
 			if (!canRun() || socketRetry !== undefined) return;
-			setReconnecting(true);
 			socketRetry = window.setTimeout(() => {
 				socketRetry = undefined;
 				connect();
@@ -201,7 +196,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
 		function connect() {
 			if (!canRun() || ws || !cached?.nodes.size) return;
-			setReconnecting(true);
 			let socket: WebSocket;
 			try {
 				socket = new WebSocket(liveUrl(detailId));
@@ -217,7 +211,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				syncSubscription();
 				if (ws !== socket) return;
 				setConnected(true);
-				setReconnecting(false);
 				if (socketAttempts > 0 && snapshotRetry === undefined)
 					void refreshSnapshot();
 				heartbeatTimer = window.setInterval(() => {
@@ -228,8 +221,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					lifetimeTimer = window.setTimeout(() => {
 						expired = true;
 						stop();
-						setReconnecting(false);
-						setPaused(true);
 					}, config.frontend_ws_timeout_minutes * 60_000);
 				}
 			};
@@ -274,7 +265,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				publish();
 				if (nodes.size === 0) {
 					closeSocket();
-					setReconnecting(false);
 				} else if (ws) syncSubscription();
 				else if (socketRetry === undefined) connect();
 			} catch (cause) {
@@ -290,7 +280,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					setFrame(null);
 					setFrames([]);
 					if (!detailId) setSiteOnlineCount(null);
-					setReconnecting(false);
 					setLoadError(cause);
 					if (cause.status === 401) window.location.assign(adminUrl);
 					return;
@@ -317,7 +306,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
 		resume.current = () => {
 			expired = accessDenied = false;
-			setPaused(false);
 			stop();
 			start();
 		};
@@ -325,21 +313,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		const onVisibility = () => {
 			if (document.hidden) {
 				stop();
-				setReconnecting(false);
 			} else start();
-		};
-		const onOffline = () => {
-			stop();
-			setReconnecting(
-				!expired &&
-					!accessDenied &&
-					!document.hidden &&
-					Boolean(cached?.nodes.size),
-			);
 		};
 		document.addEventListener("visibilitychange", onVisibility);
 		window.addEventListener("online", start);
-		window.addEventListener("offline", onOffline);
+		window.addEventListener("offline", stop);
 		start();
 		return () => {
 			active = false;
@@ -347,7 +325,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			resume.current = () => {};
 			document.removeEventListener("visibilitychange", onVisibility);
 			window.removeEventListener("online", start);
-			window.removeEventListener("offline", onOffline);
+			window.removeEventListener("offline", stop);
 		};
 	}, [
 		config.authorization,
@@ -362,13 +340,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				lastData: frame,
 				siteOnlineCount,
 				connected,
-				reconnecting,
 				messageHistory:
 					frames.length < 30
 						? [...frames, ...seededFrames].slice(0, 30)
 						: frames,
 				reconnect: () => resume.current(),
-				paused,
 				loadError,
 			}}
 		>

@@ -160,9 +160,6 @@
 		"verifyFailed": "Verification failed. Try again.",
 		"verifyUnavailable": "Unable to load verification. Try again.",
 		"retry": "Retry",
-		"paused": "Live updates paused",
-		"reconnecting": "Reconnecting live updates…",
-		"resume": "Resume live updates",
 		"timeout": "Timeout"
 	},
 	"monitor": {
