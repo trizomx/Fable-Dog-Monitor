@@ -227,7 +227,7 @@ html.disable-transitions *::after {
 	}
 
 	html.theme-fade::view-transition-new(root) {
-		animation: theme-fade-in 360ms ease-in-out both;
+		animation: theme-fade-in 280ms ease-in-out both;
 	}
 }
 
