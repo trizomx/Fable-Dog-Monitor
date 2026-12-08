@@ -6,7 +6,6 @@ import { HashRouter } from "react-router-dom";
 import { SiteConfigGate } from "./context/site-config";
 
 import App from "./App";
-import { ThemeColorManager } from "./components/ThemeColorManager";
 import { ThemeProvider } from "./components/ThemeProvider";
 import { CommandProvider } from "./context/command-provider";
 import { SortProvider } from "./context/sort-provider";
@@ -31,7 +30,6 @@ if (!rootElement) {
 
 ReactDOM.createRoot(rootElement).render(
 	<ThemeProvider storageKey="vite-ui-theme">
-		<ThemeColorManager />
 		<QueryClientProvider client={queryClient}>
 			<HashRouter>
 				<StatusProvider>
