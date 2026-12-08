@@ -1,106 +1,70 @@
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
 import { useTranslation } from "react-i18next";
-import {
-	cn,
-	getDaysBetweenDatesWithAutoRenewal,
-	type PublicNoteData,
-} from "@/lib/utils";
-
+import { cn } from "@/lib/utils";
+import type { NodeBilling } from "@/types/nezha-api";
 import RemainPercentBar from "./RemainPercentBar";
 
+dayjs.extend(utc);
+
 export default function BillingInfo({
-	parsedData,
+	billing,
+	now,
 }: {
-	parsedData: PublicNoteData;
+	billing?: NodeBilling;
+	now: number;
 }) {
-	const { t } = useTranslation();
-	if (!parsedData?.billingDataMod) {
-		return null;
-	}
+	const { t, i18n } = useTranslation();
+	if (!billing) return null;
 
-	let isNeverExpire = false;
-	let daysLeftObject = {
-		days: 0,
-		cycleLabel: "",
-		remainingPercentage: 0,
-	};
-	const hasBillingDates =
-		Boolean(parsedData.billingDataMod.startDate) ||
-		Boolean(parsedData.billingDataMod.endDate);
+	const { amount, currency, cycleMonths, expiresOn } = billing;
+	const locale = i18n.resolvedLanguage || "en";
+	const yearly = cycleMonths % 12 === 0;
+	const cycle = new Intl.NumberFormat(locale, {
+		style: "unit",
+		unit: yearly ? "year" : "month",
+		unitDisplay: "short",
+	}).format(yearly ? cycleMonths / 12 : cycleMonths);
+	const expiry = expiresOn ? dayjs.utc(expiresOn) : undefined;
+	const daysLeft = expiry?.diff(dayjs.utc(now).startOf("day"), "day");
+	const cycleDays = expiry?.diff(expiry.subtract(cycleMonths, "month"), "day");
+	const remaining =
+		daysLeft === undefined || !cycleDays
+			? 0
+			: Math.min(100, Math.max(0, (100 * daysLeft) / cycleDays));
 
-	if (parsedData?.billingDataMod?.endDate) {
-		if (parsedData.billingDataMod.endDate.startsWith("0000-00-00")) {
-			isNeverExpire = true;
-		} else {
-			try {
-				daysLeftObject = getDaysBetweenDatesWithAutoRenewal(
-					parsedData.billingDataMod,
-				);
-			} catch (error) {
-				console.error(error);
-				return (
-					<div className={cn("text-[10px] text-muted-foreground text-red-600")}>
-						{t("billingInfo.remaining")}: {t("billingInfo.error")}
-					</div>
-				);
-			}
-		}
-	}
-
-	return daysLeftObject.days >= 0 ? (
-		<>
-			{parsedData.billingDataMod.amount &&
-			parsedData.billingDataMod.amount !== "0" &&
-			parsedData.billingDataMod.amount !== "-1" ? (
-				<p className={cn("text-[10px] text-muted-foreground ")}>
-					{t("billingInfo.price")}: {parsedData.billingDataMod.amount}/
-					{parsedData.billingDataMod.cycle}
-				</p>
-			) : parsedData.billingDataMod.amount === "0" ? (
-				<p className={cn("text-[10px] text-green-600 ")}>
-					{t("billingInfo.free")}
-				</p>
-			) : parsedData.billingDataMod.amount === "-1" ? (
-				<p className={cn("text-[10px] text-pink-600 ")}>
-					{t("billingInfo.usage-baseed")}
-				</p>
-			) : null}
-			{hasBillingDates && (
-				<div className={cn("text-[10px] text-muted-foreground")}>
-					{t("billingInfo.remaining")}:{" "}
-					{isNeverExpire
-						? t("billingInfo.indefinite")
-						: `${daysLeftObject.days} ${t("billingInfo.days")}`}
-				</div>
+	return (
+		<div className="flex min-w-0 flex-col gap-0.5 text-[10px] text-muted-foreground">
+			{amount === 0 && (
+				<p className="text-green-600">{t("billingInfo.free")}</p>
 			)}
-			{hasBillingDates && !isNeverExpire && (
-				<RemainPercentBar
-					className="mt-0.5"
-					value={daysLeftObject.remainingPercentage * 100}
-				/>
+			{amount !== undefined && amount > 0 && (
+				<p>
+					{t("billingInfo.price")} {currency}
+					{amount.toLocaleString(locale, {
+						minimumFractionDigits: 2,
+						maximumFractionDigits: 2,
+					})}{" "}
+					/ {cycle}
+				</p>
 			)}
-		</>
-	) : (
-		<>
-			{parsedData.billingDataMod.amount &&
-			parsedData.billingDataMod.amount !== "0" &&
-			parsedData.billingDataMod.amount !== "-1" ? (
-				<p className={cn("text-[10px] text-muted-foreground ")}>
-					{t("billingInfo.price")}: {parsedData.billingDataMod.amount}/
-					{parsedData.billingDataMod.cycle}
-				</p>
-			) : parsedData.billingDataMod.amount === "0" ? (
-				<p className={cn("text-[10px] text-green-600 ")}>
-					{t("billingInfo.free")}
-				</p>
-			) : parsedData.billingDataMod.amount === "-1" ? (
-				<p className={cn("text-[10px] text-pink-600 ")}>
-					{t("billingInfo.usage-baseed")}
-				</p>
-			) : null}
-			<p className={cn("text-[10px] text-muted-foreground text-red-600")}>
-				{t("billingInfo.expired")}: {daysLeftObject.days * -1}{" "}
-				{t("billingInfo.days")}
-			</p>
-		</>
+			{daysLeft !== undefined && (
+				<>
+					<p className={cn(daysLeft < 0 && "text-red-600")}>
+						{t(daysLeft < 0 ? "billingInfo.expired" : "billingInfo.remaining")}{" "}
+						{Math.abs(daysLeft)} {t("billingInfo.days")}
+					</p>
+					<time dateTime={expiresOn} className="tabular-nums">
+						{expiresOn}
+					</time>
+					{daysLeft >= 0 && (
+						<RemainPercentBar
+							label={t("billingInfo.remaining")}
+							value={remaining}
+						/>
+					)}
+				</>
+			)}
+		</div>
 	);
 }

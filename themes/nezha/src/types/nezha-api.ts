@@ -13,8 +13,16 @@ export interface NezhaServer {
 	online?: boolean;
 	country_code: string;
 	trafficQuota?: TrafficQuota;
+	billing?: NodeBilling;
 	host: NezhaServerHost;
 	state: NezhaServerStatus;
+}
+
+export interface NodeBilling {
+	amount?: number;
+	currency: string;
+	cycleMonths: number;
+	expiresOn?: string;
 }
 
 export interface TrafficQuota {
@@ -184,6 +192,7 @@ export type MetricType =
 	| "memory"
 	| "memory_percent"
 	| "swap"
+	| "swap_percent"
 	| "disk"
 	| "disk_percent"
 	| "net_in_speed"

@@ -5,6 +5,7 @@ import { useSiteConfig } from "@/context/site-config";
 import { ApiError } from "@/lib/http";
 import {
 	adminUrl,
+	type DashboardDisplay,
 	fetchNodes,
 	historyQuery,
 	liveUrl,
@@ -22,7 +23,7 @@ import { WebSocketContext } from "./websocket-context";
 
 type CachedSnapshot = {
 	nodes: Map<string, MonitorNode>;
-	showTrafficQuota: boolean;
+	display?: DashboardDisplay;
 };
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
@@ -82,10 +83,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			window.clearTimeout(statusTimer);
 			publishTimer = statusTimer = undefined;
 			if (!cached) return;
-			const snapshot = projectSnapshot(
-				cached.nodes.values(),
-				cached.showTrafficQuota,
-			);
+			const snapshot = projectSnapshot(cached.nodes.values(), cached.display);
 			setFrame(snapshot);
 			if (scope === "all") setSiteOnlineCount(snapshot.online ?? null);
 			const expires = snapshot.servers.reduce(
@@ -144,7 +142,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					updateNodes(nodes, result.latestReportUpdates ?? []);
 					cached = {
 						nodes,
-						showTrafficQuota: result.sysConfig?.show_tf === true,
+						display: result.sysConfig,
 					};
 					snapshots.current.set(scope!, cached);
 				} catch (cause) {

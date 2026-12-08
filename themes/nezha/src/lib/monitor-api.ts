@@ -45,10 +45,16 @@ export type MonitorSample = {
 };
 export type MonitorUpdate = { serverId: string; samples: MonitorSample[] };
 
+export type DashboardDisplay = {
+	show_tf?: boolean;
+	show_price?: boolean;
+	show_expire?: boolean;
+};
+
 type NodeSnapshot = {
 	servers: MonitorNode[];
 	latestReportUpdates?: MonitorUpdate[];
-	sysConfig?: { show_tf?: boolean };
+	sysConfig?: DashboardDisplay;
 };
 
 let turnstileEnabled = true;

@@ -1,8 +1,14 @@
-import type { MonitorNode, MonitorRow, MonitorUpdate } from "./monitor-api";
+import type {
+	DashboardDisplay,
+	MonitorNode,
+	MonitorRow,
+	MonitorUpdate,
+} from "./monitor-api";
 import type {
 	MetricType,
 	NezhaServer,
 	NezhaWebsocketResponse,
+	NodeBilling,
 	TrafficQuota,
 } from "@/types/nezha-api";
 
@@ -60,10 +66,45 @@ function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
 	return quota;
 }
 
+const billingCycleMonths = new Map([
+	["month", 1],
+	["quarter", 3],
+	["half_year", 6],
+	["year", 12],
+	["two_years", 24],
+	["three_years", 36],
+	["four_years", 48],
+	["five_years", 60],
+]);
+
+function projectBilling(
+	row: MonitorNode,
+	display: DashboardDisplay,
+): NodeBilling | undefined {
+	const price = display.show_price === true ? numeric(row.price) : undefined;
+	const amount =
+		price === -1 ? 0 : price !== undefined && price >= 0 ? price : undefined;
+	const date =
+		display.show_expire === true ? string(row.expire_date).trim() : "";
+	const timestamp = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN;
+	const expiresOn =
+		Number.isFinite(timestamp) &&
+		new Date(timestamp).toISOString().slice(0, 10) === date
+			? date
+			: undefined;
+	if (amount === undefined && !expiresOn) return undefined;
+	return {
+		amount,
+		currency: string(row.currency).trim(),
+		cycleMonths: billingCycleMonths.get(string(row.billing_cycle)) ?? 1,
+		expiresOn,
+	};
+}
+
 export function projectNode(
 	row: MonitorNode,
 	now: number,
-	showTrafficQuota = false,
+	display: DashboardDisplay = {},
 ): NezhaServer {
 	const updated = time(row.last_updated) || time(row.timestamp);
 	const boot = time(row.boot_time);
@@ -75,7 +116,9 @@ export function projectNode(
 		name: row.name,
 		group: string(row.server_group),
 		public_note: "",
-		trafficQuota: showTrafficQuota ? projectTrafficQuota(row) : undefined,
+		trafficQuota:
+			display.show_tf === true ? projectTrafficQuota(row) : undefined,
+		billing: projectBilling(row, display),
 		last_active: new Date(updated).toISOString(),
 		online: updated > 0 && now - updated < onlineWindow,
 		country_code: /^[A-Za-z]{2}$/.test(string(row.region))
@@ -145,12 +188,10 @@ export function updateNodes(
 
 export function projectSnapshot(
 	nodes: Iterable<MonitorNode>,
-	showTrafficQuota: boolean,
+	display?: DashboardDisplay,
 	now = Date.now(),
 ): NezhaWebsocketResponse {
-	const servers = Array.from(nodes, (node) =>
-		projectNode(node, now, showTrafficQuota),
-	);
+	const servers = Array.from(nodes, (node) => projectNode(node, now, display));
 	return { now, servers, online: servers.filter((node) => node.online).length };
 }
 
@@ -168,17 +209,24 @@ const metricFields: Partial<Record<MetricType, string>> = {
 	process_count: "processes",
 };
 
+const percentageFields: Partial<Record<MetricType, string>> = {
+	memory_percent: "ram",
+	disk_percent: "disk",
+	swap_percent: "swap",
+};
+
 export function projectMetric(rows: MonitorRow[], metric: MetricType) {
-	const percent = metric === "memory_percent" || metric === "disk_percent";
+	const percentPrefix = percentageFields[metric];
 	const field = metricFields[metric];
 	return rows.flatMap((row) => {
 		const ts = time(row.timestamp);
 		let value = field ? numeric(row[field]) : undefined;
-		if (percent) {
-			const prefix = metric === "memory_percent" ? "ram" : "disk";
-			const total = numeric(row[`${prefix}_total`]);
-			const used = numeric(row[`${prefix}_used`]);
+		if (percentPrefix) {
+			const total = numeric(row[`${percentPrefix}_total`]);
+			const used = numeric(row[`${percentPrefix}_used`]);
 			if (total && used !== undefined) value = (100 * used) / total;
+			else if (metric === "swap_percent" && total === 0 && used === 0)
+				value = 0;
 		} else if (
 			value !== undefined &&
 			(metric === "memory" || metric === "disk" || metric === "swap")

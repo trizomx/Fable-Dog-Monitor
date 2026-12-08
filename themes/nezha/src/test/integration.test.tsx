@@ -12,6 +12,7 @@ import { useNavigate, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import ServerCard from "@/components/ServerCard";
 import ServerCardInline from "@/components/ServerCardInline";
+import ServerDetailChart from "@/components/ServerDetailChart";
 import ServerDetailOnlineHistory from "@/components/ServerDetailOnlineHistory";
 import ServerDetailOverview from "@/components/ServerDetailOverview";
 import TrafficBar from "@/components/TrafficBar";
@@ -20,7 +21,8 @@ import { SiteConfigGate } from "@/context/site-config";
 import { WebSocketProvider } from "@/context/websocket-provider";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { useMetricHistory } from "@/hooks/use-metric-history";
-import type { MonitorNode } from "@/lib/monitor-api";
+import type { DashboardDisplay, MonitorNode } from "@/lib/monitor-api";
+import { projectMetric } from "@/lib/monitor-metrics";
 
 vi.mock("@/hooks/use-theme", () => ({
 	useTheme: () => ({ setTheme: vi.fn() }),
@@ -98,6 +100,7 @@ function createTransport(
 	loggedIn: boolean,
 	homeServers: MonitorNode[] = [node],
 	showTrafficQuota?: boolean,
+	billingDisplay?: DashboardDisplay,
 ) {
 	return vi.fn(async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
@@ -118,7 +121,7 @@ function createTransport(
 		if (url.pathname === "/api/servers")
 			return Response.json({
 				servers: homeServers,
-				sysConfig: { show_tf: showTrafficQuota },
+				sysConfig: { show_tf: showTrafficQuota, ...billingDisplay },
 			});
 		if (url.pathname === "/api/server") return Response.json(node);
 		if (url.pathname === "/api/history/all") return Response.json([node]);
@@ -387,6 +390,44 @@ test("detail renders the flag before the node name without a region row", async 
 	expect(screen.queryByText("serverDetail.region")).toBeNull();
 });
 
+test("the memory chart keeps Swap visible across historical periods", async () => {
+	const fetcher = createTransport(true, false, true);
+	vi.stubGlobal("fetch", fetcher);
+	mount(<ServerDetailChart server_id={node.id} />, `/server/${node.id}`);
+	await screen.findByText("serverDetailChart.swap");
+	for (const [period, hours] of [
+		["1d", "24"],
+		["7d", "168"],
+		["30d", "720"],
+	]) {
+		act(() =>
+			fireEvent.click(screen.getByText(`serverDetailChart.period${period}`)),
+		);
+		await waitFor(() =>
+			expect(
+				fetcher.mock.calls.some(
+					([value]) => new URL(value).searchParams.get("hours") === hours,
+				),
+			).toBe(true),
+		);
+		expect(screen.getByText("serverDetailChart.swap")).toBeTruthy();
+	}
+});
+
+test("historical Swap uses each sample's capacity and preserves unreported gaps", () => {
+	const rows = [
+		{ timestamp: now, swap_total: 512, swap_used: 256 },
+		{ timestamp: now + 1000, swap_total: 1024, swap_used: 256 },
+		{ timestamp: now + 2000, swap_total: 0, swap_used: 0 },
+		{ timestamp: now + 3000 },
+	];
+	expect(projectMetric(rows, "swap_percent")).toEqual([
+		{ ts: now, value: 50 },
+		{ ts: now + 1000, value: 25 },
+		{ ts: now + 2000, value: 0 },
+	]);
+});
+
 function QuotaCards() {
 	const { lastData } = useWebSocketContext();
 	if (!lastData) return null;
@@ -397,6 +438,48 @@ function QuotaCards() {
 		</section>
 	));
 }
+
+test.each([
+	[true, true],
+	[false, true],
+	[true, false],
+	[false, false],
+])("dashboard billing obeys show_price=%s and show_expire=%s", async (showPrice, showExpiry) => {
+	const billingNode = {
+		...node,
+		price: "12.50",
+		currency: "$",
+		billing_cycle: "quarter",
+		expire_date: "2099-04-30",
+	};
+	const emptyNode = {
+		...node,
+		id: "empty",
+		name: "No billing",
+		price: "",
+		expire_date: "",
+	};
+	vi.stubGlobal(
+		"fetch",
+		createTransport(true, false, false, [billingNode, emptyNode], undefined, {
+			show_price: showPrice,
+			show_expire: showExpiry,
+		}),
+	);
+	mount(<QuotaCards />);
+	await screen.findByRole("region", { name: billingNode.name });
+	expect(screen.queryAllByText(/\$12\.50/).length > 0).toBe(showPrice);
+	expect(screen.queryAllByText(billingNode.expire_date).length > 0).toBe(
+		showExpiry,
+	);
+	expect(
+		screen.queryAllByRole("progressbar", { name: "billingInfo.remaining" })
+			.length > 0,
+	).toBe(showExpiry);
+	expect(
+		screen.getByRole("region", { name: emptyNode.name }).querySelector("time"),
+	).toBeNull();
+});
 
 const quotaNode = {
 	...node,

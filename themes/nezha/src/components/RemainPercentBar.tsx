@@ -4,15 +4,16 @@ import { Progress } from "./ui/progress";
 
 export default function RemainPercentBar({
 	value,
+	label,
 	className,
 }: {
 	value: number;
+	label: string;
 	className?: string;
 }) {
 	return (
 		<Progress
-			aria-label={"Server Usage Bar"}
-			aria-labelledby={"Server Usage Bar"}
+			aria-label={label}
 			value={value}
 			indicatorClassName={
 				value < 30

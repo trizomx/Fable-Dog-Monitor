@@ -105,18 +105,16 @@ function ServerCard({
 							"lg:hidden": fixedTopServerName,
 						})}
 					>
-						{parsedData?.billingDataMod && (
-							<BillingInfo parsedData={parsedData} />
-						)}
+						<BillingInfo billing={serverInfo.billing} now={now} />
 					</div>
 				</div>
 			</section>
 			<div
-				className={cn("flex items-center gap-2 -mt-2 lg:hidden", {
-					"lg:flex": fixedTopServerName,
+				className={cn("lg:hidden", {
+					"lg:block": fixedTopServerName,
 				})}
 			>
-				{parsedData?.billingDataMod && <BillingInfo parsedData={parsedData} />}
+				<BillingInfo billing={serverInfo.billing} now={now} />
 			</div>
 			<div className="flex flex-col lg:items-start items-center gap-2">
 				<section
@@ -270,9 +268,7 @@ function ServerCard({
 							"lg:hidden": fixedTopServerName,
 						})}
 					>
-						{parsedData?.billingDataMod && (
-							<BillingInfo parsedData={parsedData} />
-						)}
+						<BillingInfo billing={serverInfo.billing} now={now} />
 					</div>
 				</div>
 			</section>
@@ -281,7 +277,7 @@ function ServerCard({
 					"lg:flex": fixedTopServerName,
 				})}
 			>
-				{parsedData?.billingDataMod && <BillingInfo parsedData={parsedData} />}
+				<BillingInfo billing={serverInfo.billing} now={now} />
 			</div>
 			{serverInfo.trafficQuota && (
 				<div className="w-full max-w-xs">

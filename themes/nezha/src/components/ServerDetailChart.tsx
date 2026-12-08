@@ -124,7 +124,6 @@ export default function ServerDetailChart({
 						data={server}
 						series={series}
 						period={selectedPeriod}
-						memoryOnly={limitedHistory}
 					/>
 				</LocalErrorBoundary>
 				<LocalErrorBoundary
