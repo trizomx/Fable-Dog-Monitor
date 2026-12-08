@@ -43,6 +43,7 @@ export function ThemeProvider({
 		const root = window.document.documentElement;
 		const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 		let transitionFrame = 0;
+		let themeFade: ViewTransition | undefined;
 
 		const updateThemeColor = (nextTheme: "light" | "dark") => {
 			const themeColor =
@@ -52,7 +53,7 @@ export function ThemeProvider({
 				?.setAttribute("content", themeColor);
 		};
 
-		const applyTheme = (nextTheme: "light" | "dark") => {
+		const applyPalette = (nextTheme: "light" | "dark") => {
 			if (!root.classList.contains(nextTheme)) {
 				window.cancelAnimationFrame(transitionFrame);
 				root.classList.add("disable-transitions");
@@ -71,6 +72,39 @@ export function ThemeProvider({
 			updateThemeColor(nextTheme);
 		};
 
+		const stopFade = () => {
+			const previous = themeFade;
+			themeFade = undefined;
+			previous?.skipTransition();
+			root.classList.remove("theme-fade");
+		};
+
+		const applyTheme = (nextTheme: "light" | "dark") => {
+			stopFade();
+			if (
+				root.classList.contains(nextTheme) ||
+				document.hidden ||
+				!document.startViewTransition ||
+				window.matchMedia("(prefers-reduced-motion: reduce)").matches
+			) {
+				applyPalette(nextTheme);
+				return;
+			}
+
+			root.classList.add("theme-fade");
+			const fade = document.startViewTransition(() => {
+				if (themeFade === fade) applyPalette(nextTheme);
+			});
+			themeFade = fade;
+			void fade.ready.catch(() => {});
+			const finish = () => {
+				if (themeFade !== fade) return;
+				themeFade = undefined;
+				root.classList.remove("theme-fade");
+			};
+			void fade.finished.then(finish, finish);
+		};
+
 		let cleanupMediaListener: (() => void) | undefined;
 
 		if (theme === "system") {
@@ -87,6 +121,7 @@ export function ThemeProvider({
 		}
 
 		return () => {
+			stopFade();
 			window.cancelAnimationFrame(transitionFrame);
 			root.classList.remove("disable-transitions");
 			cleanupMediaListener?.();

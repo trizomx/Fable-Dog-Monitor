@@ -211,6 +211,35 @@ html.disable-transitions *::after {
 	transition: none !important;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	html.theme-fade::view-transition {
+		pointer-events: none;
+	}
+
+	html.theme-fade::view-transition-group(root),
+	html.theme-fade::view-transition-old(root) {
+		animation: none;
+	}
+
+	html.theme-fade::view-transition-old(root),
+	html.theme-fade::view-transition-new(root) {
+		mix-blend-mode: normal;
+	}
+
+	html.theme-fade::view-transition-new(root) {
+		animation: theme-fade-in 360ms ease-in-out both;
+	}
+}
+
+@keyframes theme-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
 @media (max-width: 640px) {
 	.container {
 		@apply px-4;
