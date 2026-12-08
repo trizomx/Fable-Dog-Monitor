@@ -113,22 +113,15 @@ function ServerCard({
 					)}
 				>
 					{fixedTopServerName && (
-						<div
-							className={
-								"hidden col-span-1 items-center lg:flex lg:flex-row gap-2"
-							}
-						>
-							<OperatingSystemLogo src={os.icon} className="size-3" />
-							<div className="flex min-w-0 flex-col md:w-14">
-								<p className="text-xs text-muted-foreground">
-									{t("serverCard.system")}
-								</p>
-								<div
-									className="truncate text-[10.5px] font-semibold"
-									title={os.detail || undefined}
-								>
+						<div className="col-span-1 hidden min-w-0 w-[4.5rem] flex-col lg:flex">
+							<p className="text-xs text-muted-foreground">
+								{t("serverCard.system")}
+							</p>
+							<div className="flex min-w-0 items-start gap-1 text-[10.5px] leading-tight font-semibold">
+								<OperatingSystemLogo src={os.icon} />
+								<span className="truncate" title={os.detail || undefined}>
 									{os.compact || t("serverDetail.notReported")}
-								</div>
+								</span>
 							</div>
 						</div>
 					)}

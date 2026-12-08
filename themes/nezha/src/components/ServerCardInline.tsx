@@ -97,20 +97,15 @@ function ServerCardInline({
 				<Separator orientation="vertical" className="h-8 mx-0 ml-2" />
 				<div className="flex flex-col gap-1">
 					<section className={cn("grid grid-cols-9 items-center gap-3 flex-1")}>
-						<div
-							className={"items-center flex flex-row gap-2 whitespace-nowrap"}
-						>
-							<OperatingSystemLogo src={os.icon} className="size-3" />
-							<div className={"flex w-14 flex-col"}>
-								<p className="text-xs text-muted-foreground">
-									{t("serverCard.system")}
-								</p>
-								<div
-									className="truncate text-[10.5px] font-semibold"
-									title={os.detail || undefined}
-								>
+						<div className="flex w-[4.5rem] min-w-0 flex-col">
+							<p className="text-xs text-muted-foreground">
+								{t("serverCard.system")}
+							</p>
+							<div className="flex min-w-0 items-start gap-1 text-[10.5px] leading-tight font-semibold">
+								<OperatingSystemLogo src={os.icon} />
+								<span className="truncate" title={os.detail || undefined}>
 									{os.compact || t("serverDetail.notReported")}
-								</div>
+								</span>
 							</div>
 						</div>
 						<div className={"flex w-20 flex-col"}>

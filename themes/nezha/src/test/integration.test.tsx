@@ -505,6 +505,7 @@ test.each([
 		const image = row.querySelector("img")!;
 		expect(image.getAttribute("src")).toContain("os-debian.svg");
 		expect(image.alt).toBe("");
+		expect(image.nextElementSibling?.textContent).toBe(label);
 		fireEvent.error(image);
 	}
 	expect(row.querySelector("img")).toBeNull();
@@ -512,12 +513,20 @@ test.each([
 	expect(row.textContent).toContain(label);
 });
 
-test("the dashboard cards no longer call a full Debian release Linux", async () => {
+test("both dashboard layouts put the Debian logo beside its name below the system label", async () => {
+	vi.stubGlobal("FixedTopServerName", true);
 	vi.stubGlobal("fetch", createTransport(true, false, false, [{ ...node, os: "Debian GNU/Linux 13 (trixie)" }]));
 	mount(<QuotaCards />);
-	const label = (await screen.findAllByText("Debian"))[0];
-	expect(label.title).toBe("Debian GNU/Linux 13 (trixie)");
-	expect(label.closest("section")?.querySelector('img[src*="os-debian"]')).not.toBeNull();
+	const labels = await screen.findAllByText("serverCard.system");
+	expect(labels).toHaveLength(2);
+	for (const label of labels) {
+		const value = label.nextElementSibling!;
+		const logo = value.querySelector('img[src*="os-debian"]');
+		expect(label.querySelector("img")).toBeNull();
+		expect(logo).not.toBeNull();
+		expect(logo?.nextElementSibling?.textContent).toBe("Debian");
+		expect(logo?.nextElementSibling?.getAttribute("title")).toBe("Debian GNU/Linux 13 (trixie)");
+	}
 });
 
 test("the memory chart keeps Swap visible across historical periods", async () => {

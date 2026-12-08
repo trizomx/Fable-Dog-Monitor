@@ -98,14 +98,15 @@
             <td class="table-center-cell"><input type="checkbox" class="server-checkbox" :value="server.id" :checked="selectedServers.includes(server.id)" @change="$emit('toggle-server', server.id)"></td>
             <td>
               <div class="server-info">
-                <span v-if="server.region && server.region !== 'xx'" class="country-os-icons">
-                  <img :src="getPublicAssetUrl('flags/' + getFlagRegionCode(server.region) + '.svg')" :alt="server.region" class="flag-img">
-                  <OsIcon :os="server.os" />
+                <span class="country-os-icons">
+                  <img v-if="server.region && server.region !== 'xx'" :src="getPublicAssetUrl('flags/' + getFlagRegionCode(server.region) + '.svg')" :alt="server.region" class="flag-img">
+                  <span v-else class="flag-fallback">🏳️</span>
                 </span>
-                <span v-else class="country-os-icons">
-                  <span class="flag-fallback">🏳️</span>
-                  <OsIcon :os="server.os" />
-                </span>
+                <span
+                  v-if="operatingSystemLabels.get(server.id)"
+                  class="server-os-label"
+                  :title="server.os"
+                >{{ operatingSystemLabels.get(server.id) }}</span>
                 <a
                   :href="getServerDetailHref(server)"
                   class="server-name-link"
@@ -202,7 +203,7 @@ import { getFlagRegionCode, formatBytes } from '../../../utils/api'
 import { getPublicAssetUrl } from '../../../utils/config'
 import { currentLang } from '../../../utils/i18n'
 import { detectBillingCycle, detectCurrencySymbol, getBillingCycleOption, getLocalizedOptionField, isEnabledFlag, isFreePrice, normalizeCurrency, normalizePrice } from '../../../utils/server.js'
-import OsIcon from '../../../components/OsIcon.vue'
+import { formatAdminOperatingSystem } from '../operatingSystemLabel.js'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 
 const props = defineProps({
@@ -218,6 +219,10 @@ const props = defineProps({
   copiedNoteServerId: { type: [String, Number], default: null },
   copiedSpecKey: { type: String, default: null }
 })
+
+const operatingSystemLabels = computed(() => new Map(
+  props.servers.map(server => [server.id, formatAdminOperatingSystem(server.os)])
+))
 
 const newServerName = defineModel('newServerName', { type: String, default: '' })
 const newServerGroup = defineModel('newServerGroup', { type: String, default: '' })
@@ -499,3 +504,17 @@ const getServerQuery = () => props.selectedApiIndex ? `?apiIndex=${props.selecte
 // 详情页是公开页面，走域名根路径入口 /#/server/:id
 const getServerDetailHref = (server) => `/#/server/${encodeURIComponent(server.id)}${getServerQuery()}`
 </script>
+
+
+<style scoped>
+.server-os-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(8rem, 22vw);
+  overflow: hidden;
+  color: var(--nz-muted-fg);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

@@ -245,7 +245,7 @@ export default function ServerDetailOverview({
 						{t("serverDetail.system")}
 					</dt>
 					<dd className="mt-0.5">
-						<span className="flex min-w-0 items-center gap-1.5 font-medium">
+						<span className="flex min-w-0 items-start gap-1 leading-tight font-medium">
 							<OperatingSystemLogo src={os.icon} />
 							<span className="wrap-anywhere">
 								{os.detail || t("serverDetail.notReported")}
