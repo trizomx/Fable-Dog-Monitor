@@ -10,7 +10,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l2-4h14l2 4v3a2 2 0 0 1-4 0 2 2 0 0 1-5 0 2 2 0 0 1-5 0 2 2 0 0 1-4 0zM5 13v7h14v-7m-9 7v-5h4v5M3 8h18"/></svg>
           {{ trans.pluginCatalog }}
         </button>
-        <button type="button" class="btn btn-primary plugin-with-icon" :disabled="busy || !confirmed" @click="openInstall">
+        <button type="button" class="btn btn-primary plugin-with-icon" :disabled="busy || !confirmed" @click="openLocalInstall">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8m-4-4v8"/></svg>
           {{ trans.pluginOpenInstall }}
         </button>
@@ -122,10 +122,10 @@
     <dialog ref="installDialog" class="plugin-dialog" aria-labelledby="plugin-install-heading"
       @cancel="preventCloseWhileBusy" @close="clearInstall" @dragover.prevent @drop.prevent>
       <div class="plugin-dialog-header">
-        <h2 id="plugin-install-heading">{{ trans.pluginImport }}</h2>
+        <h2 id="plugin-install-heading">{{ onlineInstall ? trans.pluginOnlineInstall : trans.pluginImport }}</h2>
         <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="installDialog.close()">×</button>
       </div>
-      <div class="plugin-drop-area" @dragenter.prevent="enterDropzone" @dragleave="leaveDropzone"
+      <div v-if="!onlineInstall" class="plugin-drop-area" @dragenter.prevent="enterDropzone" @dragleave="leaveDropzone"
         @dragover.prevent="overDropzone" @drop.prevent.stop="dropManifest">
         <input ref="manifestInput" type="file" accept=".json,application/json" hidden @change="selectManifest" />
         <button type="button" class="plugin-dropzone" :class="{ 'plugin-dropzone-active': dragDepth > 0 }"
@@ -144,12 +144,12 @@
       </div>
       <p v-if="installError" class="plugin-error" role="alert">{{ trans[installError] }}</p>
       <footer class="plugin-import-footer">
-        <a class="plugin-example-link" href="/plugin-examples/site-announcement.json" download>
+        <a v-if="!onlineInstall" class="plugin-example-link" href="/plugin-examples/site-announcement.json" download>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg>
           {{ trans.pluginExample }}
         </a>
         <div class="plugin-import-actions">
-          <button type="button" class="btn" :disabled="busy" @click="installDialog.close()">{{ trans.cancel }}</button>
+          <button type="button" class="btn" :autofocus="onlineInstall" :disabled="busy" @click="installDialog.close()">{{ trans.cancel }}</button>
           <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
           <button type="button" class="btn btn-primary" :disabled="!preview || busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
         </div>
@@ -222,6 +222,7 @@ const detailDialog = ref(null)
 const activePlugin = ref(null)
 const confirmRemove = ref(false)
 const preview = ref(null)
+const onlineInstall = computed(() => preview.value?.source === 'catalog')
 const error = ref('')
 const installError = ref('')
 const detailError = ref('')
@@ -236,8 +237,15 @@ const visiblePlugins = computed(() => filterAndSortPlugins(plugins.value, {
   query: query.value, status: filter.value, sort: sort.value, nameOf, descriptionOf
 }))
 
-function openInstall() {
-  installDialog.value.showModal()
+async function openInstall() {
+  // Render only the controls for this entry point before the modal chooses its focus target.
+  await nextTick()
+  installDialog.value?.showModal()
+}
+
+function openLocalInstall() {
+  clearInstall()
+  void openInstall()
 }
 
 function openCatalog() {
@@ -278,9 +286,9 @@ function previewCatalogManifest(entry) {
     catalogError.value = true
     return
   }
-  preview.value = { raw, manifest }
+  preview.value = { raw, manifest, source: 'catalog' }
   installError.value = ''
-  openInstall()
+  void openInstall()
 }
 
 function preventCloseWhileBusy(event) {

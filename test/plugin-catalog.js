@@ -11,15 +11,16 @@ const json = () => ({ 'Content-Type': 'application/json; charset=utf-8' });
 
 export async function assertPluginCatalog(db) {
   const raw = await readFile(asset(CATALOG_ASSET), 'utf8');
-  const original = await Promise.all([HISTORY_PACKAGE_URL, '/plugin-examples/site-announcement.json']
-    .map(async url => JSON.parse(await readFile(asset(url), 'utf8'))));
-  assert.deepEqual(parsePluginCatalog(raw), original, 'the shipped catalog must match both original manifests');
+  const history = JSON.parse(await readFile(asset(HISTORY_PACKAGE_URL), 'utf8'));
+  const localExample = JSON.parse(await readFile(asset('/plugin-examples/site-announcement.json'), 'utf8'));
+  const original = [history];
+  assert.deepEqual(parsePluginCatalog(raw), original, 'only the official history package belongs in the online store');
   const withPackages = packages => JSON.stringify({ catalog_version: 1, packages });
   for (const bad of [
     JSON.stringify({ catalog_version: 2, packages: original }), withPackages([...original, original[0]]),
-    withPackages([{...original[1], url:'https://invalid.example/not-a-manifest'}]),
-    withPackages([{...original[1], type:'external_code'}]),
-    withPackages([{...original[1], config:{...original[1].config, script:'unsupported'}}]),
+    withPackages([{...localExample, url:'https://invalid.example/not-a-manifest'}]),
+    withPackages([{...localExample, type:'external_code'}]),
+    withPackages([{...localExample, config:{...localExample.config, script:'unsupported'}}]),
     '{', 'x'.repeat(MAX_CATALOG_BYTES + 1)
   ]) assert.equal(parsePluginCatalog(bad), null);
 
@@ -44,6 +45,13 @@ export async function assertPluginCatalog(db) {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...data })
   }), env, {});
   const snapshot = async () => (await db.prepare('SELECT key,value FROM settings ORDER BY key').all()).results;
+  const originalSettings = await snapshot();
+  const startingList = await (await action('get_plugins')).json();
+  assert.equal(startingList.plugins.find(p => p.id===history.id).enabled, true);
+  const installedExample = await action('install_plugin', {manifest:JSON.stringify(localExample)});
+  assert.equal(installedExample.status, 200, 'the announcement is still installable from a local file');
+  assert.equal((await installedExample.json()).plugin.enabled, false);
+  assert.equal((await action('remove_plugin', {id:history.id})).status, 200);
   const before = await snapshot();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (url, options) => {
@@ -71,8 +79,8 @@ export async function assertPluginCatalog(db) {
     assert.equal(reads,1);
     assert.equal(assetReads,0);
     const initialList = await (await action('get_plugins')).json();
-    assert.ok(initialList.plugins.some(p => p.id===original[0].id), 'the bundled history runtime is already installed');
-    assert.ok(!initialList.plugins.some(p => p.id===original[1].id));
+    assert.ok(!initialList.plugins.some(p => p.id===history.id), 'history is uninstalled for this scenario');
+    assert.ok(initialList.plugins.some(p => p.id===localExample.id), 'hiding the local example from the store never uninstalls it');
 
     for (const fake of [
       () => Promise.reject(new Error('Network restricted')),
@@ -97,13 +105,15 @@ export async function assertPluginCatalog(db) {
     assert.deepEqual(await snapshot(), before, 'catalog reads and previews never write settings');
 
     // The store selection can only be installed using the same deliberate admin action as a file.
-    const upgraded = await action('install_plugin', {manifest:JSON.stringify(catalog.packages[1])});
+    const upgraded = await action('install_plugin', {manifest:JSON.stringify(catalog.packages[0])});
     assert.equal(upgraded.status, 200);
     const {plugin} = await upgraded.json();
     assert.equal(plugin.enabled, false);
-    assert.equal(plugin.id, original[1].id);
-    assert.equal((await action('remove_plugin', {id:plugin.id})).status, 200);
-    assert.deepEqual(await snapshot(), before);
+    assert.equal(plugin.id, history.id);
+    assert.ok((await (await action('get_plugins')).json()).plugins.some(p => p.id===localExample.id));
+    assert.equal((await action('set_advanced_history', {enabled:true})).status, 200);
+    assert.equal((await action('remove_plugin', {id:localExample.id})).status, 200);
+    assert.deepEqual(await snapshot(), originalSettings);
   } finally {
     globalThis.fetch = originalFetch;
   }

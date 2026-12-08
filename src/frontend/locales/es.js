@@ -546,6 +546,7 @@ export default {
   pluginCatalogUnavailable: "No se pudo cargar el catálogo. Intenta actualizarlo.",
   pluginCatalogEmpty: "No hay complementos disponibles.",
   pluginCatalogInstalled: "Instalado",
+  pluginOnlineInstall: "Instalar en línea",
   pluginCatalogPreview: "Vista previa",
   pluginOpenInstall: "Instalar",
   pluginSearch: "Buscar complementos",

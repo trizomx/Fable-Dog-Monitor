@@ -546,6 +546,7 @@ export default {
   pluginCatalogUnavailable: "カタログを読み込めません。更新して再試行してください。",
   pluginCatalogEmpty: "利用可能なプラグインはありません。",
   pluginCatalogInstalled: "インストール済み",
+  pluginOnlineInstall: "オンラインでインストール",
   pluginCatalogPreview: "プレビュー",
   pluginOpenInstall: "インストール",
   pluginSearch: "プラグインを検索",

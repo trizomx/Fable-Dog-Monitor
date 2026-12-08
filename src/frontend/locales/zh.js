@@ -546,6 +546,7 @@ export default {
   pluginCatalogUnavailable: "无法加载插件商店，请刷新重试。",
   pluginCatalogEmpty: "暂无可安装插件。",
   pluginCatalogInstalled: "已安装",
+  pluginOnlineInstall: "在线安装",
   pluginCatalogPreview: "预览",
   pluginOpenInstall: "安装",
   pluginSearch: "输入关键词搜索",

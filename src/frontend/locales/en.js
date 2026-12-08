@@ -546,6 +546,7 @@ export default {
   pluginCatalogUnavailable: "Could not load the plugin catalog. Try refreshing.",
   pluginCatalogEmpty: "No plugins available.",
   pluginCatalogInstalled: "Installed",
+  pluginOnlineInstall: "Install online",
   pluginCatalogPreview: "Preview",
   pluginOpenInstall: "Install",
   pluginSearch: "Search plugins",

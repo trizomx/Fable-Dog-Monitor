@@ -546,6 +546,7 @@ export default {
   pluginCatalogUnavailable: "Katalog tidak dapat dimuat. Coba muat ulang.",
   pluginCatalogEmpty: "Belum ada plugin yang tersedia.",
   pluginCatalogInstalled: "Terpasang",
+  pluginOnlineInstall: "Pasang secara daring",
   pluginCatalogPreview: "Pratinjau",
   pluginOpenInstall: "Pasang",
   pluginSearch: "Cari plugin",

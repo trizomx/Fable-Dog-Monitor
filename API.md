@@ -1164,7 +1164,7 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 
 **插件管理**（仅管理员，`POST /admin/api`；App 口令不可写入）：
 
-- `{"action":"get_plugin_catalog"}` 返回 `{source,packages}`。只读取本仓库 `main` 的 [v1 目录](public/plugin-packages/catalog-v1.json)，读取失败时使用部署自带的目录副本（`source: "bundled"`）；均不可用返回 502。刷新、查看与预览不安装插件，确认安装时再调用 `install_plugin`。
+- `{"action":"get_plugin_catalog"}` 返回 `{source,packages}`。只读取本仓库 `main` 的 [v1 目录](public/plugin-packages/catalog-v1.json)，读取失败时使用部署自带的目录副本（`source: "bundled"`）；均不可用返回 502。刷新、查看与预览不安装插件，确认安装时再调用 `install_plugin`。站点维护公告示例仍支持本地导入，不在在线目录中。
 - `{"action":"get_plugins"}` 返回 `{advanced_history, plugins}`。内置插件拥有 `id`、`name`、`developer`、`version`、`source: "built_in"` 和 `enabled`；支持清单重装的内置插件同时声明 `removable: true`。已卸载的插件不在列表中；导入公告额外返回清单字段及 `source: "imported"`。
 - `{"action":"set_advanced_history","enabled":false}` 保留既有协议，返回 `{advanced_history}`。未安装返回 404，旧版前端不能通过此操作重新激活已卸载插件。访问权限不变。
 - `{"action":"install_plugin","manifest":"<JSON 文件的全部文本>"}` 安装声明式插件，返回 `{plugin}`。同一 ID 不覆盖，新插件默认关闭。重复 ID 或数量达到上限返回 409。

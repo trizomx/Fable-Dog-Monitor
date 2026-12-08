@@ -546,6 +546,7 @@ export default {
   pluginCatalogUnavailable: "無法載入外掛商店，請重新整理後再試。",
   pluginCatalogEmpty: "目前沒有可安裝的外掛。",
   pluginCatalogInstalled: "已安裝",
+  pluginOnlineInstall: "線上安裝",
   pluginCatalogPreview: "預覽",
   pluginOpenInstall: "安裝",
   pluginSearch: "輸入關鍵字搜尋",
