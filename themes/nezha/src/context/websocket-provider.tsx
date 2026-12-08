@@ -183,13 +183,14 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		}
 
 		function syncSubscription() {
-			if (!ws || detailId || ws.readyState !== WebSocket.OPEN || !cached)
-				return;
-			const ids = [...cached.nodes.keys()].slice(0, 500);
+			if (!ws || ws.readyState !== WebSocket.OPEN || !cached) return;
+			const ids = detailId
+				? [detailId]
+				: [...cached.nodes.keys()].slice(0, 500);
 			const key = ids.join(",");
 			if (
 				key !== subscription &&
-				send(ws, { type: "subscribe", scope: "all", ids })
+				send(ws, { type: "subscribe", scope: detailId ?? "all", ids })
 			)
 				subscription = key;
 		}

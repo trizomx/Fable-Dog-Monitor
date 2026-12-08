@@ -435,13 +435,22 @@ test("restoring a tab reconnects despite a failed snapshot and keeps newer telem
 	expect(TestSocket.connections).toHaveLength(2);
 });
 
-test("a socket that stops answering two pings is reconnected", async () => {
+test.each([
+	["/", "all"],
+	[`/server/${node.id}`, node.id],
+])("a socket on %s resubscribes after missing two pings", async (entry, scope) => {
 	vi.stubGlobal("fetch", createTransport(true, false, false));
-	mount(<RecoveryProbe />);
+	mount(<RecoveryProbe />, entry);
 	await screen.findByText("Demo VPS 0");
 	vi.useFakeTimers();
+	const subscription = JSON.stringify({
+		type: "subscribe",
+		scope,
+		ids: [node.id],
+	});
 	const socket = TestSocket.connections[0];
 	act(() => socket.onopen?.());
+	expect(socket.send).toHaveBeenNthCalledWith(1, subscription);
 	act(() => vi.advanceTimersByTime(20_000));
 	act(() => socket.onmessage?.({ data: '{"type":"pong"}' }));
 	act(() => vi.advanceTimersByTime(40_000));
@@ -450,6 +459,9 @@ test("a socket that stops answering two pings is reconnected", async () => {
 	expect(socket.close).toHaveBeenCalledOnce();
 	expect(TestSocket.connections).toHaveLength(2);
 	expect(screen.getByLabelText("connected").textContent).toBe("false");
+	const replacement = TestSocket.connections[1];
+	await act(async () => replacement.onopen?.());
+	expect(replacement.send).toHaveBeenCalledExactlyOnceWith(subscription);
 });
 
 test("detail renders the flag before the node name without a region row", async () => {
