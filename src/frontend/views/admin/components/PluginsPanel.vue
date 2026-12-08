@@ -101,11 +101,18 @@
       </div>
       <div class="plugin-catalog-toolbar">
         <span class="plugin-subtle">{{ CATALOG_REPO }}</span>
-        <button type="button" class="btn" :disabled="catalogBusy" @click="loadCatalog">{{ trans.refresh }}</button>
+        <button type="button" class="plugin-icon-button plugin-catalog-refresh" :disabled="catalogBusy"
+          :aria-label="trans.refresh" :title="trans.refresh" @click="loadCatalog">
+          <span v-if="catalogBusy && catalogSource" class="plugin-spinner" aria-hidden="true"></span>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg>
+        </button>
       </div>
-      <p v-if="catalogBusy" class="plugin-subtle" role="status">{{ trans.pluginCatalogLoading }}</p>
-      <p v-else-if="catalogError" class="plugin-error" role="alert">{{ trans.pluginCatalogUnavailable }}</p>
-      <template v-else>
+      <span v-if="catalogBusy" class="plugin-catalog-status" role="status">{{ trans.pluginCatalogLoading }}</span>
+      <div v-if="catalogBusy && !catalogSource" class="plugin-catalog-loading" aria-hidden="true">
+        <span class="plugin-spinner"></span>
+      </div>
+      <p v-if="catalogError" class="plugin-error" role="alert">{{ trans.pluginCatalogUnavailable }}</p>
+      <template v-if="catalogSource">
         <p v-if="catalogSource === 'bundled'" class="plugin-subtle" role="status">{{ trans.pluginCatalogBundled }}</p>
         <ul v-if="catalogEntries.length" class="plugin-catalog-list">
           <li v-for="manifest in catalogEntries" :key="manifest.id" class="plugin-catalog-entry">
@@ -116,7 +123,7 @@
             </div>
             <span class="plugin-catalog-actions">
               <span v-if="installedIds.has(manifest.id)" class="plugin-catalog-installed">{{ trans.pluginCatalogInstalled }}</span>
-              <button type="button" class="btn" :disabled="busy || !confirmed" @click="previewCatalogManifest(manifest)">
+              <button type="button" class="btn" :disabled="catalogBusy || busy || !confirmed" @click="previewCatalogManifest(manifest)">
                 {{ trans.pluginCatalogPreview }}
               </button>
             </span>
@@ -297,7 +304,7 @@ async function loadCatalog() {
 }
 
 function previewCatalogManifest(entry) {
-  if (busy.value || !confirmed.value) return
+  if (catalogBusy.value || busy.value || !confirmed.value) return
   const raw = JSON.stringify(entry)
   const manifest = parsePluginManifest(raw)
   if (!manifest) {
