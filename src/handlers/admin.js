@@ -15,6 +15,7 @@ import { scheduleAgentConfigChanged, scheduleAgentReportModeChanged } from '../u
 import { detectBillingCycle, detectCurrencySymbol, normalizeBillingCycle, normalizeCurrency, normalizePrice, renewExpireDateIfNeeded } from '../utils/serverBilling.js';
 import { THEME_PREVIEW_AUTH_TTL_SECONDS } from '../utils/config.js';
 import { handleGetPlugins, handleInstallPlugin, handleSetImportedPlugin, handleRemovePlugin } from '../plugins/store/index.js';
+import { handleGetPluginCatalog } from '../plugins/store/catalog.js';
 import { handleSetAdvancedHistory } from '../plugins/advancedHistory/index.js';
 import { handlePasskeyAction } from './passkey.js';
 
@@ -776,6 +777,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   passkey_delete: handlePasskeyAction,
   get_settings: handleGetSettingsAction,
   get_plugins: handleGetPlugins,
+  get_plugin_catalog: handleGetPluginCatalog,
   install_plugin: handleInstallPlugin,
   set_imported_plugin: handleSetImportedPlugin,
   remove_plugin: handleRemovePlugin,

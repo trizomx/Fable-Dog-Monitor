@@ -1164,13 +1164,14 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 
 **插件管理**（仅管理员，`POST /admin/api`；App 口令不可写入）：
 
+- `{"action":"get_plugin_catalog"}` 返回 `{source,packages}`。只读取本仓库 `main` 的 [v1 目录](public/plugin-packages/catalog-v1.json)，读取失败时使用部署自带的目录副本（`source: "bundled"`）；均不可用返回 502。刷新、查看与预览不安装插件，确认安装时再调用 `install_plugin`。
 - `{"action":"get_plugins"}` 返回 `{advanced_history, plugins}`。内置插件拥有 `id`、`name`、`developer`、`version`、`source: "built_in"` 和 `enabled`；支持清单重装的内置插件同时声明 `removable: true`。已卸载的插件不在列表中；导入公告额外返回清单字段及 `source: "imported"`。
 - `{"action":"set_advanced_history","enabled":false}` 保留既有协议，返回 `{advanced_history}`。未安装返回 404，旧版前端不能通过此操作重新激活已卸载插件。访问权限不变。
 - `{"action":"install_plugin","manifest":"<JSON 文件的全部文本>"}` 安装声明式插件，返回 `{plugin}`。同一 ID 不覆盖，新插件默认关闭。重复 ID 或数量达到上限返回 409。
 - `{"action":"set_imported_plugin","id":"site-maintenance-notice","enabled":true}` 返回 `{id,enabled}`。启用参数必须是布尔值。不存在返回 404。
 - `{"action":"remove_plugin","id":"site-maintenance-notice"}` 删除导入公告的清单与状态，返回 `{id}`。若 `id` 为 `advanced_history`，仅标记该运行时未安装；不删历史样本。再次删除返回 404。请保留原清单以便重装。
 
-清单最多 8 KiB，单站最多安装 16 个导入公告。清单 v1 支持 [纯文本公告](public/plugin-examples/site-announcement.json) 和一个精确登记的 [高级历史 v0.1.0 包](public/plugin-packages/advanced-history/advanced-history-0.1.0.json)（不占公告名额）。高级历史包只声明当前宿主已编译的运行时；不从文件加载代码。[导出、重装和兼容性](public/plugin-packages/advanced-history/README.md)。不支持外部 URL、脚本、HTML 渲染或未实现的插件类型。插件设置不随站点配置备份导入/导出，公告编辑目前需修改原清单并重新安装。
+清单最多 8 KiB，单站最多安装 16 个导入公告。清单 v1 支持 [纯文本公告](public/plugin-examples/site-announcement.json) 和一个精确登记的 [高级历史 v0.1.0 包](public/plugin-packages/advanced-history/advanced-history-0.1.0.json)（不占公告名额）。高级历史包只声明当前宿主已编译的运行时；不从文件加载代码。[导出、重装和兼容性](public/plugin-packages/advanced-history/README.md)。不支持外部 URL、脚本、HTML 渲染或未实现的插件类型。插件设置不随站点配置备份导入/导出，公告编辑目前需修改原清单并重新安装。仓库更新官方包后运行 `node scripts/export-plugin-catalog.js` 生成在线目录并提交；目录仅含已有校验器支持的声明式清单，不能包含远程代码或下载地址。
 
 ### 3.1.1 Passkey 登录与管理
 

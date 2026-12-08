@@ -233,3 +233,35 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
     .plugin-select { gap: 4px; padding-inline: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .plugin-switch span { transition: none; } }
+
+.plugin-heading-actions, .plugin-catalog-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.plugin-heading-actions { margin-inline-start: auto; }
+.plugin-heading-actions .plugin-store-button {
+    background: var(--nz-card);
+    border: 1px solid var(--nz-border);
+    color: var(--nz-fg);
+}
+.plugin-heading-actions .plugin-store-button:hover { background: var(--nz-muted); }
+.plugin-catalog { width: min(610px, calc(100% - 32px)); }
+.plugin-catalog-toolbar { justify-content: space-between; overflow-wrap: anywhere; margin-bottom: 14px; }
+.plugin-catalog-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 9px; }
+.plugin-catalog-entry {
+    display: flex;
+    align-items: center;
+    gap: 8px 14px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 12px;
+    border: 1px solid var(--nz-border);
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.plugin-catalog-entry > div { flex: 1 1 240px; min-width: 0; }
+.plugin-catalog-entry .plugin-subtle { display: block; font-size: 12px; margin-top: 4px; }
+.plugin-catalog-entry p { margin: 6px 0 0; }
+.plugin-catalog-installed { font-size: 12px; color: var(--nz-muted-fg); }

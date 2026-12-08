@@ -5,10 +5,16 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v4m6-4v4M5 8h14v4a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5zm7 9v2a2 2 0 0 0 2 2h3M9 12h6"/></svg>
         {{ trans.plugins }}
       </h1>
-      <button type="button" class="btn btn-primary plugin-with-icon" :disabled="busy || !confirmed" @click="openInstall">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8m-4-4v8"/></svg>
-        {{ trans.pluginOpenInstall }}
-      </button>
+      <div class="plugin-heading-actions">
+        <button type="button" class="btn plugin-store-button plugin-with-icon" :disabled="busy || !confirmed" @click="openCatalog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l2-4h14l2 4v3a2 2 0 0 1-4 0 2 2 0 0 1-5 0 2 2 0 0 1-5 0 2 2 0 0 1-4 0zM5 13v7h14v-7m-9 7v-5h4v5M3 8h18"/></svg>
+          {{ trans.pluginCatalog }}
+        </button>
+        <button type="button" class="btn btn-primary plugin-with-icon" :disabled="busy || !confirmed" @click="openInstall">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8m-4-4v8"/></svg>
+          {{ trans.pluginOpenInstall }}
+        </button>
+      </div>
     </header>
 
     <div class="plugin-card">
@@ -83,6 +89,36 @@
       <div v-if="error" class="plugin-feedback plugin-error" role="alert">{{ trans[error] }}</div>
     </div>
 
+    <dialog ref="catalogDialog" class="plugin-dialog plugin-catalog" aria-labelledby="plugin-catalog-heading">
+      <div class="plugin-dialog-header">
+        <h2 id="plugin-catalog-heading">{{ trans.pluginCatalog }}</h2>
+        <button type="button" class="plugin-icon-button" :aria-label="trans.close" @click="catalogDialog.close()">×</button>
+      </div>
+      <div class="plugin-catalog-toolbar">
+        <span class="plugin-subtle">{{ CATALOG_REPO }}</span>
+        <button type="button" class="btn" :disabled="catalogBusy" @click="loadCatalog">{{ trans.refresh }}</button>
+      </div>
+      <p v-if="catalogBusy" class="plugin-subtle" role="status">{{ trans.pluginCatalogLoading }}</p>
+      <p v-else-if="catalogError" class="plugin-error" role="alert">{{ trans.pluginCatalogUnavailable }}</p>
+      <template v-else>
+        <p v-if="catalogSource === 'bundled'" class="plugin-subtle" role="status">{{ trans.pluginCatalogBundled }}</p>
+        <ul v-if="catalogEntries.length" class="plugin-catalog-list">
+          <li v-for="manifest in catalogEntries" :key="manifest.id" class="plugin-catalog-entry">
+            <div>
+              <strong>{{ manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryName : manifest.name }}</strong>
+              <span class="plugin-subtle">{{ manifest.developer }} · v{{ manifest.version }}</span>
+              <p>{{ manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryHelp : manifest.description }}</p>
+            </div>
+            <span v-if="installedIds.has(manifest.id)" class="plugin-catalog-installed">{{ trans.pluginCatalogInstalled }}</span>
+            <button v-else type="button" class="btn" :disabled="busy || !confirmed" @click="previewCatalogManifest(manifest)">
+              {{ trans.pluginCatalogPreview }}
+            </button>
+          </li>
+        </ul>
+        <p v-else class="plugin-subtle" role="status">{{ trans.pluginCatalogEmpty }}</p>
+      </template>
+    </dialog>
+
     <dialog ref="installDialog" class="plugin-dialog" aria-labelledby="plugin-install-heading"
       @cancel="preventCloseWhileBusy" @close="clearInstall" @dragover.prevent @drop.prevent>
       <div class="plugin-dialog-header">
@@ -156,6 +192,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { adminApi } from '../../../utils/api'
+import { CATALOG_REPO } from '../../../../plugins/store/catalog.js'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
 import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
 import { canRemovePlugin, filterAndSortPlugins } from './pluginList.js'
@@ -173,6 +210,12 @@ const query = ref('')
 const filter = ref('all')
 const sort = ref('default')
 const installDialog = ref(null)
+const catalogDialog = ref(null)
+const catalogEntries = ref([])
+const catalogSource = ref('')
+const catalogBusy = ref(false)
+const catalogError = ref(false)
+const installedIds = computed(() => new Set(plugins.value.map(plugin => plugin.id)))
 const manifestInput = ref(null)
 const dragDepth = ref(0)
 const detailDialog = ref(null)
@@ -195,6 +238,49 @@ const visiblePlugins = computed(() => filterAndSortPlugins(plugins.value, {
 
 function openInstall() {
   installDialog.value.showModal()
+}
+
+function openCatalog() {
+  if (busy.value || !confirmed.value) return
+  catalogDialog.value.showModal()
+  void loadCatalog()
+}
+
+async function loadCatalog() {
+  if (catalogBusy.value) return
+  catalogBusy.value = true
+  catalogError.value = false
+  try {
+    const [result] = await Promise.all([
+      adminApi({ action: 'get_plugin_catalog' }, props.selectedApiIndex),
+      reload()
+    ])
+    const { source, packages } = result.data ?? {}
+    if (result.error || !['github', 'bundled'].includes(source) || !Array.isArray(packages)) throw new Error()
+    const manifests = packages.map(entry => parsePluginManifest(JSON.stringify(entry)))
+    if (manifests.some(manifest => !manifest)) throw new Error()
+    catalogEntries.value = manifests
+    catalogSource.value = source
+  } catch {
+    catalogEntries.value = []
+    catalogSource.value = ''
+    catalogError.value = true
+  } finally {
+    catalogBusy.value = false
+  }
+}
+
+function previewCatalogManifest(entry) {
+  if (busy.value || !confirmed.value || installedIds.value.has(entry.id)) return
+  const raw = JSON.stringify(entry)
+  const manifest = parsePluginManifest(raw)
+  if (!manifest) {
+    catalogError.value = true
+    return
+  }
+  preview.value = { raw, manifest }
+  installError.value = ''
+  openInstall()
 }
 
 function preventCloseWhileBusy(event) {
@@ -355,7 +441,7 @@ const install = () => preview.value && mutate({ action: 'install_plugin', manife
     query.value = ''
     filter.value = 'all'
     installDialog.value?.close()
-    searchInput.value?.focus()
+    if (!catalogDialog.value?.open) searchInput.value?.focus()
   }
 })
 const toggle = plugin => mutate(plugin.source === 'built_in'

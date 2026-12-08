@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Miniflare } from 'miniflare';
 import { assertAdvancedHistoryLifecycle } from './advanced-history-plugin.js';
 import { assertHistoryPackageRoundTrip } from './advanced-history-package.js';
+import { assertPluginCatalog } from './plugin-catalog.js';
 import { assertPluginStoreLifecycle } from './plugin-store.js';
 
 import {
@@ -284,6 +285,8 @@ test('30-day queries require a login and cross weekly boundaries in the same tab
     assert.deepEqual(results.map(({ timestamp }) => timestamp), samples.slice(1));
     await t.test('advanced history plugin: gates, permissions, preservation and re-enabling',
       () => assertAdvancedHistoryLifecycle(db));
+    await t.test('online catalog: authenticated fixed source, safe fallback and confirmed installation',
+      () => assertPluginCatalog(db));
     await t.test('plugin store: validated import, access, toggles, removal and capacity',
       () => assertPluginStoreLifecycle(db));
     await t.test('exported history package: install twice, toggle, uninstall, retain data and access controls',
