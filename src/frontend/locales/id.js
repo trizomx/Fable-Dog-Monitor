@@ -504,6 +504,7 @@ export default {
   adminDisabledDesc: 'Panel admin dinonaktifkan saat memakai mode multi-situs.',
   backToDashboard: 'Kembali ke Dasbor',
   validationError: 'Kesalahan Validasi',
+  errorTitle: 'Error',
   turnstileSiteKeyRequired: 'Site Key Turnstile wajib diisi bila Turnstile diaktifkan',
   turnstileSecretKeyRequired: 'Secret Key Turnstile wajib diisi bila Turnstile diaktifkan',
   tgBotTokenRequired: 'Telegram Bot Token wajib diisi bila notifikasi diaktifkan',

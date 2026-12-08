@@ -162,6 +162,7 @@ async function fetchConfig() {
       is_public: isPublic,
       authorization,
       site_title: siteTitle,
+      favicon: data.favicon || '',
       display_mode: displayMode,
       preferred_theme: preferredTheme,
       default_language: defaultLanguage,
@@ -379,7 +380,7 @@ async function initApp() {
     if (loading) {
       setTimeout(() => {
         loading.remove()
-      }, 1000)
+      }, isAdmin ? 120 : 1000)
     }
   })
 }

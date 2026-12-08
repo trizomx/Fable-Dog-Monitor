@@ -9,6 +9,27 @@
   <link rel="apple-touch-icon" href="favicon.png">
   <link rel="manifest" href="manifest.json">
   <meta name="apiBase" content="">
+  <script>
+    (() => {
+      if (!/^\/admin(?:\/|$)/.test(location.pathname) && !/^#\/?admin(?:\?|$)/.test(location.hash)) return;
+      let preference;
+      try {
+        preference = localStorage.getItem('theme_preference') || localStorage.getItem('admin_resolved_theme');
+      } catch (_) {}
+      if (preference !== 'light' && preference !== 'dark') {
+        preference = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.dataset.adminTheme = preference;
+    })();
+  </script>
+  <style>
+    html[data-admin-theme="light"], html[data-admin-theme="light"] #loading { background: #fff; color-scheme: light; }
+    html[data-admin-theme="light"] #loading .loading-text { color: #525252; }
+    html[data-admin-theme="light"] #loading .loading-spinner { border-color: #e5e5e5; border-top-color: #171717; }
+    html[data-admin-theme="dark"], html[data-admin-theme="dark"] #loading { background: #0a0a0a; color-scheme: dark; }
+    html[data-admin-theme="dark"] #loading .loading-text { color: #a3a3a3; }
+    html[data-admin-theme="dark"] #loading .loading-spinner { border-color: #262626; border-top-color: #fafafa; }
+  </style>
 </head>
 <body>
   <div id="loading">

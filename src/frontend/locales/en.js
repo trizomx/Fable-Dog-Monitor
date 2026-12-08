@@ -504,6 +504,7 @@ export default {
   adminDisabledDesc: 'Admin panel is disabled when using multi-site mode.',
   backToDashboard: 'Back to Dashboard',
   validationError: 'Validation Error',
+  errorTitle: 'Error',
   turnstileSiteKeyRequired: 'Turnstile Site Key is required when Turnstile is enabled',
   turnstileSecretKeyRequired: 'Turnstile Secret Key is required when Turnstile is enabled',
   tgBotTokenRequired: 'Telegram Bot Token is required when notifications are enabled',

@@ -3,7 +3,7 @@
     <header class="nz-login-header">
       <a class="nz-login-brand" href="/" aria-label="Fable Dog Monitor">
         <span class="nz-login-logo">
-          <img src="/favicon.png" alt="" width="22" height="22" />
+          <img :src="brandIcon" alt="" @error="$emit('brand-icon-error', $event)" width="22" height="22" />
         </span>
         <span class="nz-login-brand-name">Fable Dog Monitor</span>
         <span class="nz-login-brand-divider" aria-hidden="true"></span>
@@ -30,7 +30,7 @@
           <h1 id="nz-login-title">{{ trans.login }}</h1>
         </div>
 
-        <form class="nz-login-form" @submit.prevent="$emit('login')">
+        <form class="nz-login-form" novalidate @submit.prevent="handleSubmit">
           <div v-if="isMultipleMode" class="nz-field">
             <label class="nz-label" for="nz-api-endpoint">{{ trans.apiEndpoint }}</label>
             <div class="nz-select-wrap">
@@ -62,6 +62,7 @@
               autocomplete="username"
               placeholder="admin"
               required
+              :aria-invalid="submitted && !loginForm.username.trim()"
             />
           </div>
 
@@ -77,24 +78,14 @@
                 autocomplete="current-password"
                 placeholder="••••••••"
                 required
+                :aria-invalid="submitted && !loginForm.password"
               />
-              <button
-                type="button"
+              <PasswordToggleButton
                 class="nz-password-toggle"
-                :aria-label="trans.password"
-                :aria-pressed="passwordVisible.login"
-                @click="$emit('toggle-password', 'login')"
-              >
-                <svg v-if="passwordVisible.login" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c7 0 10 7 10 7a17.8 17.8 0 0 1-2.1 3.2" />
-                  <path d="M6.6 6.6C3.4 8.3 2 12 2 12s3 7 10 7a10.8 10.8 0 0 0 5.4-1.4" />
-                  <path d="m2 2 20 20" />
-                </svg>
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              </button>
+                :visible="passwordVisible.login"
+                :label="trans.password"
+                @toggle="$emit('toggle-password', 'login')"
+              />
             </div>
           </div>
 
@@ -152,10 +143,13 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import Footer from '../../../components/Footer.vue'
+import PasswordToggleButton from './PasswordToggleButton.vue'
 
-defineProps({
+const props = defineProps({
   trans: { type: Object, required: true },
+  brandIcon: { type: String, required: true },
   isMultipleMode: { type: Boolean, default: false },
   apiBases: { type: Array, default: () => [] },
   selectedApiIndex: { type: Number, default: 0 },
@@ -171,7 +165,18 @@ defineProps({
   turnstileVerified: { type: Boolean, default: false }
 })
 
-defineEmits(['login', 'passkey-login', 'toggle-password', 'api-index-change'])
+const emit = defineEmits(['login', 'passkey-login', 'toggle-password', 'api-index-change', 'brand-icon-error'])
+const submitted = ref(false)
+const handleSubmit = (event) => {
+  submitted.value = true
+  const { username, password } = props.loginForm
+  if (!username.trim() || !password) {
+    event.currentTarget.elements.namedItem(!username.trim() ? 'username' : 'password')?.focus()
+    return
+  }
+  submitted.value = false
+  emit('login')
+}
 </script>
 
 <style scoped>
@@ -389,6 +394,11 @@ defineEmits(['login', 'passkey-login', 'toggle-password', 'api-index-change'])
   box-shadow: 0 0 0 3px var(--nz-ring);
 }
 
+.nz-input[aria-invalid="true"] {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+}
+
 .nz-input:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -425,7 +435,7 @@ defineEmits(['login', 'passkey-login', 'toggle-password', 'api-index-change'])
   color: var(--nz-fg);
 }
 
-.nz-password-toggle svg {
+.nz-password-toggle :deep(svg) {
   width: 17px;
   height: 17px;
 }
@@ -563,10 +573,17 @@ defineEmits(['login', 'passkey-login', 'toggle-password', 'api-index-change'])
   justify-content: center;
   gap: 6px;
   width: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
   padding: 18px 24px 24px;
   color: var(--nz-muted);
   font-size: 11.5px;
   line-height: 1.4;
+}
+
+.nz-login-footer :deep(a) {
+  color: inherit;
 }
 
 @keyframes nz-spin {

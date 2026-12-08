@@ -390,8 +390,12 @@ body.light #admin-content {
 #admin-content .nz-admin-footer {
     width: 100%;
     max-width: 1240px;
-    margin: 0 auto;
-    padding: 18px 24px 26px;
+    margin: 28px auto 0;
+    padding: 14px 24px 24px;
+    border: 0;
+    border-top: 1px solid var(--nz-border);
+    border-radius: 0;
+    background: transparent;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -723,17 +727,19 @@ body.light #admin-content {
     transform: translateY(-50%);
     display: grid;
     place-items: center;
-    width: auto;
-    min-width: 28px;
-    height: 28px;
-    padding: 0 7px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     border: 0;
     border-radius: 6px;
     background: transparent;
     color: var(--nz-muted-fg);
     cursor: pointer;
-    font-size: 11px;
+}
+
+#admin-content .password-toggle svg {
+    width: 16px;
+    height: 16px;
 }
 
 #admin-content .password-toggle:hover {
@@ -1952,5 +1958,356 @@ body.light #admin-content {
         max-width: 100%;
         flex-wrap: wrap;
         justify-content: flex-end;
+    }
+}
+
+/* Header language / theme controls */
+#admin-content .nz-admin-preferences .lang-select-wrapper {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    min-width: 132px;
+    padding: 0 26px 0 30px;
+    border: 1px solid var(--nz-border);
+    border-radius: 8px;
+    background: var(--nz-card);
+    color: var(--nz-fg);
+}
+
+#admin-content .nz-admin-preferences .lang-select {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+
+    appearance: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+#admin-content .nz-admin-preferences .lang-select-icon,
+#admin-content .nz-admin-preferences .lang-select-chevron {
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    transform: translateY(-50%);
+    color: var(--nz-muted-fg);
+    pointer-events: none;
+}
+
+#admin-content .nz-admin-preferences .lang-select-icon {
+    left: 9px;
+}
+
+#admin-content .nz-admin-preferences .lang-select-chevron {
+    right: 8px;
+}
+
+#admin-content .nz-admin-preferences .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 3px;
+    gap: 2px;
+    border: 1px solid var(--nz-border);
+    border-radius: 8px;
+    background: var(--nz-card);
+}
+
+#admin-content .nz-admin-preferences .theme-btn {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    width: 27px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--nz-muted-fg);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+#admin-content .nz-admin-preferences .theme-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+#admin-content .nz-admin-preferences .theme-btn:hover {
+    background: var(--nz-muted);
+    color: var(--nz-fg);
+}
+
+#admin-content .nz-admin-preferences .theme-btn.active {
+    background: var(--nz-primary);
+    color: var(--nz-primary-fg);
+}
+
+/* Result dialog: just the message and one close button */
+#admin-content .nz-result-dialog {
+    width: min(460px, calc(100vw - 32px));
+    padding: 22px;
+}
+
+#admin-content .nz-result-message {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--nz-fg);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+#admin-content .nz-result-message.is-error {
+    color: var(--nz-danger);
+}
+
+#admin-content .nz-result-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 16px;
+}
+
+/* Normalize table text line boxes so all columns share one vertical center. */
+#admin-content .terminal-table td {
+    line-height: 20px;
+}
+
+#admin-content .terminal-table td > span,
+#admin-content .terminal-table td > div,
+#admin-content .terminal-table td > a {
+    vertical-align: middle;
+}
+
+#admin-content .terminal-table td .date-text,
+#admin-content .terminal-table td .renewal-text,
+#admin-content .terminal-table td .note-text,
+#admin-content .terminal-table td .spec-text,
+#admin-content .terminal-table td .server-ip-line {
+    font-size: 12.5px;
+    line-height: 20px;
+}
+
+/* Nezha/sonner-style error toast: bottom-right, no overlay, no dialog box. */
+#admin-content .nz-toast-stack {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 10020;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(356px, calc(100vw - 32px));
+    height: 0;
+    pointer-events: auto;
+}
+
+#admin-content .nz-toast {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
+    padding: 14px 14px 14px 16px;
+    pointer-events: auto;
+    transform: translateY(calc(var(--toast-depth, 0) * -12px)) scale(calc(1 - var(--toast-depth, 0) * 0.035));
+    transform-origin: bottom center;
+    transition: transform 0.18s ease, opacity 0.18s ease;
+    border: 1px solid var(--nz-border);
+    border-radius: 8px;
+    background: var(--nz-card);
+    color: var(--nz-fg);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    opacity: 1;
+    animation: nz-toast-in 0.18s ease-out;
+}
+
+#admin-content .nz-toast-stack:hover,
+#admin-content .nz-toast-stack:focus-within {
+    height: auto;
+}
+
+#admin-content .nz-toast-stack:hover .nz-toast,
+#admin-content .nz-toast-stack:focus-within .nz-toast {
+    position: relative;
+    inset: auto;
+    transform: none;
+    opacity: 1;
+}
+
+#admin-content .nz-toast-body {
+    flex: 1;
+    min-width: 0;
+}
+
+#admin-content .nz-toast-title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+#admin-content .nz-toast-description {
+    margin-top: 3px;
+    color: var(--nz-danger);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.5;
+}
+
+#admin-content .nz-toast-close {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--nz-muted-fg);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+#admin-content .nz-toast-close:hover {
+    background: var(--nz-muted);
+    color: var(--nz-fg);
+}
+
+@keyframes nz-toast-in {
+    from {
+        transform: translateY(calc(var(--toast-depth, 0) * -12px + 6px)) scale(calc(1 - var(--toast-depth, 0) * 0.035));
+    }
+    to {
+        transform: translateY(calc(var(--toast-depth, 0) * -12px)) scale(calc(1 - var(--toast-depth, 0) * 0.035));
+    }
+}
+
+/* Keep the Nezha bottom-right toast, but lift it above the sticky settings save bar. */
+#admin-content .nz-toast-stack.nz-toast-stack-raised {
+    bottom: 96px;
+}
+
+@media (max-width: 760px) {
+    #admin-content .nz-toast-stack {
+        right: 16px;
+        bottom: 16px;
+    }
+
+    #admin-content .nz-toast-stack.nz-toast-stack-raised {
+        bottom: 88px;
+    }
+}
+
+/* Nezha shadcn Select trigger styling for every native select in the admin. */
+#admin-content .form-select,
+#admin-content select.toolbar-select,
+#admin-content .nz-site-select,
+#admin-content .version-select {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 34px 0 12px;
+    border: 1px solid var(--nz-border);
+    border-radius: 6px;
+    background-color: var(--nz-card);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 10px center;
+    background-size: 14px 14px;
+    background-repeat: no-repeat;
+    color: var(--nz-fg);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+#admin-content .nz-site-select {
+    height: 34px;
+    min-height: 34px;
+    font-size: 12px;
+}
+
+#admin-content .version-select {
+    height: 32px;
+    min-height: 32px;
+    font-size: 12px;
+}
+
+#admin-content .form-select:hover,
+#admin-content select.toolbar-select:hover,
+#admin-content .nz-site-select:hover,
+#admin-content .version-select:hover {
+    background-color: var(--nz-muted);
+}
+
+#admin-content .form-select:focus,
+#admin-content select.toolbar-select:focus,
+#admin-content .nz-site-select:focus,
+#admin-content .version-select:focus {
+    border-color: var(--nz-fg);
+    box-shadow: 0 0 0 3px var(--nz-ring);
+}
+
+body:not(.light) #admin-content .form-select,
+body:not(.light) #admin-content select.toolbar-select,
+body:not(.light) #admin-content .nz-site-select,
+body:not(.light) #admin-content .version-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+#admin-content .form-select option,
+#admin-content select.toolbar-select option,
+#admin-content .nz-site-select option,
+#admin-content .version-select option {
+    background: var(--nz-card);
+    color: var(--nz-fg);
+}
+
+/* Neutral help tooltip: no accent green, no heavy shadow. */
+body:has(#admin-content) .help-tooltip-panel {
+    border: 1px solid #e5e5e5;
+    background: #ffffff;
+    color: #0a0a0a;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+body:has(#admin-content) .help-tooltip-panel::before {
+    border-color: #e5e5e5;
+    background: #ffffff;
+}
+
+body:not(.light):has(#admin-content) .help-tooltip-panel {
+    border-color: #333333;
+    background: #171717;
+    color: #fafafa;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+body:not(.light):has(#admin-content) .help-tooltip-panel::before {
+    border-color: #333333;
+    background: #171717;
+}
+
+/* Keep the centered admin shell from shifting when a tab changes page height. */
+html:has(#admin-content, .nz-login-page) {
+    scrollbar-gutter: stable;
+}
+
+@supports not (scrollbar-gutter: stable) {
+    html:has(#admin-content, .nz-login-page) {
+        overflow-y: scroll;
     }
 }

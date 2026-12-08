@@ -1,5 +1,6 @@
 import { ref, onMounted } from "vue";
 import { STORAGE } from "../utils/constants";
+import { isAdminPath } from "../router/adminEntryUrl.js";
 
 const STORAGE_KEY = STORAGE.THEME_PREFERENCE;
 const themeChangeCallbacks = [];
@@ -37,6 +38,12 @@ const applyTheme = (theme) => {
   document.body.classList.remove("dark", "light");
   if (resolved !== "dark") {
     document.body.classList.add(resolved);
+  }
+  if (isAdminPath() || /^#\/?admin(?:\?|$)/.test(window.location.hash)) {
+    document.documentElement.dataset.adminTheme = resolved;
+    try {
+      localStorage.setItem("admin_resolved_theme", resolved);
+    } catch (_) {}
   }
   themeChangeCallbacks.forEach((cb) => cb(resolved));
 };

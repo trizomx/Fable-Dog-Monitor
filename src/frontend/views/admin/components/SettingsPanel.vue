@@ -314,9 +314,7 @@
             <label class="form-label">{{ trans.telegramToken }}</label>
             <div class="password-input-wrapper">
               <input type="text" name="tg_bot_token" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.tg_bot_token" :class="['form-input', { 'secret-input-masked': !passwordVisible.tgBotToken }]" placeholder="Bot Token or Webhook URL">
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'tgBotToken')">
-                {{ passwordVisible.tgBotToken ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.tgBotToken" :label="trans.telegramToken" @toggle="$emit('toggle-password', 'tgBotToken')" />
             </div>
           </div>
 
@@ -324,9 +322,7 @@
             <label class="form-label">{{ trans.chatId }}</label>
             <div class="password-input-wrapper">
               <input type="text" name="tg_chat_id" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.tg_chat_id" :class="['form-input', { 'secret-input-masked': !passwordVisible.tgChatId }]" placeholder="Optional Chat ID">
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'tgChatId')">
-                {{ passwordVisible.tgChatId ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.tgChatId" :label="trans.chatId" @toggle="$emit('toggle-password', 'tgChatId')" />
             </div>
           </div>
         </div>
@@ -377,9 +373,7 @@
               <label class="form-label">{{ trans.smtpPassword || 'Password' }}</label>
               <div class="password-input-wrapper">
                 <input type="text" name="smtp_password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="smtpConfig.password" @blur="validateSmtpField('password')" :class="['form-input', { 'secret-input-masked': !passwordVisible.smtpPassword }]" placeholder="SMTP password / app password">
-                <button type="button" class="password-toggle" @click="$emit('toggle-password', 'smtpPassword')">
-                  {{ passwordVisible.smtpPassword ? '🙈' : '👁️' }}
-                </button>
+                <PasswordToggleButton class="password-toggle" :visible="passwordVisible.smtpPassword" :label="trans.smtpPassword || trans.password" @toggle="$emit('toggle-password', 'smtpPassword')" />
               </div>
               <p v-if="smtpErrors.password" class="text-danger text-sm">{{ smtpErrors.password }}</p>
             </div>
@@ -421,9 +415,7 @@
                   :class="['form-input', { 'secret-input-masked': !passwordVisible.notificationWebhookUrl }]"
                   placeholder="https://example.com/webhook"
                 >
-                <button type="button" class="password-toggle" @click="$emit('toggle-password', 'notificationWebhookUrl')">
-                  {{ passwordVisible.notificationWebhookUrl ? '🙈' : '👁️' }}
-                </button>
+                <PasswordToggleButton class="password-toggle" :visible="passwordVisible.notificationWebhookUrl" :label="trans.webhookUrl" @toggle="$emit('toggle-password', 'notificationWebhookUrl')" />
               </div>
             </div>
 
@@ -660,9 +652,7 @@
             <label class="form-label">{{ trans.turnstileSecretKey }}</label>
             <div class="password-input-wrapper">
               <input type="text" name="turnstile_secret_key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.turnstile_secret_key" :class="['form-input', { 'secret-input-masked': !passwordVisible.turnstileSecret }]" :placeholder="trans.turnstileSecretKeyPlaceholder">
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'turnstileSecret')">
-                {{ passwordVisible.turnstileSecret ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.turnstileSecret" :label="trans.turnstileSecretKey" @toggle="$emit('toggle-password', 'turnstileSecret')" />
             </div>
           </div>
         </div>
@@ -675,9 +665,7 @@
             </label>
             <div class="password-input-wrapper">
               <input type="text" name="jwt_secret" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.jwt_secret" :class="['form-input', { 'secret-input-masked': !passwordVisible.jwtSecret }]" placeholder="••••••••••••••••••••••••••••••••">
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'jwtSecret')">
-                {{ passwordVisible.jwtSecret ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.jwtSecret" :label="trans.jwtSecret" @toggle="$emit('toggle-password', 'jwtSecret')" />
             </div>
           </div>
 
@@ -703,9 +691,7 @@
                 :class="['form-input', { 'secret-input-masked': !passwordVisible.ua, 'input-invalid': userAgentInvalid }]"
                 placeholder="cfsm"
               >
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'ua')">
-                {{ passwordVisible.ua ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.ua" :label="trans.customUserAgent" @toggle="$emit('toggle-password', 'ua')" />
             </div>
             <p v-if="userAgentInvalid" class="text-red text-sm mt-1">{{ trans.customUserAgentInvalid }}</p>
           </div>
@@ -730,9 +716,7 @@
                 :class="['form-input', { 'secret-input-masked': !passwordVisible.appPassword, 'input-invalid': appPasswordInvalid }]"
                 :placeholder="trans.appPasswordPlaceholder"
               >
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'appPassword')">
-                {{ passwordVisible.appPassword ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.appPassword" :label="trans.appPassword" @toggle="$emit('toggle-password', 'appPassword')" />
             </div>
             <p v-if="appPasswordInvalid" class="text-red text-sm mt-1">{{ trans.appPasswordInvalid }}</p>
           </div>
@@ -756,9 +740,7 @@
             </label>
             <div class="password-input-wrapper">
               <input type="text" name="cloudflare_token" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.cloudflare_token" :class="['form-input', { 'secret-input-masked': !passwordVisible.cloudflareToken }]" :placeholder="trans.cloudflareTokenPlaceholder">
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'cloudflareToken')">
-                {{ passwordVisible.cloudflareToken ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.cloudflareToken" :label="trans.cloudflareTokenPlaceholder" @toggle="$emit('toggle-password', 'cloudflareToken')" />
             </div>
           </div>
         </div>
@@ -813,9 +795,7 @@
                 class="form-input"
                 :placeholder="settings.password_configured ? '••••••••' : ''"
               >
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'password')">
-                {{ passwordVisible.password ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.password" :label="trans.password" @toggle="$emit('toggle-password', 'password')" />
             </div>
           </div>
 
@@ -834,9 +814,7 @@
                 class="form-input"
                 :placeholder="settings.password_configured ? '••••••••' : ''"
               >
-              <button type="button" class="password-toggle" @click="$emit('toggle-password', 'confirmPassword')">
-                {{ passwordVisible.confirmPassword ? '🙈' : '👁️' }}
-              </button>
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.confirmPassword" :label="trans.confirmPassword" @toggle="$emit('toggle-password', 'confirmPassword')" />
             </div>
           </div>
         </div>
@@ -900,6 +878,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import PasskeyManager from './PasskeyManager.vue'
+import PasswordToggleButton from './PasswordToggleButton.vue'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY } from '../../../utils/constants.js'
 import { PING_NODE_FIELDS, validatePingNode } from '../../../utils/pingNode.js'
 import { LANGUAGES, LANGUAGE_MAP } from '../../../locales'

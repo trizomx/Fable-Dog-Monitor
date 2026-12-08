@@ -504,6 +504,7 @@ export default {
   adminDisabledDesc: '使用多站点模式时，管理面板已禁用。',
   backToDashboard: '返回仪表盘',
   validationError: '验证错误',
+  errorTitle: '错误',
   turnstileSiteKeyRequired: '启用 Turnstile 时必须填写站点密钥',
   turnstileSecretKeyRequired: '启用 Turnstile 时必须填写密钥',
   tgBotTokenRequired: '启用通知时必须填写 Telegram Bot Token',

@@ -504,6 +504,7 @@ export default {
   adminDisabledDesc: 'El panel de administración se desactiva al usar el modo multisitio.',
   backToDashboard: 'Volver al panel',
   validationError: 'Error de validación',
+  errorTitle: 'Error',
   turnstileSiteKeyRequired: 'La Site Key de Turnstile es obligatoria cuando Turnstile está activado',
   turnstileSecretKeyRequired: 'La Secret Key de Turnstile es obligatoria cuando Turnstile está activado',
   tgBotTokenRequired: 'El Bot Token de Telegram es obligatorio cuando las notificaciones están activadas',

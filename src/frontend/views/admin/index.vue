@@ -3,6 +3,8 @@
     <AdminLogin
       v-if="!isLoggedIn"
       :trans="trans"
+      :brand-icon="adminBrandIcon"
+      @brand-icon-error="handleBrandIconError"
       :is-multiple-mode="isMultipleMode"
       :api-bases="apiBases"
       :selected-api-index="selectedApiIndex"
@@ -26,7 +28,7 @@
       <header class="nz-admin-header">
         <div class="nz-admin-header-inner">
           <a class="nz-admin-brand" href="/">
-            <span class="nz-admin-brand-logo"><img src="/favicon.png" alt="" /></span>
+            <span class="nz-admin-brand-logo"><img :src="adminBrandIcon" alt="" @error="handleBrandIconError" /></span>
             <span class="nz-admin-brand-name">{{ settings.site_title || 'Fable Dog Monitor' }}</span>
             <span class="nz-admin-brand-badge">{{ trans.adminPanel }}</span>
           </a>
@@ -543,51 +545,28 @@
         </div>
       </div>
 
-      <div v-if="validationError" id="validationErrorModal" class="modal-overlay active">
-        <div class="modal-dialog">
-          <div class="modal-header">
-            <div class="modal-title">{{ trans.validationError }}</div>
-            <button class="modal-close" @click="validationError = null">×</button>
+      <div v-if="validationToasts.length" class="nz-toast-stack" :class="{ 'nz-toast-stack-raised': activeTab === 'settings' }">
+        <div
+          v-for="(toast, index) in validationToasts"
+          :key="toast.id"
+          class="nz-toast"
+          :style="{ '--toast-depth': validationToasts.length - 1 - index, zIndex: index }"
+        >
+          <div class="nz-toast-body" role="alert">
+            <div class="nz-toast-title">{{ trans.errorTitle }}</div>
+            <div class="nz-toast-description">{{ toast.message }}</div>
           </div>
-
-          <div class="danger-box mb-4">
-            <div class="flex-center-gap-sm">
-              <span class="danger-icon text-xl">!</span>
-              <span class="danger-label">{{ validationError }}</span>
-            </div>
-          </div>
-
-          <div class="modal-footer flex-justify-between">
-            <div></div>
-            <button @click="validationError = null" class="btn">{{ trans.close }}</button>
-          </div>
+          <button type="button" class="nz-toast-close" :aria-label="trans.close" @click="dismissValidationToast(toast.id)">×</button>
         </div>
       </div>
 
       <div v-if="saveResult" class="modal-overlay active">
-        <div class="modal-dialog">
-          <div class="modal-header">
-            <div class="modal-title">{{ trans.saveConfig }}</div>
-            <button class="modal-close" @click="saveResult = null">×</button>
-          </div>
-
-          <div v-if="saveResult.success" class="success-box mb-4">
-            <div class="flex-center-gap-sm">
-              <span style="color: var(--accent-green); font-weight: 600;">
-                {{ saveResult.message || trans.saveSuccess }}
-              </span>
-            </div>
-          </div>
-
-          <div v-else class="danger-box mb-4">
-            <div class="flex-center-gap-sm">
-              <span class="danger-label">{{ saveResult.error }}</span>
-            </div>
-          </div>
-
-          <div class="modal-footer flex-justify-between">
-            <div></div>
-            <button @click="saveResult = null" class="btn">{{ trans.close }}</button>
+        <div class="modal-dialog nz-result-dialog" role="alertdialog" aria-modal="true" :aria-label="trans.saveConfig" aria-describedby="save-result-message">
+          <p id="save-result-message" class="nz-result-message" :class="{ 'is-error': !saveResult.success }">
+            {{ saveResult.success ? (saveResult.message || trans.saveSuccess) : saveResult.error }}
+          </p>
+          <div class="nz-result-actions">
+            <button type="button" @click="saveResult = null" class="btn">{{ trans.close }}</button>
           </div>
         </div>
       </div>
@@ -989,6 +968,11 @@ const selectedServers = ref([])
 const stats = ref({ total: '-', online: 0, offline: 0, avg_cpu: 0 })
 const groups = ref(['Default'])
 const latestAgentVersion = ref('')
+const adminBrandIcon = computed(() => (isLoggedIn.value && settings.value.favicon) || appConfig.favicon || '/favicon.png')
+const handleBrandIconError = ({ target }) => {
+  if (target.getAttribute('src') !== '/favicon.png') target.src = '/favicon.png'
+}
+
 const newServerName = ref('')
 const newServerGroup = ref('')
 
@@ -1213,6 +1197,31 @@ const dbResult = ref(null)
 const d1UsageLoading = ref(false)
 const d1UsageResult = ref(null)
 const validationError = ref(null)
+const validationToasts = ref([])
+const validationToastTimers = new Map()
+let validationToastSequence = 0
+
+const dismissValidationToast = (id) => {
+  window.clearTimeout(validationToastTimers.get(id))
+  validationToastTimers.delete(id)
+  validationToasts.value = validationToasts.value.filter((toast) => toast.id !== id)
+}
+
+const clearValidationToasts = () => {
+  for (const timer of validationToastTimers.values()) window.clearTimeout(timer)
+  validationToastTimers.clear()
+  validationToasts.value = []
+}
+
+watch(validationError, (message) => {
+  if (!message) return
+  validationError.value = null
+  if (validationToasts.value.length >= 4) dismissValidationToast(validationToasts.value[0].id)
+  const id = ++validationToastSequence
+  validationToasts.value.push({ id, message })
+  validationToastTimers.set(id, window.setTimeout(() => dismissValidationToast(id), 6000))
+})
+onScopeDispose(clearValidationToasts)
 const alertMessage = ref(null)
 const showAutoUpdateWarning = ref(false)
 const autoUpdatePendingEnable = ref(false)
@@ -1438,8 +1447,8 @@ const logout = async () => {
   isLoggedIn.value = false
   latestAgentVersion.value = ''
   clearTurnstile()
+  clearValidationToasts()
   await loadTurnstileConfig()
-  window.location.href = '/'
 }
 
 const checkLoginStatus = () => {
@@ -1493,6 +1502,7 @@ const resetAdminContext = () => {
   showCopyModal.value = false
   showDbModal.value = false
   validationError.value = null
+  clearValidationToasts()
 }
 
 const switchAdminSite = async () => {

@@ -504,6 +504,7 @@ export default {
   adminDisabledDesc: 'マルチサイトモードでは管理パネルは無効になります。',
   backToDashboard: 'ダッシュボードに戻る',
   validationError: '検証エラー',
+  errorTitle: 'エラー',
   turnstileSiteKeyRequired: 'Turnstile を有効にする場合、Site Key は必須です',
   turnstileSecretKeyRequired: 'Turnstile を有効にする場合、Secret Key は必須です',
   tgBotTokenRequired: '通知を有効にする場合、Telegram Bot Token は必須です',
