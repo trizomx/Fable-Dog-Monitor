@@ -1,85 +1,224 @@
 <template>
-  <section id="tab-plugins" class="tab-content active">
-    <div class="settings-section">
-      <h2 class="section-title">{{ trans.pluginStore }}</h2>
-      <ul v-if="plugins.length" class="plugin-list">
-        <li v-for="plugin in plugins" :key="plugin.id" class="plugin-row">
-          <div class="plugin-heading">
-            <div class="plugin-meta">
-              <strong>{{ nameOf(plugin) }}</strong>
-              <div class="text-muted">{{ trans.pluginDeveloper }}：{{ plugin.developer }} · v{{ plugin.version }}</div>
-            </div>
-            <button type="button" role="switch" class="btn plugin-switch"
-              :class="{ 'btn-primary': plugin.enabled }" :aria-label="nameOf(plugin)"
-              :aria-checked="plugin.enabled" :disabled="busy || !confirmed" @click="toggle(plugin)">
-              {{ plugin.enabled ? trans.enabled : trans.disabled }}
-            </button>
-          </div>
-          <details>
-            <summary>{{ trans.pluginDetails }}</summary>
-            <p>{{ plugin.source === 'built_in' ? trans.advancedHistoryHelp : plugin.description }}</p>
-            <p v-if="plugin.source === 'imported'" class="plugin-message">{{ plugin.config.message }}</p>
-            <button v-if="plugin.source === 'imported'" type="button" class="btn btn-sm"
-              :disabled="busy || !confirmed" @click="removeId = plugin.id">
-              {{ trans.pluginRemove }}
-            </button>
-            <div v-if="removeId === plugin.id" class="plugin-actions">
-              <p>{{ trans.pluginRemoveConfirm }}</p>
-              <button type="button" class="btn btn-red" :disabled="busy" @click="remove(plugin)">{{ trans.pluginRemove }}</button>
-              <button type="button" class="btn" :disabled="busy" @click="removeId = ''">{{ trans.cancel }}</button>
-            </div>
-          </details>
-        </li>
-      </ul>
-      <p v-if="!confirmed && !busy">
-        <button type="button" class="btn" @click="load">{{ trans.refresh }}</button>
-      </p>
-    </div>
+  <section id="tab-plugins" ref="panel" class="tab-content active">
+    <header class="plugin-page-heading">
+      <h1>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v4m6-4v4M5 8h14v4a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5zm7 9v2a2 2 0 0 0 2 2h3M9 12h6"/></svg>
+        {{ trans.plugins }}
+      </h1>
+      <button type="button" class="btn btn-primary plugin-with-icon" :disabled="busy || !confirmed" @click="openInstall">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8m-4-4v8"/></svg>
+        {{ trans.pluginOpenInstall }}
+      </button>
+    </header>
 
-    <div class="settings-section">
-      <h2 class="section-title">{{ trans.pluginImport }}</h2>
-      <p id="plugin-import-help">{{ trans.pluginImportHelp }}</p>
-      <div class="plugin-actions">
-        <input type="file" accept=".json,application/json" :aria-label="trans.pluginImport"
-          aria-describedby="plugin-import-help" :disabled="busy || !confirmed" @change="previewFile" />
-        <a class="btn" href="/plugin-examples/site-announcement.json" download>{{ trans.pluginExample }}</a>
-      </div>
-      <div v-if="preview" class="plugin-row plugin-preview">
-        <strong>{{ preview.manifest.name }}</strong>
-        <div class="text-muted">{{ trans.pluginDeveloper }}：{{ preview.manifest.developer }} · v{{ preview.manifest.version }}</div>
-        <p>{{ preview.manifest.description }}</p>
-        <p class="plugin-message">{{ preview.manifest.config.message }}</p>
-        <div class="plugin-actions">
-          <button type="button" class="btn btn-primary" :disabled="busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
-          <button type="button" class="btn" :disabled="busy" @click="preview = null">{{ trans.cancel }}</button>
+    <div class="plugin-card">
+      <div class="plugin-toolbar">
+        <label class="plugin-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+          <input ref="searchInput" v-model="query" type="search" :aria-label="trans.pluginSearch" :placeholder="trans.pluginSearch" />
+        </label>
+        <div class="plugin-filters">
+          <label class="plugin-select">
+            <span>{{ trans.status }}</span>
+            <select v-model="filter">
+              <option value="all">{{ trans.all }}</option>
+              <option value="enabled">{{ trans.pluginStateEnabled }}</option>
+              <option value="disabled">{{ trans.pluginStateDisabled }}</option>
+            </select>
+          </label>
+          <label class="plugin-select">
+            <span>{{ trans.pluginSort }}</span>
+            <select v-model="sort">
+              <option value="default">{{ trans.pluginSortDefault }}</option>
+              <option value="name">{{ trans.pluginSortName }}</option>
+              <option value="version">{{ trans.version }}</option>
+            </select>
+          </label>
+          <button type="button" class="plugin-icon-button" :title="trans.refresh" :aria-label="trans.refresh" :disabled="busy" @click="load">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg>
+          </button>
         </div>
       </div>
+
+      <ul v-if="visiblePlugins.length" class="plugin-list">
+        <li v-for="plugin in visiblePlugins" :key="plugin.id" class="plugin-row">
+          <div class="plugin-identity">
+            <div class="plugin-glyph" :class="{ 'plugin-glyph-imported': plugin.source === 'imported' }">
+              <svg v-if="plugin.source === 'built_in'" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V5m0 13h16M7 13l4-4 4 3 5-6"/></svg>
+              <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v10H9l-4 3zm3 4h8m-8 3h5"/></svg>
+            </div>
+            <div class="plugin-title">
+              <strong :title="nameOf(plugin)">{{ nameOf(plugin) }}</strong>
+              <span :title="descriptionOf(plugin)">{{ descriptionOf(plugin) }}</span>
+            </div>
+          </div>
+          <div class="plugin-metadata">
+            <span class="plugin-developer" :title="trans.pluginDeveloper + ': ' + plugin.developer">{{ plugin.developer }}</span>
+            <span class="plugin-version">v{{ plugin.version }}</span>
+          </div>
+          <div class="plugin-row-controls">
+            <span class="plugin-status" :class="{ 'plugin-status-on': plugin.enabled }">
+              {{ plugin.enabled ? trans.pluginStateEnabled : trans.pluginStateDisabled }}
+            </span>
+            <button type="button" role="switch" class="plugin-switch" :aria-label="nameOf(plugin)"
+              :aria-checked="plugin.enabled" :aria-disabled="busy || !confirmed" @click="toggle(plugin)">
+              <span aria-hidden="true"></span>
+            </button>
+            <details name="plugin-row-menu" class="plugin-menu"
+              @keydown.esc.stop="closeMenuFromEvent" @focusout="closeMenuOnBlur">
+              <summary class="plugin-icon-button" :title="trans.pluginActions" :aria-label="trans.pluginActions + ': ' + nameOf(plugin)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+              </summary>
+              <div class="plugin-menu-items">
+                <button type="button" @click="openDetails(plugin, $event)">{{ trans.pluginDetails }}</button>
+                <button v-if="plugin.source === 'imported'" type="button" :disabled="busy || !confirmed"
+                  class="plugin-danger-action" @click="openDetails(plugin, $event, true)">{{ trans.pluginRemove }}</button>
+              </div>
+            </details>
+          </div>
+        </li>
+      </ul>
+      <div v-else-if="confirmed && !busy" class="plugin-empty" role="status">{{ trans.pluginNoMatches }}</div>
+      <div v-if="busy" class="plugin-feedback" role="status">{{ trans.pluginLoading }}</div>
+      <div v-if="error" class="plugin-feedback plugin-error" role="alert">{{ trans[error] }}</div>
     </div>
-    <p v-if="busy" role="status">{{ trans.pluginLoading }}</p>
-    <p v-if="error" class="danger-box" role="alert">{{ trans[error] }}</p>
-    <p v-if="notice" class="success-box" role="status">{{ trans[notice] }}</p>
+
+    <dialog ref="installDialog" class="plugin-dialog" aria-labelledby="plugin-install-heading"
+      @cancel="preventCloseWhileBusy" @close="clearInstall">
+      <div class="plugin-dialog-header">
+        <h2 id="plugin-install-heading">{{ trans.pluginImport }}</h2>
+        <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="installDialog.close()">×</button>
+      </div>
+      <p>{{ trans.pluginImportHelp }}</p>
+      <div class="plugin-dialog-actions">
+        <input type="file" accept=".json,application/json" :aria-label="trans.pluginImport" :disabled="busy" @change="previewFile" />
+        <a class="btn" href="/plugin-examples/site-announcement.json" download>{{ trans.pluginExample }}</a>
+      </div>
+      <div v-if="preview" class="plugin-preview">
+        <strong>{{ preview.manifest.name }}</strong>
+        <p class="plugin-subtle">{{ preview.manifest.developer }} · v{{ preview.manifest.version }}</p>
+        <p>{{ preview.manifest.description }}</p>
+        <p class="plugin-message">{{ preview.manifest.config.message }}</p>
+      </div>
+      <p v-if="installError" class="plugin-error" role="alert">{{ trans[installError] }}</p>
+      <div class="plugin-dialog-actions plugin-dialog-footer">
+        <button type="button" class="btn" :disabled="busy" @click="installDialog.close()">{{ trans.cancel }}</button>
+        <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+        <button type="button" class="btn btn-primary" :disabled="!preview || busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
+      </div>
+    </dialog>
+
+    <dialog ref="detailDialog" class="plugin-dialog" aria-labelledby="plugin-detail-heading"
+      @cancel="preventCloseWhileBusy" @close="clearDetails">
+      <template v-if="activePlugin">
+        <div class="plugin-dialog-header">
+          <h2 id="plugin-detail-heading">{{ nameOf(activePlugin) }}</h2>
+          <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="detailDialog.close()">×</button>
+        </div>
+        <div v-if="!confirmRemove">
+          <p class="plugin-subtle">{{ trans.pluginDeveloper }}：{{ activePlugin.developer }} · v{{ activePlugin.version }}</p>
+          <p>{{ descriptionOf(activePlugin) }}</p>
+          <p v-if="activePlugin.source === 'imported'" class="plugin-message">{{ activePlugin.config.message }}</p>
+        </div>
+        <p v-else>{{ trans.pluginRemoveConfirm }}</p>
+        <p v-if="detailError" class="plugin-error" role="alert">{{ trans[detailError] }}</p>
+        <div class="plugin-dialog-actions plugin-dialog-footer">
+          <button type="button" class="btn" :disabled="busy" @click="detailDialog.close()">{{ confirmRemove ? trans.cancel : trans.close }}</button>
+          <button v-if="confirmRemove && !confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+          <button v-if="confirmRemove" type="button" class="btn btn-red" :disabled="busy || !confirmed"
+            @click="remove(activePlugin)">{{ trans.pluginRemove }}</button>
+        </div>
+      </template>
+    </dialog>
   </section>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { adminApi } from '../../../utils/api'
 import { MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
+import { filterAndSortPlugins } from './pluginList.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
   selectedApiIndex: { type: Number, required: true }
 })
+const emit = defineEmits(['notify'])
 
+const panel = ref(null)
+const searchInput = ref(null)
 const plugins = ref([])
+const query = ref('')
+const filter = ref('all')
+const sort = ref('default')
+const installDialog = ref(null)
+const detailDialog = ref(null)
+const activePlugin = ref(null)
+const confirmRemove = ref(false)
 const preview = ref(null)
 const error = ref('')
-const notice = ref('')
+const installError = ref('')
+const detailError = ref('')
 const busy = ref(false)
 const confirmed = ref(false)
-const removeId = ref('')
+let rowMenuFocus = null
+
 const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState']
 const nameOf = plugin => plugin.source === 'built_in' ? props.trans.advancedHistoryName : plugin.name
+const descriptionOf = plugin => plugin.source === 'built_in' ? props.trans.advancedHistoryHelp : plugin.description
+const visiblePlugins = computed(() => filterAndSortPlugins(plugins.value, {
+  query: query.value, status: filter.value, sort: sort.value, nameOf, descriptionOf
+}))
+
+function openInstall() {
+  installDialog.value.showModal()
+}
+
+function preventCloseWhileBusy(event) {
+  if (busy.value) event.preventDefault()
+}
+
+function closeMenuFromEvent(event) {
+  const menu = event.currentTarget
+  if (!menu.open) return
+  menu.open = false
+  menu.querySelector('summary')?.focus()
+}
+
+function closeMenuOnOutsidePointer(event) {
+  for (const menu of panel.value?.querySelectorAll('details[open]') ?? []) {
+    if (!menu.contains(event.target)) menu.open = false
+  }
+}
+
+function closeMenuOnBlur(event) {
+  const menu = event.currentTarget
+  if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false
+}
+
+async function openDetails(plugin, event, removing = false) {
+  const menu = event.currentTarget.closest('details')
+  rowMenuFocus = menu.querySelector('summary')
+  menu.open = false
+  activePlugin.value = plugin
+  confirmRemove.value = removing
+  await nextTick()
+  detailDialog.value?.showModal()
+}
+
+function clearInstall() {
+  preview.value = null
+  installError.value = ''
+}
+
+function clearDetails() {
+  activePlugin.value = null
+  confirmRemove.value = false
+  detailError.value = ''
+  if (rowMenuFocus?.isConnected) rowMenuFocus.focus()
+  else searchInput.value?.focus()
+  rowMenuFocus = null
+}
 
 async function reload() {
   const result = await adminApi({ action: 'get_plugins' }, props.selectedApiIndex)
@@ -94,8 +233,12 @@ async function load() {
   error.value = ''
   try {
     await reload()
+    if (installError.value === 'pluginRequestFailed') installError.value = ''
+    if (detailError.value === 'pluginRequestFailed') detailError.value = ''
   } catch {
-    error.value = 'pluginRequestFailed'
+    if (installDialog.value?.open) installError.value = 'pluginRequestFailed'
+    else if (detailDialog.value?.open) detailError.value = 'pluginRequestFailed'
+    else error.value = 'pluginRequestFailed'
   } finally {
     busy.value = false
   }
@@ -107,8 +250,7 @@ async function previewFile(event) {
   input.value = ''
   if (!file || busy.value) return
   busy.value = true
-  error.value = ''
-  notice.value = ''
+  installError.value = ''
   preview.value = null
   try {
     if (file.size > MAX_MANIFEST_BYTES) throw new Error()
@@ -117,65 +259,67 @@ async function previewFile(event) {
     if (!manifest) throw new Error()
     preview.value = { raw, manifest }
   } catch {
-    error.value = 'pluginInvalidManifest'
+    installError.value = 'pluginInvalidManifest'
   } finally {
     busy.value = false
   }
 }
 
-async function mutate(body, { success, onSuccess } = {}) {
+async function mutate(body, { errorTarget = error, success, onSuccess } = {}) {
   if (busy.value || !confirmed.value) return
   busy.value = true
-  error.value = ''
-  notice.value = ''
+  errorTarget.value = ''
   try {
     const result = await adminApi(body, props.selectedApiIndex)
     if (result.error || !result.data) {
       if (knownErrors.includes(result.error)) {
         if (result.status === 409 || result.status === 404) await reload()
-        error.value = result.error
+        errorTarget.value = result.error
         return
       }
       throw new Error('Unconfirmed write')
     }
-    onSuccess?.()
     await reload()
-    notice.value = success || ''
+    onSuccess?.()
+    if (success) emit('notify', { type: 'success', message: props.trans[success] })
   } catch {
-    // The write may have succeeded even if the response was lost. Require a reload before retrying.
+    // The write may have succeeded even if the response was lost. Reload before retrying.
     confirmed.value = false
-    error.value = 'pluginRequestFailed'
+    errorTarget.value = 'pluginRequestFailed'
   } finally {
     busy.value = false
   }
 }
 
-const install = () => mutate({ action: 'install_plugin', manifest: preview.value.raw }, {
+const install = () => preview.value && mutate({ action: 'install_plugin', manifest: preview.value.raw }, {
   success: 'pluginInstalled',
-  onSuccess: () => { preview.value = null }
+  errorTarget: installError,
+  onSuccess: () => {
+    // Show the newly installed (disabled) row even if a previous filter only showed enabled rows.
+    query.value = ''
+    filter.value = 'all'
+    installDialog.value?.close()
+    searchInput.value?.focus()
+  }
 })
 const toggle = plugin => mutate(plugin.source === 'built_in'
   ? { action: 'set_advanced_history', enabled: !plugin.enabled }
-  : { action: 'set_imported_plugin', id: plugin.id, enabled: !plugin.enabled })
+  : { action: 'set_imported_plugin', id: plugin.id, enabled: !plugin.enabled }, {
+  onSuccess: () => {
+    if (!visiblePlugins.value.some(row => row.id === plugin.id)) searchInput.value?.focus()
+  }
+})
 const remove = plugin => mutate({ action: 'remove_plugin', id: plugin.id }, {
   success: 'pluginRemoved',
-  onSuccess: () => { removeId.value = '' }
+  errorTarget: detailError,
+  onSuccess: () => detailDialog.value?.close()
 })
 
-onMounted(load)
+onMounted(() => {
+  document.addEventListener('pointerdown', closeMenuOnOutsidePointer)
+  void load()
+})
+onUnmounted(() => document.removeEventListener('pointerdown', closeMenuOnOutsidePointer))
 </script>
 
-<style scoped>
-.plugin-list { list-style: none; padding: 0; margin: 0; }
-.plugin-row { border: 1px solid var(--border-color); border-radius: 6px; padding: 14px; margin: 10px 0; }
-.plugin-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.plugin-meta { min-width: 0; overflow-wrap: anywhere; }
-.plugin-switch { flex: 0 0 auto; }
-.plugin-row details { margin-top: 8px; }
-.plugin-row summary { cursor: pointer; }
-.plugin-row p { overflow-wrap: anywhere; }
-.plugin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.plugin-actions input { min-width: 0; max-width: 100%; }
-.plugin-actions p { flex-basis: 100%; }
-.plugin-message { white-space: pre-wrap; }
-</style>
+<style scoped src="./plugins-panel.css"></style>

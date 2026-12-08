@@ -93,7 +93,7 @@
           </div>
         </div>
 
-        <div v-if="activeTab !== 'settings'" class="nz-page-head">
+        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins'" class="nz-page-head">
           <div>
             <h1>{{ activeTabTitle }}</h1>
             <p v-if="isMultipleMode">{{ selectedApiBase }}</p>
@@ -174,7 +174,6 @@
             @upload-favicon="uploadFavicon"
             @send-test-notification="sendTestNotification"
             @query-d1-usage="queryD1Usage"
-            @alert-message="alertMessage = $event"
           />
 
           <DatabasePanel
@@ -193,10 +192,10 @@
             :settings="settings"
             @theme-applied="settings.theme_url = $event"
             @theme-options-applied="handleThemeOptionsApplied"
-            @alert-message="alertMessage = $event"
+            @notify="notifyAdmin"
           />
           <PluginsPanel v-if="activeTab === 'plugins' && !adminSiteLoading"
-            :key="selectedApiIndex" :trans="trans" :selected-api-index="selectedApiIndex" />
+            :key="selectedApiIndex" :trans="trans" :selected-api-index="selectedApiIndex" @notify="notifyAdmin" />
         </div>
       </main>
 
@@ -364,21 +363,9 @@
             </p>
           </div>
 
-          <div v-if="dbResult" :class="dbResult.success ? 'warning-box' : 'danger-box'" class="mb-4">
-            <div class="flex-center-gap-sm">
-              <span :style="{ color: dbResult.success ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: '600' }">
-                {{ getMessage(dbResult.message) || (dbResult.success ? trans.operationSuccess : trans.operationFailed) }}
-              </span>
-            </div>
-            <div v-if="dbResult.error" class="text-red mt-2">
-              {{ getMessage(dbResult.error) }}
-            </div>
-          </div>
-
-          <div v-if="!(dbResult && dbResult.success)" class="modal-footer flex-justify-between">
+          <div class="modal-footer flex-justify-between">
             <button
-              v-if="!dbResult"
-              @click="dbOperation === 'clearHistory' ? handleClearHistory() : handleUpgradeDatabase()"
+              @click="runDbOperation"
               class="btn btn-red"
               :disabled="dbLoading"
             >
@@ -396,7 +383,7 @@
             <button class="modal-close" @click="d1UsageResult = null">×</button>
           </div>
 
-          <div v-if="d1UsageResult.success" class="mb-4">
+          <div class="mb-4">
             <div class="warning-box mb-4">
               {{ getMessage(d1UsageResult.message) || trans.d1UsageQueried }}
             </div>
@@ -537,10 +524,6 @@
             </div>
           </div>
 
-          <div v-else class="danger-box mb-4">
-            {{ getMessage(d1UsageResult.error) }}
-          </div>
-
           <div class="modal-footer flex-justify-between">
             <div></div>
             <button @click="d1UsageResult = null" class="btn">{{ trans.close }}</button>
@@ -548,49 +531,13 @@
         </div>
       </div>
 
-      <div v-if="validationToasts.length" class="nz-toast-stack" :class="{ 'nz-toast-stack-raised': activeTab === 'settings' }">
-        <div
-          v-for="(toast, index) in validationToasts"
-          :key="toast.id"
-          class="nz-toast"
-          :style="{ '--toast-depth': validationToasts.length - 1 - index, zIndex: index }"
-        >
-          <div class="nz-toast-body" role="alert">
-            <div class="nz-toast-title">{{ trans.errorTitle }}</div>
-            <div class="nz-toast-description">{{ toast.message }}</div>
-          </div>
-          <button type="button" class="nz-toast-close" :aria-label="trans.close" @click="dismissValidationToast(toast.id)">×</button>
-        </div>
-      </div>
-
-      <div v-if="saveResult" class="modal-overlay active">
-        <div class="modal-dialog nz-result-dialog" role="alertdialog" aria-modal="true" :aria-label="trans.saveConfig" aria-describedby="save-result-message">
-          <p id="save-result-message" class="nz-result-message" :class="{ 'is-error': !saveResult.success }">
-            {{ saveResult.success ? (saveResult.message || trans.saveSuccess) : saveResult.error }}
-          </p>
-          <div class="nz-result-actions">
-            <button type="button" @click="saveResult = null" class="btn">{{ trans.close }}</button>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="alertMessage" class="modal-overlay active">
-        <div class="modal-dialog">
-          <div class="modal-header">
-            <div class="modal-title">{{ trans.adminPanel }}</div>
-            <button class="modal-close" @click="alertMessage = null">×</button>
-          </div>
-
-          <div class="mb-4">
-            <p class="text-secondary text-sm">{{ alertMessage }}</p>
-          </div>
-
-          <div class="modal-footer flex-justify-between">
-            <div></div>
-            <button @click="alertMessage = null" class="btn">{{ trans.close }}</button>
-          </div>
-        </div>
-      </div>
+      <AdminToastStack
+        :toasts="adminToasts"
+        :trans="trans"
+        :raised="activeTab === 'settings'"
+        @dismiss="toastQueue.dismiss"
+        @pause-change="toastQueue.setPaused"
+      />
 
     </div>
   </div>
@@ -605,6 +552,8 @@ import TerminalHeader from '../../components/TerminalHeader.vue'
 import Footer from '../../components/Footer.vue'
 import HelpTooltip from '../../components/HelpTooltip.vue'
 import AdminLogin from './components/AdminLogin.vue'
+import AdminToastStack from './components/AdminToastStack.vue'
+import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import DatabasePanel from './components/DatabasePanel.vue'
@@ -1198,42 +1147,20 @@ const saving = ref(false)
 const showDbModal = ref(false)
 const dbOperation = ref('')
 const dbLoading = ref(false)
-const dbResult = ref(null)
 const d1UsageLoading = ref(false)
 const d1UsageResult = ref(null)
-const validationError = ref(null)
-const validationToasts = ref([])
-const validationToastTimers = new Map()
-let validationToastSequence = 0
+const adminToasts = ref([])
+const toastQueue = createAdminToastQueue({ onChange: (toasts) => { adminToasts.value = toasts } })
+const notifyAdmin = toastQueue.push
+const notifySuccess = (message) => notifyAdmin({ type: 'success', message })
+const notifyError = (message) => notifyAdmin({ type: 'error', message: message || trans.value.operationFailed })
+const notifyWarning = (message) => notifyAdmin({ type: 'warning', message })
+onScopeDispose(toastQueue.dispose)
 
-const dismissValidationToast = (id) => {
-  window.clearTimeout(validationToastTimers.get(id))
-  validationToastTimers.delete(id)
-  validationToasts.value = validationToasts.value.filter((toast) => toast.id !== id)
-}
-
-const clearValidationToasts = () => {
-  for (const timer of validationToastTimers.values()) window.clearTimeout(timer)
-  validationToastTimers.clear()
-  validationToasts.value = []
-}
-
-watch(validationError, (message) => {
-  if (!message) return
-  validationError.value = null
-  if (validationToasts.value.length >= 4) dismissValidationToast(validationToasts.value[0].id)
-  const id = ++validationToastSequence
-  validationToasts.value.push({ id, message })
-  validationToastTimers.set(id, window.setTimeout(() => dismissValidationToast(id), 6000))
-})
-onScopeDispose(clearValidationToasts)
-const alertMessage = ref(null)
 const showAutoUpdateWarning = ref(false)
 const autoUpdatePendingEnable = ref(false)
 
 const testNotificationLoading = ref(false)
-
-const saveResult = ref(null)
 
 const settingsPanelRef = ref(null)
 
@@ -1319,7 +1246,7 @@ const copyServerNote = async (server) => {
   try {
     const copied = await copyTextToClipboard(note)
     if (!copied) {
-      alertMessage.value = trans.value.httpsRequired
+      notifyWarning(trans.value.httpsRequired)
       return
     }
     copiedNoteServerId.value = server.id
@@ -1340,7 +1267,7 @@ const copyServerSpec = async ({ key, text } = {}) => {
   try {
     const copied = await copyTextToClipboard(value)
     if (!copied) {
-      alertMessage.value = trans.value.httpsRequired
+      notifyWarning(trans.value.httpsRequired)
       return
     }
     copiedSpecKey.value = key
@@ -1452,7 +1379,7 @@ const logout = async () => {
   isLoggedIn.value = false
   latestAgentVersion.value = ''
   clearTurnstile()
-  clearValidationToasts()
+  toastQueue.clear()
   await loadTurnstileConfig()
 }
 
@@ -1506,8 +1433,7 @@ const resetAdminContext = () => {
   showDeleteModal.value = false
   showCopyModal.value = false
   showDbModal.value = false
-  validationError.value = null
-  clearValidationToasts()
+  toastQueue.clear()
 }
 
 const switchAdminSite = async () => {
@@ -1647,42 +1573,40 @@ watch(
 const saveSettings = async () => {
   if (saving.value) return
 
-  validationError.value = null
-
   const jwtSecret = settings.value.jwt_secret
   if (jwtSecret && jwtSecret.length > 0 && jwtSecret.length < 32) {
-    validationError.value = trans.value.jwtSecretMinLength
+    notifyWarning(trans.value.jwtSecretMinLength)
     return
   }
 
   if (jwtSecret && /\s/.test(jwtSecret)) {
-    validationError.value = trans.value.jwtSecretNoWhitespace
+    notifyWarning(trans.value.jwtSecretNoWhitespace)
     return
   }
 
   if (!settings.value.username || settings.value.username.trim().length === 0) {
-    validationError.value = trans.value.usernameRequired
+    notifyWarning(trans.value.usernameRequired)
     return
   }
 
   const frontendWsTimeoutMinutes = Number(settings.value.frontend_ws_timeout_minutes)
   if (!Number.isInteger(frontendWsTimeoutMinutes) || frontendWsTimeoutMinutes < 0 || frontendWsTimeoutMinutes > FRONTEND_WS_TIMEOUT_MINUTES_MAX) {
-    validationError.value = trans.value.invalidFrontendWsTimeoutMinutes
+    notifyWarning(trans.value.invalidFrontendWsTimeoutMinutes)
     return
   }
 
   if (!isValidNotificationTimezone(settings.value.notification_timezone)) {
-    validationError.value = trans.value.invalidNotificationTimezone || 'Notification timezone must be a valid IANA timezone, for example Asia/Shanghai'
+    notifyWarning(trans.value.invalidNotificationTimezone || 'Notification timezone must be a valid IANA timezone, for example Asia/Shanghai')
     return
   }
 
   if (normalizeExpireNotificationTimeSetting(settings.value.expire_notification_time) !== String(settings.value.expire_notification_time)) {
-    validationError.value = trans.value.invalidExpireNotificationTime || 'Expiration notification time must be an integer from 0 to 23'
+    notifyWarning(trans.value.invalidExpireNotificationTime || 'Expiration notification time must be an integer from 0 to 23')
     return
   }
 
   if (normalizeExpireReminderSetting(settings.value.expire_reminder) !== String(settings.value.expire_reminder)) {
-    validationError.value = trans.value.invalidExpireReminder || `Expiration reminder must be an integer from 0 to ${EXPIRE_REMINDER_DAYS_MAX} days`
+    notifyWarning(trans.value.invalidExpireReminder || `Expiration reminder must be an integer from 0 to ${EXPIRE_REMINDER_DAYS_MAX} days`)
     return
   }
 
@@ -1693,24 +1617,24 @@ const saveSettings = async () => {
 
   if (!settings.value.password_configured && !shouldChangePassword) {
     changeAdminPassword.value = true
-    validationError.value = trans.value.passwordRequired
+    notifyWarning(trans.value.passwordRequired)
     return
   }
 
   if (shouldChangePassword) {
     if (settings.value.password !== settings.value.confirm_password) {
-      validationError.value = trans.value.passwordMismatch
+      notifyWarning(trans.value.passwordMismatch)
       return
     }
   }
 
   if (settings.value.turnstile_enabled || settings.value.turnstile_login_enabled) {
     if (!settings.value.turnstile_site_key || settings.value.turnstile_site_key.trim().length === 0) {
-      validationError.value = trans.value.turnstileSiteKeyRequired
+      notifyWarning(trans.value.turnstileSiteKeyRequired)
       return
     }
     if (!settings.value.turnstile_secret_key || settings.value.turnstile_secret_key.trim().length === 0) {
-      validationError.value = trans.value.turnstileSecretKeyRequired
+      notifyWarning(trans.value.turnstileSecretKeyRequired)
       return
     }
   }
@@ -1718,24 +1642,24 @@ const saveSettings = async () => {
   if (isTgNotifyEnabled(settings.value.tg_notify) || isExpireReminderEnabled(settings.value.expire_reminder) || isResourceAlertEnabled(settings.value.resource_alert_rules)) {
     if (isNotificationWebhookEnabled()) {
       if (!settings.value.notification_webhook_url || settings.value.notification_webhook_url.trim().length === 0) {
-        validationError.value = trans.value.notificationWebhookUrlRequired || 'Webhook URL is required'
+        notifyWarning(trans.value.notificationWebhookUrlRequired || 'Webhook URL is required')
         return
       }
     } else if (!settings.value.tg_bot_token || settings.value.tg_bot_token.trim().length === 0) {
-      validationError.value = trans.value.tgBotTokenRequired
+      notifyWarning(trans.value.tgBotTokenRequired)
       return
     }
   }
 
   const pingNodeValidation = getPingNodeValidation(settings.value)
   if (!pingNodeValidation.valid) {
-    validationError.value = buildPingNodeError(pingNodeValidation.field)
+    notifyWarning(buildPingNodeError(pingNodeValidation.field))
     return
   }
 
   const themeOptionsResult = parseThemeOptions(settings.value.theme_options)
   if (!themeOptionsResult.valid) {
-    validationError.value = trans.value.invalidThemeOptionsFormat
+    notifyWarning(trans.value.invalidThemeOptionsFormat)
     return
   }
 
@@ -1746,13 +1670,12 @@ const saveSettings = async () => {
       return
     }
     if (!settingsPanelRef.value.validateSmtpFields()) {
-      validationError.value = trans.value.smtpConfigInvalid || 'SMTP configuration is incomplete, please check the SMTP settings'
+      notifyWarning(trans.value.smtpConfigInvalid || 'SMTP configuration is incomplete, please check the SMTP settings')
       return
     }
   }
 
   saving.value = true
-  saveResult.value = null
 
   const data = {
     action: 'save_settings',
@@ -1830,17 +1753,17 @@ const saveSettings = async () => {
   try {
     const result = await adminApiForSite(data)
     if (!result.error) {
-      saveResult.value = { success: true }
+      notifySuccess(trans.value.saveSuccess)
       applyMikusThemeOptions(themeOptionsResult.value)
       clearAdminPasswordInputs()
       changeAdminPassword.value = false
       settings.value.jwt_secret = ''
       loadSettings()
     } else {
-      saveResult.value = { success: false, error: getMessage(result.error) || 'fail' }
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
     }
   } catch (e) {
-    saveResult.value = { success: false, error: e.message }
+    notifyError(e.message)
   } finally {
     saving.value = false
   }
@@ -1883,10 +1806,10 @@ const refreshServersCache = async () => {
   try {
     const result = await loadServers({ refresh: true })
     if (result?.error) {
-      alertMessage.value = getMessage(result.error) || result.error || trans.value.operationFailed
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
       return
     }
-    alertMessage.value = trans.value.cacheCleared
+    notifySuccess(trans.value.cacheCleared)
   } finally {
     cacheRefreshing.value = false
   }
@@ -1902,22 +1825,22 @@ const refreshServers = async () => {
 const addServer = async () => {
   const name = newServerName.value.trim()
   if (!name) {
-    validationError.value = trans.value.enterServerName
+    notifyWarning(trans.value.enterServerName)
     return
   }
 
   try {
     const result = await adminApiForSite({ action: 'add', name, server_group: newServerGroup.value })
     if (!result.error) {
-      saveResult.value = { success: true, message: getMessage(result.data.message) || trans.value.serverAdded }
+      notifySuccess(getMessage(result.data?.message) || trans.value.serverAdded)
       newServerName.value = ''
       newServerGroup.value = ''
       loadServers()
     } else {
-      saveResult.value = { success: false, error: getMessage(result.error) || 'Fail' }
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
     }
   } catch (e) {
-    saveResult.value = { success: false, error: e.message }
+    notifyError(e.message)
   }
 }
 
@@ -2028,7 +1951,7 @@ const getAutoDiscoveryInstallCommand = () => buildAutoDiscoveryInstallCommand({
 
 const openAutoDiscoveryModal = () => {
   if (!savedAutoDiscovery.value) {
-    alertMessage.value = trans.value.autoAddDisabledTip
+    notifyAdmin({ type: 'info', message: trans.value.autoAddDisabledTip })
     return
   }
 
@@ -2043,7 +1966,7 @@ const closeAutoDiscoveryModal = () => {
 const copyAutoDiscoveryCmd = async () => {
   const copied = await copyTextToClipboard(getAutoDiscoveryInstallCommand())
   if (!copied) {
-    alertMessage.value = trans.value.httpsRequired
+    notifyWarning(trans.value.httpsRequired)
     return
   }
 
@@ -2057,7 +1980,7 @@ const copyCustomCmd = async () => {
   const cmd = getCustomInstallCommand()
   const copied = await copyTextToClipboard(cmd)
   if (!copied) {
-    alertMessage.value = trans.value.httpsRequired
+    notifyWarning(trans.value.httpsRequired)
     return
   }
 
@@ -2083,7 +2006,7 @@ const copyUninstallCmd = async () => {
   const cmd = getUninstallCommand()
   const copied = await copyTextToClipboard(cmd)
   if (!copied) {
-    alertMessage.value = trans.value.httpsRequired
+    notifyWarning(trans.value.httpsRequired)
     return
   }
 
@@ -2230,11 +2153,9 @@ const buildEditPayloadFromForm = (form) => {
 }
 
 const saveEdit = async () => {
-  validationError.value = null
-
   const pingNodeValidation = getPingNodeValidation(editForm.value)
   if (!pingNodeValidation.valid) {
-    validationError.value = buildPingNodeError(pingNodeValidation.field)
+    notifyWarning(buildPingNodeError(pingNodeValidation.field))
     return
   }
 
@@ -2291,15 +2212,15 @@ const saveEdit = async () => {
   try {
     const result = await adminApiForSite(data)
     if (!result.error) {
-      saveResult.value = { success: true, message: getMessage(result.data.message) || trans.value.serverEdited }
+      notifySuccess(getMessage(result.data?.message) || trans.value.serverEdited)
       cancelAutoUpdateWarning()
       showEditModal.value = false
       loadServers()
     } else {
-      saveResult.value = { success: false, error: getMessage(result.error) || 'Fail' }
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
     }
   } catch (e) {
-    saveResult.value = { success: false, error: e.message }
+    notifyError(e.message)
   }
 }
 
@@ -2325,20 +2246,20 @@ const confirmDelete = async () => {
   try {
     const result = await adminApiForSite({ action: 'delete', id: deleteServerId.value })
     if (!result.error) {
-      saveResult.value = { success: true, message: getMessage(result.data.message) || trans.value.serverDeleted }
+      notifySuccess(getMessage(result.data?.message) || trans.value.serverDeleted)
       showDeleteModal.value = false
       loadServers()
     } else {
-      saveResult.value = { success: false, error: getMessage(result.error) || 'Fail' }
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
     }
   } catch (e) {
-    saveResult.value = { success: false, error: e.message }
+    notifyError(e.message)
   }
 }
 
 const batchDelete = async () => {
   if (selectedServers.value.length === 0) {
-    alertMessage.value = trans.value.selectServers
+    notifyWarning(trans.value.selectServers)
     return
   }
   if (!confirm(trans.value.confirmDeleteServers + selectedServers.value.length + trans.value.irreversible)) return
@@ -2346,14 +2267,14 @@ const batchDelete = async () => {
   try {
     const result = await adminApiForSite({ action: 'batch_delete', ids: selectedServers.value })
     if (!result.error) {
-      saveResult.value = { success: true, message: getMessage(result.data.message) || trans.value.serversDeleted }
+      notifySuccess(getMessage(result.data?.message) || trans.value.serversDeleted)
       selectedServers.value = []
       loadServers()
     } else {
-      saveResult.value = { success: false, error: getMessage(result.error) || 'Fail' }
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
     }
   } catch (e) {
-    saveResult.value = { success: false, error: e.message }
+    notifyError(e.message)
   }
 }
 
@@ -2371,7 +2292,7 @@ const getCommonBatchValue = (forms, field, fallback) => {
 const openBatchEditModal = () => {
   const selected = getSelectedServerRows()
   if (selected.length === 0) {
-    alertMessage.value = trans.value.selectServersToEdit || trans.value.selectServers
+    notifyWarning(trans.value.selectServersToEdit || trans.value.selectServers)
     return
   }
 
@@ -2394,13 +2315,13 @@ const saveBatchEdit = async () => {
 
   const enabledFields = Object.keys(batchEditEnabled.value).filter(field => batchEditEnabled.value[field])
   if (enabledFields.length === 0) {
-    alertMessage.value = trans.value.noBatchEditFields || 'Please select fields to update'
+    notifyWarning(trans.value.noBatchEditFields || 'Please select fields to update')
     return
   }
 
   const selected = getSelectedServerRows()
   if (selected.length === 0) {
-    alertMessage.value = trans.value.selectServersToEdit || trans.value.selectServers
+    notifyWarning(trans.value.selectServersToEdit || trans.value.selectServers)
     return
   }
 
@@ -2409,7 +2330,6 @@ const saveBatchEdit = async () => {
     if (!ok) return
   }
 
-  validationError.value = null
   batchEditing.value = true
 
   try {
@@ -2421,26 +2341,23 @@ const saveBatchEdit = async () => {
       }
       const built = buildEditPayloadFromForm(form)
       if (built.error) {
-        validationError.value = built.error
+        notifyWarning(built.error)
         return
       }
       const result = await adminApiForSite(built.payload)
       if (result.error) {
-        saveResult.value = { success: false, error: getMessage(result.error) || 'Fail' }
+        notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
         return
       }
       updated += 1
     }
 
-    saveResult.value = {
-      success: true,
-      message: (trans.value.batchEditSuccess || 'Batch edit completed').replace('{count}', updated)
-    }
+    notifySuccess((trans.value.batchEditSuccess || 'Batch edit completed').replace('{count}', updated))
     selectedServers.value = []
     showBatchEditModal.value = false
     await loadServers()
   } catch (e) {
-    saveResult.value = { success: false, error: e.message }
+    notifyError(e.message)
   } finally {
     batchEditing.value = false
   }
@@ -2514,7 +2431,7 @@ const uploadImageSetting = (e, field) => {
   const file = e.target.files[0]
   if (!file) return
   if (file.size > 800 * 1024) {
-    alertMessage.value = trans.value.imageSizeWarning
+    notifyWarning(trans.value.imageSizeWarning)
     return
   }
   const reader = new FileReader()
@@ -2530,39 +2447,28 @@ const uploadBgMobile = (e) => uploadImageSetting(e, 'custom_bg_mobile')
 
 const uploadFavicon = (e) => uploadImageSetting(e, 'favicon')
 
-const handleUpgradeDatabase = async () => {
-  dbOperation.value = 'upgrade'
+const runDbOperation = async () => {
+  if (dbLoading.value) return
   dbLoading.value = true
-  dbResult.value = null
-
   try {
-    const result = await upgradeDatabase(selectedApiIndex.value)
-    dbResult.value = result
-  } catch (e) {
-    dbResult.value = { success: false, error: e.message }
+    const execute = dbOperation.value === 'clearHistory' ? clearHistory : upgradeDatabase
+    const result = await execute(selectedApiIndex.value)
+    if (result?.success) {
+      notifySuccess(getMessage(result.message) || trans.value.operationSuccess)
+    } else {
+      const message = result?.error || result?.message
+      notifyError(getMessage(message) || message || trans.value.operationFailed)
+    }
+  } catch (error) {
+    notifyError(getMessage(error.message) || error.message || trans.value.operationFailed)
   } finally {
     dbLoading.value = false
-  }
-}
-
-const handleClearHistory = async () => {
-  dbOperation.value = 'clearHistory'
-  dbLoading.value = true
-  dbResult.value = null
-
-  try {
-    const result = await clearHistory(selectedApiIndex.value)
-    dbResult.value = result
-  } catch (e) {
-    dbResult.value = { success: false, error: e.message }
-  } finally {
-    dbLoading.value = false
+    showDbModal.value = false
   }
 }
 
 const openDbModal = (operation) => {
   dbOperation.value = operation
-  dbResult.value = null
   showDbModal.value = true
 }
 
@@ -2576,7 +2482,6 @@ const queryD1Usage = async () => {
   if (d1UsageLoading.value) return
   d1UsageLoading.value = true
   d1UsageResult.value = null
-  alertMessage.value = null
 
   try {
     const result = await adminApiForSite({
@@ -2584,13 +2489,14 @@ const queryD1Usage = async () => {
       cloudflare_account_id: settings.value.cloudflare_account_id,
       cloudflare_token: settings.value.cloudflare_token
     })
-    if (!result.error) {
+    if (!result.error && result.data?.success) {
       d1UsageResult.value = result.data
     } else {
-      alertMessage.value = getMessage(result.error) || result.error || trans.value.operationFailed
+      const message = result.error || result.data?.error || result.data?.message
+      notifyError(getMessage(message) || message || trans.value.operationFailed)
     }
   } catch (e) {
-    alertMessage.value = getMessage(e.message) || e.message || trans.value.operationFailed
+    notifyError(getMessage(e.message) || e.message || trans.value.operationFailed)
   } finally {
     d1UsageLoading.value = false
   }
@@ -2619,12 +2525,12 @@ const sendTestNotification = async () => {
       expire_notification_time: normalizeExpireNotificationTimeSetting(settings.value.expire_notification_time)
     })
     if (!result.error) {
-      alertMessage.value = getMessage(result.data.message) || trans.value.testNotificationSent
+      notifySuccess(getMessage(result.data?.message) || trans.value.testNotificationSent)
     } else {
-      alertMessage.value = getMessage(result.error) || trans.value.testNotificationFailed
+      notifyError(getMessage(result.error) || trans.value.testNotificationFailed)
     }
   } catch (e) {
-    alertMessage.value = trans.value.testNotificationFailed + ': ' + e.message
+    notifyError(trans.value.testNotificationFailed + ': ' + e.message)
   } finally {
     testNotificationLoading.value = false
   }

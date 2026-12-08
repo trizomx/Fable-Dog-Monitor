@@ -2048,32 +2048,6 @@ body.light #admin-content {
     color: var(--nz-primary-fg);
 }
 
-/* Result dialog: just the message and one close button */
-#admin-content .nz-result-dialog {
-    width: min(460px, calc(100vw - 32px));
-    padding: 22px;
-}
-
-#admin-content .nz-result-message {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--nz-fg);
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 1.5;
-}
-
-#admin-content .nz-result-message.is-error {
-    color: var(--nz-danger);
-}
-
-#admin-content .nz-result-actions {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 16px;
-}
-
 /* Normalize table text line boxes so all columns share one vertical center. */
 #admin-content .terminal-table td {
     line-height: 20px;
@@ -2094,53 +2068,66 @@ body.light #admin-content {
     line-height: 20px;
 }
 
-/* Nezha/sonner-style error toast: bottom-right, no overlay, no dialog box. */
+/* Operation feedback is non-modal. Only the exposed cards take pointer input. */
 #admin-content .nz-toast-stack {
+    --nz-toast-offset: 24px;
     position: fixed;
     right: 24px;
-    bottom: 24px;
+    bottom: calc(var(--nz-toast-offset) + env(safe-area-inset-bottom, 0px));
     z-index: 10020;
     display: flex;
-    flex-direction: column;
+    flex-direction: column-reverse;
     gap: 8px;
     width: min(356px, calc(100vw - 32px));
-    height: 0;
-    pointer-events: auto;
+}
+
+#admin-content .nz-toast-stack.is-expanded {
+    max-height: calc(100vh - var(--nz-toast-offset) - 20px);
+    max-height: calc(100dvh - var(--nz-toast-offset) - 20px - env(safe-area-inset-bottom, 0px));
+    overflow: auto;
+    overscroll-behavior: contain;
 }
 
 #admin-content .nz-toast {
-    position: absolute;
-    right: 0;
-    bottom: 0;
+    --nz-toast-accent: var(--nz-info);
+    position: relative;
     display: flex;
+    flex-shrink: 0;
     align-items: flex-start;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
-    padding: 14px 14px 14px 16px;
-    pointer-events: auto;
-    transform: translateY(calc(var(--toast-depth, 0) * -12px)) scale(calc(1 - var(--toast-depth, 0) * 0.035));
-    transform-origin: bottom center;
-    transition: transform 0.18s ease, opacity 0.18s ease;
+    padding: 12px 12px 12px 14px;
     border: 1px solid var(--nz-border);
     border-radius: 8px;
     background: var(--nz-card);
     color: var(--nz-fg);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    opacity: 1;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
     animation: nz-toast-in 0.18s ease-out;
 }
 
-#admin-content .nz-toast-stack:hover,
-#admin-content .nz-toast-stack:focus-within {
-    height: auto;
+#admin-content .nz-toast-stack:not(.is-expanded) .nz-toast:not(:first-child) {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    height: 100%;
+    transform: translateY(calc(var(--toast-depth) * -9px)) scale(calc(1 - var(--toast-depth) * 0.04));
+    transform-origin: bottom center;
 }
 
-#admin-content .nz-toast-stack:hover .nz-toast,
-#admin-content .nz-toast-stack:focus-within .nz-toast {
-    position: relative;
-    inset: auto;
-    transform: none;
-    opacity: 1;
+#admin-content .nz-toast-stack:not(.is-expanded) .nz-toast:not(:first-child) > * {
+    opacity: 0;
+    pointer-events: none;
+}
+
+#admin-content .nz-toast-success { --nz-toast-accent: var(--nz-success); }
+#admin-content .nz-toast-warning { --nz-toast-accent: var(--nz-warning); }
+#admin-content .nz-toast-error { --nz-toast-accent: var(--nz-danger); }
+
+#admin-content .nz-toast-icon {
+    flex: 0 0 16px;
+    height: 16px;
+    margin-top: 2px;
+    color: var(--nz-toast-accent);
 }
 
 #admin-content .nz-toast-body {
@@ -2149,17 +2136,20 @@ body.light #admin-content {
 }
 
 #admin-content .nz-toast-title {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
     line-height: 1.4;
 }
 
 #admin-content .nz-toast-description {
     margin-top: 3px;
-    color: var(--nz-danger);
-    font-size: 13.5px;
-    font-weight: 500;
-    line-height: 1.5;
+    max-height: min(10rem, 30vh);
+    overflow: auto;
+    color: var(--nz-muted-fg);
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 #admin-content .nz-toast-close {
@@ -2178,34 +2168,31 @@ body.light #admin-content {
     cursor: pointer;
 }
 
-#admin-content .nz-toast-close:hover {
+#admin-content .nz-toast-close:hover,
+#admin-content .nz-toast-close:focus-visible {
     background: var(--nz-muted);
     color: var(--nz-fg);
 }
 
 @keyframes nz-toast-in {
-    from {
-        transform: translateY(calc(var(--toast-depth, 0) * -12px + 6px)) scale(calc(1 - var(--toast-depth, 0) * 0.035));
-    }
-    to {
-        transform: translateY(calc(var(--toast-depth, 0) * -12px)) scale(calc(1 - var(--toast-depth, 0) * 0.035));
-    }
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
-/* Keep the Nezha bottom-right toast, but lift it above the sticky settings save bar. */
-#admin-content .nz-toast-stack.nz-toast-stack-raised {
-    bottom: 96px;
+@media (prefers-reduced-motion: reduce) {
+    #admin-content .nz-toast { animation: none; }
 }
+
+/* Stay above settings' sticky save bar. */
+#admin-content .nz-toast-stack.nz-toast-stack-raised { --nz-toast-offset: 96px; }
 
 @media (max-width: 760px) {
     #admin-content .nz-toast-stack {
+        --nz-toast-offset: 16px;
         right: 16px;
-        bottom: 16px;
     }
 
-    #admin-content .nz-toast-stack.nz-toast-stack-raised {
-        bottom: 88px;
-    }
+    #admin-content .nz-toast-stack.nz-toast-stack-raised { --nz-toast-offset: 88px; }
 }
 
 /* Nezha shadcn Select trigger styling for every native select in the admin. */

@@ -203,7 +203,7 @@ const props = defineProps({
   settings: { type: Object, default: () => ({}) }
 })
 
-const emit = defineEmits(['theme-applied', 'theme-options-applied', 'alert-message'])
+const emit = defineEmits(['theme-applied', 'theme-options-applied', 'notify'])
 
 const THEME_STORE_URL = 'https://raw.githubusercontent.com/huilang-me/CFSM-Theme-Store/refs/heads/main/themes.json'
 const THEME_DEV_DOC_URL = 'https://github.com/huilang-me/CF-Server-Monitor/blob/main/theme-develop.md'
@@ -281,8 +281,8 @@ const getThemeStoreLoadFailed = () => {
   return props.trans.themeStoreLoadFailed || 'Failed to load theme store'
 }
 
-const showThemeMessage = (message) => {
-  if (message) emit('alert-message', message)
+const showThemeMessage = (message, type = 'error') => {
+  if (message) emit('notify', { type, message })
 }
 
 const normalizeThemeStore = (data) => {
@@ -623,7 +623,7 @@ const getCustomThemeUrl = () => {
 const previewCustomTheme = async () => {
   const themeUrl = getCustomThemeUrl()
   if (!themeUrl) {
-    showThemeMessage(props.trans.invalidThemeUrl)
+    showThemeMessage(props.trans.invalidThemeUrl, 'warning')
     return
   }
   customThemeUrl.value = themeUrl
@@ -653,7 +653,7 @@ const saveThemeUrl = async (themeUrl, applyingId) => {
 
     emit('theme-applied', themeUrl)
     emit('theme-options-applied', themeOptions)
-    showThemeMessage(props.trans.themeApplied)
+    showThemeMessage(props.trans.themeApplied, 'success')
   } catch (e) {
     showThemeMessage(e.message || props.trans.themeApplyFailed)
   } finally {
@@ -688,7 +688,7 @@ const saveMikusTheme = async (enabled, applyingId) => {
 
     emit('theme-applied', '')
     emit('theme-options-applied', themeOptions)
-    showThemeMessage(props.trans.themeApplied)
+    showThemeMessage(props.trans.themeApplied, 'success')
   } catch (e) {
     showThemeMessage(e.message || props.trans.themeApplyFailed)
   } finally {
@@ -717,7 +717,7 @@ const applyTheme = async (theme) => {
 const applyCustomTheme = async () => {
   const themeUrl = getCustomThemeUrl()
   if (!themeUrl) {
-    showThemeMessage(props.trans.invalidThemeUrl)
+    showThemeMessage(props.trans.invalidThemeUrl, 'warning')
     return
   }
   customThemeUrl.value = themeUrl
