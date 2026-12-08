@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { BackIcon } from "@/components/Icon";
 import { ServerDetailLoading } from "@/components/loading/ServerDetailLoading";
 import ServerFlag from "@/components/ServerFlag";
 import { Badge } from "@/components/ui/badge";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@/components/ui/popover";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { formatBytes } from "@/lib/format";
 import { operatingSystemDetailLabel } from "@/lib/operating-system";
@@ -29,6 +34,63 @@ function compactCpuModel(model: string) {
 		.replace(/\s+/g, " ")
 		.trim();
 	return compact || model;
+}
+
+function SystemValue({ label, value }: { label: string; value: string }) {
+	const row = useRef<HTMLElement>(null);
+	const [truncated, setTruncated] = useState(false);
+
+	useEffect(() => {
+		const element = row.current;
+		if (!element) return;
+		const measure = () => {
+			const text = element.firstElementChild;
+			setTruncated(!!text && text.scrollWidth > text.clientWidth);
+		};
+		measure();
+		const observer =
+			typeof ResizeObserver === "undefined"
+				? null
+				: new ResizeObserver(measure);
+		observer?.observe(element);
+		let active = true;
+		void document.fonts?.ready.then(() => {
+			if (active) measure();
+		});
+		return () => {
+			active = false;
+			observer?.disconnect();
+		};
+	}, [value]);
+
+	return (
+		<dd ref={row} className="mt-0.5">
+			{truncated ? (
+				<Popover>
+					<PopoverTrigger asChild>
+						<button
+							type="button"
+							className="block max-w-full cursor-pointer truncate text-left focus-visible:outline-2 focus-visible:outline-ring"
+							title={value}
+						>
+							{value}
+						</button>
+					</PopoverTrigger>
+					<PopoverContent
+						align="start"
+						aria-label={label}
+						className="w-max max-w-[calc(100vw-2rem)] p-2 text-xs font-normal wrap-anywhere"
+					>
+						{value}
+					</PopoverContent>
+				</Popover>
+			) : (
+				<span className="block truncate" title={value}>
+					{value}
+				</span>
+			)}
+		</dd>
+	);
 }
 
 export default function ServerDetailOverview({
@@ -123,7 +185,13 @@ export default function ServerDetailOverview({
 	const reportIsRecent =
 		online && Math.max(clock, nezhaWsData.now) - lastReport < 30_000;
 	const systemName = operatingSystemDetailLabel(platform, platform_version);
-	const systemMetadata = [arch, version && `Agent\u00a0${version}`]
+	const systemLabel = t("serverDetail.system");
+	const agentVersion = version?.trim();
+	const systemValue = [
+		systemName,
+		arch.trim(),
+		agentVersion && `Agent\u00a0${agentVersion}`,
+	]
 		.filter(Boolean)
 		.join(" · ");
 	const cpuModels = cpu_info.map((model) => model.trim()).filter(Boolean);
@@ -240,19 +308,11 @@ export default function ServerDetailOverview({
 					</dd>
 				</div>
 				<div className="min-w-0 max-[359px]:col-span-2 max-[359px]:border-b max-[359px]:border-border max-[359px]:pb-2 max-sm:pr-3">
-					<dt className="text-xs text-muted-foreground">
-						{t("serverDetail.system")}
-					</dt>
-					<dd className="mt-0.5">
-						<span className="block leading-tight font-medium wrap-anywhere">
-							{systemName || t("serverDetail.notReported")}
-						</span>
-						{systemMetadata && (
-							<span className="mt-0.5 block text-[11px] wrap-anywhere text-muted-foreground">
-								{systemMetadata}
-							</span>
-						)}
-					</dd>
+					<dt className="text-xs text-muted-foreground">{systemLabel}</dt>
+					<SystemValue
+						label={systemLabel}
+						value={systemValue || t("serverDetail.notReported")}
+					/>
 				</div>
 				<div
 					className={cn(

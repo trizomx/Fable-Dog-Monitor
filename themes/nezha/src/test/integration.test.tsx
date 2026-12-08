@@ -485,22 +485,29 @@ test("detail renders the flag before the node name without a region row", async 
 });
 
 test.each([
-	["Debian GNU/Linux 12 (bookworm)", "Debian 12"],
-	["Linux", "Linux"],
-	["ExampleOS 4", "ExampleOS 4"],
-	["", "serverDetail.notReported"],
-])("detail renders a text-only OS label for %s and keeps the separate agent metadata", async (os, label) => {
-	const transport = createTransport(true, false, false);
-	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
-		new URL(url).pathname === "/api/server"
-			? Response.json({ ...node, os, arch: "aarch64", kernel_version: "6.1-debian", agent_version: "v2.0" })
-			: transport(url, init));
-	mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
-	const row = (await screen.findByText("serverDetail.system")).nextElementSibling!;
-	expect(row.firstElementChild?.textContent).toBe(label);
-	expect(row.children[1]?.textContent).toBe("aarch64 · Agent\u00a0v2.0");
-	expect(row.querySelector("img, svg")).toBeNull();
-});
+	["Debian GNU/Linux 12 (bookworm)", "amd64", "v1.1.4", "Debian 12 · amd64 · Agent\u00a0v1.1.4"],
+	["Linux", "aarch64", "", "Linux · aarch64"],
+	["ExampleOS 4", "", "v2.0", "ExampleOS 4 · Agent\u00a0v2.0"],
+	["", "amd64", "", "amd64"],
+	["", " ", " ", "serverDetail.notReported"],
+])(
+	"detail keeps all reported system values on one text line (%s, %s, %s)",
+	async (os, arch, agent_version, expected) => {
+		const transport = createTransport(true, false, false);
+		vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+			new URL(url).pathname === "/api/server"
+				? Response.json({ ...node, os, arch, kernel_version: "6.1-debian", agent_version })
+				: transport(url, init),
+		);
+		mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
+		const row = (await screen.findByText("serverDetail.system")).nextElementSibling!;
+		expect(row.textContent).toBe(expected);
+		expect(row.children).toHaveLength(1);
+		expect(row.firstElementChild?.getAttribute("title")).toBe(expected);
+		expect(row.firstElementChild?.classList.contains("truncate")).toBe(true);
+		expect(row.querySelector("img, svg")).toBeNull();
+	},
+);
 
 test("both dashboard layouts put the Debian logo beside its name below the system label", async () => {
 	vi.stubGlobal("FixedTopServerName", true);
