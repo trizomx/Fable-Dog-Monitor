@@ -264,4 +264,23 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
 .plugin-catalog-entry > div { flex: 1 1 240px; min-width: 0; }
 .plugin-catalog-entry .plugin-subtle { display: block; font-size: 12px; margin-top: 4px; }
 .plugin-catalog-entry p { margin: 6px 0 0; }
+.plugin-catalog-actions { display: inline-flex; align-items: center; gap: 10px; }
 .plugin-catalog-installed { font-size: 12px; color: var(--nz-muted-fg); }
+
+.plugin-initial-loading, .plugin-load-error {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+}
+.plugin-initial-loading { min-height: 112px; color: var(--nz-muted-fg); border-top: 1px solid var(--nz-border); }
+.plugin-spinner {
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--nz-border);
+    border-top-color: currentColor;
+    border-radius: 50%;
+    animation: plugin-spin .75s linear infinite;
+}
+@keyframes plugin-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .plugin-spinner { animation: none; } }

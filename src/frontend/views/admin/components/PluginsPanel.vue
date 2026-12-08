@@ -84,9 +84,14 @@
           </div>
         </li>
       </ul>
-      <div v-else-if="confirmed && !busy" class="plugin-empty" role="status">{{ trans.pluginNoMatches }}</div>
-      <div v-if="busy" class="plugin-feedback" role="status">{{ trans.pluginLoading }}</div>
-      <div v-if="error" class="plugin-feedback plugin-error" role="alert">{{ trans[error] }}</div>
+      <div v-else-if="!hasLoaded && !error" class="plugin-initial-loading" role="status">
+        <span class="plugin-spinner" aria-hidden="true"></span>{{ trans.pluginLoading }}
+      </div>
+      <div v-else-if="hasLoaded && !error" class="plugin-empty" role="status">{{ trans.pluginNoMatches }}</div>
+      <div v-if="error" class="plugin-feedback plugin-error plugin-load-error">
+        <span role="alert">{{ trans[error] }}</span>
+        <button v-if="!hasLoaded || !confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+      </div>
     </div>
 
     <dialog ref="catalogDialog" class="plugin-dialog plugin-catalog" aria-labelledby="plugin-catalog-heading">
@@ -109,10 +114,12 @@
               <span class="plugin-subtle">{{ manifest.developer }} · v{{ manifest.version }}</span>
               <p>{{ manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryHelp : manifest.description }}</p>
             </div>
-            <span v-if="installedIds.has(manifest.id)" class="plugin-catalog-installed">{{ trans.pluginCatalogInstalled }}</span>
-            <button v-else type="button" class="btn" :disabled="busy || !confirmed" @click="previewCatalogManifest(manifest)">
-              {{ trans.pluginCatalogPreview }}
-            </button>
+            <span class="plugin-catalog-actions">
+              <span v-if="installedIds.has(manifest.id)" class="plugin-catalog-installed">{{ trans.pluginCatalogInstalled }}</span>
+              <button type="button" class="btn" :disabled="busy || !confirmed" @click="previewCatalogManifest(manifest)">
+                {{ trans.pluginCatalogPreview }}
+              </button>
+            </span>
           </li>
         </ul>
         <p v-else class="plugin-subtle" role="status">{{ trans.pluginCatalogEmpty }}</p>
@@ -122,7 +129,7 @@
     <dialog ref="installDialog" class="plugin-dialog" aria-labelledby="plugin-install-heading"
       @cancel="preventCloseWhileBusy" @close="clearInstall" @dragover.prevent @drop.prevent>
       <div class="plugin-dialog-header">
-        <h2 id="plugin-install-heading">{{ onlineInstall ? trans.pluginOnlineInstall : trans.pluginImport }}</h2>
+        <h2 id="plugin-install-heading">{{ installDialogTitle }}</h2>
         <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="installDialog.close()">×</button>
       </div>
       <div v-if="!onlineInstall" class="plugin-drop-area" @dragenter.prevent="enterDropzone" @dragleave="leaveDropzone"
@@ -136,6 +143,7 @@
           <span>{{ trans.pluginDropzone }}</span>
         </button>
       </div>
+      <PluginPreviewGallery v-if="onlineInstall && preview.images.length" :images="preview.images" :trans="trans" />
       <div v-if="preview" class="plugin-preview">
         <strong>{{ preview.manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryName : preview.manifest.name }}</strong>
         <p class="plugin-subtle">{{ preview.manifest.developer }} · v{{ preview.manifest.version }}</p>
@@ -149,9 +157,9 @@
           {{ trans.pluginExample }}
         </a>
         <div class="plugin-import-actions">
-          <button type="button" class="btn" :autofocus="onlineInstall" :disabled="busy" @click="installDialog.close()">{{ trans.cancel }}</button>
-          <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
-          <button type="button" class="btn btn-primary" :disabled="!preview || busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
+          <button type="button" class="btn" :autofocus="onlineInstall" :disabled="busy" @click="installDialog.close()">{{ previewOnly ? trans.close : trans.cancel }}</button>
+          <button v-if="!previewOnly && !confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+          <button v-if="!previewOnly" type="button" class="btn btn-primary" :disabled="!preview || busy || !confirmed" @click="install">{{ trans.pluginInstall }}</button>
         </div>
       </footer>
     </dialog>
@@ -193,6 +201,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { adminApi } from '../../../utils/api'
 import { CATALOG_REPO } from '../../../../plugins/store/catalog.js'
+import { parsePluginCatalog, previewImagePath } from '../../../../plugins/store/catalog-schema.js'
+import PluginPreviewGallery from './PluginPreviewGallery.vue'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
 import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
 import { canRemovePlugin, filterAndSortPlugins } from './pluginList.js'
@@ -212,6 +222,7 @@ const sort = ref('default')
 const installDialog = ref(null)
 const catalogDialog = ref(null)
 const catalogEntries = ref([])
+const catalogPreviews = ref([])
 const catalogSource = ref('')
 const catalogBusy = ref(false)
 const catalogError = ref(false)
@@ -223,11 +234,16 @@ const activePlugin = ref(null)
 const confirmRemove = ref(false)
 const preview = ref(null)
 const onlineInstall = computed(() => preview.value?.source === 'catalog')
+const previewOnly = computed(() => onlineInstall.value && installedIds.value.has(preview.value.manifest.id))
+const installDialogTitle = computed(() => props.trans[
+  previewOnly.value ? 'pluginPreviewTitle' : onlineInstall.value ? 'pluginOnlineInstall' : 'pluginImport'
+])
 const error = ref('')
 const installError = ref('')
 const detailError = ref('')
 const busy = ref(false)
 const confirmed = ref(false)
+const hasLoaded = ref(false)
 let rowMenuFocus = null
 
 const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState']
@@ -263,14 +279,16 @@ async function loadCatalog() {
       adminApi({ action: 'get_plugin_catalog' }, props.selectedApiIndex),
       reload()
     ])
-    const { source, packages } = result.data ?? {}
+    const { source, packages, previews = [] } = result.data ?? {}
     if (result.error || !['github', 'bundled'].includes(source) || !Array.isArray(packages)) throw new Error()
-    const manifests = packages.map(entry => parsePluginManifest(JSON.stringify(entry)))
-    if (manifests.some(manifest => !manifest)) throw new Error()
-    catalogEntries.value = manifests
+    const catalog = parsePluginCatalog(JSON.stringify({ catalog_version: 2, packages, previews }))
+    if (!catalog) throw new Error()
+    catalogEntries.value = catalog.packages
+    catalogPreviews.value = catalog.previews
     catalogSource.value = source
   } catch {
     catalogEntries.value = []
+    catalogPreviews.value = []
     catalogSource.value = ''
     catalogError.value = true
   } finally {
@@ -279,14 +297,18 @@ async function loadCatalog() {
 }
 
 function previewCatalogManifest(entry) {
-  if (busy.value || !confirmed.value || installedIds.value.has(entry.id)) return
+  if (busy.value || !confirmed.value) return
   const raw = JSON.stringify(entry)
   const manifest = parsePluginManifest(raw)
   if (!manifest) {
     catalogError.value = true
     return
   }
-  preview.value = { raw, manifest, source: 'catalog' }
+  const media = catalogPreviews.value.find(entry => entry.id === manifest.id)?.images ?? []
+  const images = media.map(image => ({
+    src: previewImagePath(manifest.id, image.file), alt: image.alt
+  })).filter(image => image.src)
+  preview.value = { raw, manifest, source: 'catalog', images }
   installError.value = ''
   void openInstall()
 }
@@ -345,6 +367,7 @@ async function reload() {
   if (result.error || !Array.isArray(result.data?.plugins)) throw new Error('Unconfirmed plugin state')
   plugins.value = result.data.plugins
   confirmed.value = true
+  hasLoaded.value = true
 }
 
 async function load() {
@@ -441,7 +464,7 @@ async function mutate(body, { errorTarget = error, success, onSuccess } = {}) {
   }
 }
 
-const install = () => preview.value && mutate({ action: 'install_plugin', manifest: preview.value.raw }, {
+const install = () => preview.value && !previewOnly.value && mutate({ action: 'install_plugin', manifest: preview.value.raw }, {
   success: 'pluginInstalled',
   errorTarget: installError,
   onSuccess: () => {
