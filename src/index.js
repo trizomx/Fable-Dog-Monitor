@@ -1,11 +1,11 @@
 import { initDatabase, pruneHistory, getMetricsHistory, clearHistory } from './database/schema.js';
-import { MAX_HISTORY_HOURS } from './database/historySampling.js';
+import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
 import { handleAdminAPI } from './handlers/admin.js';
 import { serveFrontend } from './handlers/frontend.js';
 import { handleUpdate, handleWebSocketUpgrade, handleUpdateWebSocketUpgrade } from './handlers/update.js';
-import { handleServerAPI, handleServerOnlineHistoryAPI, handleServersAPI } from './handlers/dashboard.js';
+import { handleServerAPI, handleServersAPI } from './handlers/dashboard.js';
 import { handleTheme } from './handlers/theme.js';
 import { isValidThemeOptions, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
 import { omitNullLossProbeFields } from './handlers/dashboard.js';
@@ -105,15 +105,15 @@ async function isTurnstileVerified(request, env, sys) {
 async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
   if (!id) return createBadRequestResponse('Missing ID');
 
-  const ALLOWED_HOURS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168, MAX_HISTORY_HOURS];
-  if (!ALLOWED_HOURS.includes(hours)) {
-    return createBadRequestResponse('Invalid hours parameter');
-  }
-  
   if (!sys) {
     sys = await loadSiteSettings(env.DB);
   }
   const isLoggedIn = await checkAuth(request, env, sys);
+  const coreWindow = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168].includes(hours);
+  if (!coreWindow) {
+    const denied = await checkExtendedMetricHistory(env.DB, hours, isLoggedIn);
+    if (denied) return denied;
+  }
   // App 口令与登录态等价，只放宽只读范围：私有站点、隐藏服务器与超过 24 小时的历史。
   const canViewPrivate = isLoggedIn || hasAppPasswordAccess(request, sys);
   
@@ -121,7 +121,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     return simpleAuthResponse();
   }
   
-  if ((hours > 24 && !canViewPrivate) || (hours === MAX_HISTORY_HOURS && !isLoggedIn)) {
+  if (hours > 24 && !canViewPrivate) {
     return createUnauthorizedResponse();
   }
   
@@ -134,12 +134,13 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     ? Number(normalizeLongHistoryPoints(sys.long_history_points))
     : null;
 
+  const responseHeaders = coreWindow ? {} : { 'Cache-Control': 'private, no-store' };
   const cached = getMetricsHistoryCache(id, clampedHours, columns, longHistoryPoints);
   if (cached && Date.now() - cached.timestamp < cacheDuration) {
     const cachedData = Array.isArray(cached.data)
       ? cached.data.map(omitNullLossProbeFields)
       : cached.data;
-    return createSuccessResponse(cachedData, { 'X-Cache': 'HIT' });
+    return createSuccessResponse(cachedData, { ...responseHeaders, 'X-Cache': 'HIT' });
   }
   
   let data;
@@ -180,7 +181,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     : data;
   setMetricsHistoryCache(id, clampedHours, columns, sanitizedData, longHistoryPoints);
   
-  return createSuccessResponse(sanitizedData, { 'X-Cache': 'MISS' });
+  return createSuccessResponse(sanitizedData, { ...responseHeaders, 'X-Cache': 'MISS' });
 }
 
 export default {
@@ -324,6 +325,7 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
+          plugins: { advanced_history: await getAdvancedHistoryCapabilities(env.DB) },
           turnstile_enabled: turnstileEnabled,
           turnstile_login_enabled: turnstileEnabled || turnstileLoginEnabled,
           turnstile_site_key: sys.turnstile_site_key || '',
@@ -349,7 +351,7 @@ export default {
             points: DASHBOARD_LATENCY_WINDOW_POINTS,
             hours: DASHBOARD_LATENCY_WINDOW_HOURS
           }
-        });
+        }, { 'Cache-Control': 'private, no-store' });
       }},
       { method: 'GET', path: '/theme', handler: async () => {
         const themeResult = await handleTheme()

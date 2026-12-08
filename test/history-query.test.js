@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Miniflare } from 'miniflare';
+import { assertAdvancedHistoryLifecycle } from './advanced-history-plugin.js';
 
 import {
   buildSparseHistoryQuery,
@@ -234,7 +235,7 @@ test('D1-compatible SQLite samples 6 hours without scanning the history table', 
   }
 });
 
-test('30-day queries require a login and cross weekly boundaries in the same table', async () => {
+test('30-day queries require a login and cross weekly boundaries in the same table', async (t) => {
   const { default: worker } = await import('../src/index.js');
   const { initDatabase, pruneHistory } = await import('../src/database/schema.js');
   const { buildHistoryId } = await import('../src/database/indexOptimization.js');
@@ -279,6 +280,8 @@ test('30-day queries require a login and cross weekly boundaries in the same tab
     await pruneHistory(db, now); // retrying the scheduled task is harmless
     const { results } = await db.prepare('SELECT timestamp FROM metrics_history ORDER BY id').all();
     assert.deepEqual(results.map(({ timestamp }) => timestamp), samples.slice(1));
+    await t.test('advanced history plugin: gates, permissions, preservation and re-enabling',
+      () => assertAdvancedHistoryLifecycle(db));
   } finally {
     await miniflare.dispose();
   }

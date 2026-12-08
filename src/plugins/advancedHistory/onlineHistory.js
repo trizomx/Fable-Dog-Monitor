@@ -1,6 +1,6 @@
-import { SERVER_ONLINE_WINDOW_MS } from '../utils/config.js';
-import { getHistoryIdRange, getServerHistoryInfo, normalizeHistoryTimestamp } from './indexOptimization.js';
-import { MAX_HISTORY_HOURS } from './historySampling.js';
+import { SERVER_ONLINE_WINDOW_MS } from '../../utils/config.js';
+import { getHistoryIdRange, getServerHistoryInfo, normalizeHistoryTimestamp } from '../../database/indexOptimization.js';
+import { MAX_HISTORY_HOURS } from '../../database/historySampling.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

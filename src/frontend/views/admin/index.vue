@@ -79,6 +79,7 @@
             <button class="nz-nav-tab" :class="{ active: activeTab === 'settings' }" @click="activeTab = 'settings'">{{ trans.settings }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'database' }" @click="activeTab = 'database'">{{ trans.dbManagement }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'themeStore' }" @click="activeTab = 'themeStore'">{{ trans.themeStore }}</button>
+            <button class="nz-nav-tab" :class="{ active: activeTab === 'plugins' }" @click="activeTab = 'plugins'">{{ trans.plugins }}</button>
           </nav>
           <span v-if="isMultipleMode" class="nz-admin-nav-meta">{{ selectedApiBase }}</span>
         </div>
@@ -194,6 +195,8 @@
             @theme-options-applied="handleThemeOptionsApplied"
             @alert-message="alertMessage = $event"
           />
+          <PluginsPanel v-if="activeTab === 'plugins' && !adminSiteLoading"
+            :key="selectedApiIndex" :trans="trans" :selected-api-index="selectedApiIndex" />
         </div>
       </main>
 
@@ -606,6 +609,7 @@ import ServerTable from './components/ServerTable.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import DatabasePanel from './components/DatabasePanel.vue'
 import ThemeStorePanel from './components/ThemeStorePanel.vue'
+import PluginsPanel from './components/PluginsPanel.vue'
 import EditServerModal from './components/EditServerModal.vue'
 import BatchEditServersModal from './components/BatchEditServersModal.vue'
 import DeleteServerModal from './components/DeleteServerModal.vue'
@@ -959,7 +963,8 @@ const activeTabTitle = computed(() => {
     servers: trans.value.servers,
     settings: trans.value.settings,
     database: trans.value.dbManagement,
-    themeStore: trans.value.themeStore
+    themeStore: trans.value.themeStore,
+    plugins: trans.value.plugins
   }
   return labels[activeTab.value] || trans.value.adminPanel
 })

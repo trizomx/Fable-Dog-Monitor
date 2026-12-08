@@ -598,6 +598,8 @@ CORS_ALLOWED_ORIGINS=https://status.example.com,https://admin.example.com
 
 ***
 
+**可选插件能力**：`plugins.advanced_history` 对匿名主题也可读，只包含 `enabled`（布尔）、`online_history_days`（启用时为 `[1,7,30]`，停用时为 `[]`）和 `metric_history_max_hours`（启用 `720`，停用 `168`）。能力不代表用户授权。配置响应不缓存；首次升级或未配置时默认启用。
+
 ### 2.1.1 `POST /api/theme_options` - 保存第三方主题配置
 
 **Request**
@@ -817,6 +819,8 @@ CORS_ALLOWED_ORIGINS=https://status.example.com,https://admin.example.com
 
 ***
 
+**可选：`GET /api/server/online-history?id=<uuid>&days=1|7|30`**：在线率、在线区间及每日在线秒数，默认 1 天。沿用站点与隐藏节点可见性：公开节点的 1 天对访客开放，7 天需要 App 口令或管理员，30 天只接受管理员。插件关闭时所有在线率周期以及 `/api/history/all?hours=720` 都返回 404；普通历史、采集和清理策略不变。
+
 ### 2.4 `GET /api/history/all` - 获取历史指标
 
 **Request**
@@ -825,7 +829,7 @@ CORS_ALLOWED_ORIGINS=https://status.example.com,https://admin.example.com
 - Path：`/api/history/all`
 - Query：
   - `id`（**必填**）：服务器 UUID
-  - `hours`（可选，默认 `24`）：只接受 `0.167`、`0.5`、`1`、`6`、`12`、`24`、`48`、`96`、`168`。~~任意不超过 168 的浮点数均可使用。~~（2026-07-26 修订）
+  - `hours`（可选，默认 `24`）：只接受 `0.167`、`0.5`、`1`、`6`、`12`、`24`、`48`、`96`、`168`；启用在线率与 30 天历史插件并使用管理员登录凭证时，另支持 `720`。~~任意不超过 168 的浮点数均可使用。~~（2026-07-26 修订）
 - Headers（按需）：同 `/api/servers`
 
 **Response** `200 OK`
@@ -1155,6 +1159,8 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 **Response**：~~所有响应统一为 `200 OK`。~~ **2026-07-26 修订**：成功响应通常为 `200`；参数、鉴权、Turnstile 或未捕获异常分别使用实际的 `4xx/5xx` 状态码。具体结构见下文各小节。
 
 ***
+
+**插件管理**（仅管理员）：`POST /admin/api` 的 `{"action":"get_plugins"}` 读取可管理的插件；`{"action":"set_advanced_history","enabled":false}` 设置在线率与 30 天历史插件。两个操作成功都返回 `{"advanced_history":{...}}`，字段与公开能力对象相同。写入只接受布尔值（其他类型 400）；App 口令不是管理凭证。插件开关是独立的站点设置，不随服务器/站点配置备份导出或导入。
 
 ### 3.1.1 Passkey 登录与管理
 

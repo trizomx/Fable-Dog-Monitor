@@ -118,6 +118,21 @@ my-theme/
 
 未登录访问 `/api/config` 时不会返回 `last_workers_version` / `last_agent_version`，自定义主题不要依赖匿名请求展示升级提示。
 
+### 在线率与 30 天历史（可选插件）
+
+读取当前站点的 `GET /api/config`，不需要管理权限。不要通过尝试读取某台服务器的数据来猜测插件是否启用：
+
+```js
+const cfg = await (await fetch('/api/config', { cache: 'no-store' })).json();
+const history = cfg.plugins?.advanced_history;
+const showUptime = history?.enabled === true;
+const show30Days = showUptime && cfg.authorization === true && history.metric_history_max_hours === 720;
+```
+
+- 启用：`{ enabled: true, online_history_days: [1, 7, 30], metric_history_max_hours: 720 }`。这是**站点支持的范围**，不是当前访问者的权限。公开节点的在线率：访客 1 天，App 口令可到 7 天，管理员可到 30 天；私有或隐藏节点仍需相应授权。
+- 停用：`{ enabled: false, online_history_days: [], metric_history_max_hours: 168 }`。隐藏在线率和 30 天入口，保留普通实时在线状态及短周期指标。在线率 API 所有周期和 720 小时指标 API 均返回 404，不返回空数组冒充“暂无历史”。历史数据不会因停用而删除，原保留期照常生效。
+- 老后端若无该字段，按不支持处理。切换站点时重新读取对应站点的配置；已打开的页面如果收到插件端点的 404，可以重新获取配置并更新入口。
+
 ***
 
 ## 1. 鉴权与 Turnstile 流程
@@ -472,7 +487,7 @@ Headers: (按需) Authorization, X-Turnstile-Token/Verified
 **参数**：
 
 - `id`（必填）：服务器 UUID
-- `hours`（可选，默认 24）：查询时长，可选 `0.167`、`0.5`、`1`、`6`、`12`、`24`、`48`、`96`、`168`、`720`（30 天）
+- `hours`（可选，默认 24）：查询时长，可选 `0.167`、`0.5`、`1`、`6`、`12`、`24`、`48`、`96`、`168`、`720`（30 天，仅在高级历史插件启用时可用）
 
 **Response**
 
