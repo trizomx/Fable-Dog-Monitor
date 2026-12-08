@@ -2293,6 +2293,26 @@ html.nz-admin-route {
     overflow-y: scroll;
 }
 
+/* Hide the page scrollbar while the server editor is open, without shifting
+   the admin layout on systems that reserve space for classic scrollbars. */
+html.nz-admin-route.nz-edit-server-open {
+    overflow-y: hidden;
+}
+
+html.nz-admin-route.nz-edit-server-open body,
+html.nz-admin-route.nz-edit-server-open #admin-content #editModal.active {
+    padding-inline-end: var(--nz-edit-scrollbar-gap, 0px);
+}
+
+#admin-content #editModal .edit-server-modal {
+    scrollbar-width: none;
+    overscroll-behavior-y: contain;
+}
+
+#admin-content #editModal .edit-server-modal::-webkit-scrollbar {
+    display: none;
+}
+
 /* Only an admin palette swap disables component transitions. The root snapshot
    covers the header, scroll area, dialogs and any teleported overlays together. */
 html.admin-palette-change,

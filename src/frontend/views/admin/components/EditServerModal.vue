@@ -1,6 +1,7 @@
 <template>
   <div id="editModal" class="modal-overlay" :class="{ active: show }">
-    <div class="modal-dialog edit-server-modal">
+    <div ref="dialog" class="modal-dialog edit-server-modal" role="dialog" aria-modal="true"
+      :aria-label="currentServerName || trans.edit" tabindex="-1">
       <div class="modal-header">
         <div class="modal-title">{{ currentServerName }}</div>
         <button class="modal-close" @click="$emit('close')">×</button>
@@ -271,7 +272,7 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { PING_NODE_FIELDS, validatePingNode } from '../../../utils/pingNode.js'
 import { currentLang } from '../../../utils/i18n.js'
@@ -285,6 +286,27 @@ const props = defineProps({
   currentServerName: { type: String, default: '' },
   settings: { type: Object, required: true }
 })
+
+const dialog = ref(null)
+watch(() => props.show, (show, _, onCleanup) => {
+  if (!show) return
+
+  const root = document.documentElement
+  const previousFocus = document.activeElement
+  const gap = Math.max(0, window.innerWidth - root.clientWidth)
+  root.style.setProperty('--nz-edit-scrollbar-gap', `${gap}px`)
+  root.classList.add('nz-edit-server-open')
+  if (dialog.value && !dialog.value.contains(previousFocus)) {
+    dialog.value.focus({ preventScroll: true })
+  }
+  onCleanup(() => {
+    root.classList.remove('nz-edit-server-open')
+    root.style.removeProperty('--nz-edit-scrollbar-gap')
+    if (previousFocus instanceof HTMLElement && previousFocus.isConnected && !dialog.value?.contains(previousFocus)) {
+      previousFocus.focus({ preventScroll: true })
+    }
+  })
+}, { flush: 'post' })
 
 const pingNodeErrorMessage = computed(() => (
   props.trans.invalidPingNodeFormat || 'Use domain, IPv4, or host:port. Port must be 1-65535.'
