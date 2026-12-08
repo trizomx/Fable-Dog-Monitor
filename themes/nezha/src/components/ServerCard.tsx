@@ -100,22 +100,9 @@ function ServerCard({
 					>
 						{name}
 					</p>
-					<div
-						className={cn("hidden lg:block", {
-							"lg:hidden": fixedTopServerName,
-						})}
-					>
-						<BillingInfo billing={serverInfo.billing} now={now} />
-					</div>
+					<BillingInfo billing={serverInfo.billing} now={now} />
 				</div>
 			</section>
-			<div
-				className={cn("lg:hidden", {
-					"lg:block": fixedTopServerName,
-				})}
-			>
-				<BillingInfo billing={serverInfo.billing} now={now} />
-			</div>
 			<div className="flex flex-col lg:items-start items-center gap-2">
 				<section
 					className={cn("grid grid-cols-5 items-center gap-3", {
@@ -263,22 +250,9 @@ function ServerCard({
 					>
 						{name}
 					</p>
-					<div
-						className={cn("hidden lg:block", {
-							"lg:hidden": fixedTopServerName,
-						})}
-					>
-						<BillingInfo billing={serverInfo.billing} now={now} />
-					</div>
+					<BillingInfo billing={serverInfo.billing} now={now} />
 				</div>
 			</section>
-			<div
-				className={cn("flex items-center gap-2 lg:hidden", {
-					"lg:flex": fixedTopServerName,
-				})}
-			>
-				<BillingInfo billing={serverInfo.billing} now={now} />
-			</div>
 			{serverInfo.trafficQuota && (
 				<div className="w-full max-w-xs">
 					<TrafficBar quota={serverInfo.trafficQuota} />

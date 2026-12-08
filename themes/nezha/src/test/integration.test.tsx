@@ -53,7 +53,9 @@ const node = {
 };
 
 class TestSocket {
+	static OPEN = 1;
 	static connections: TestSocket[] = [];
+	readyState = TestSocket.OPEN;
 	url: URL;
 	onopen: (() => void) | null = null;
 	onmessage: ((event: { data: string }) => void) | null = null;
@@ -378,6 +380,75 @@ test("detail navigation keeps the last site-wide online count during reconnect",
 			([url]) => new URL(url).pathname === "/api/servers",
 		),
 	).toHaveLength(1);
+});
+
+function RecoveryProbe() {
+	const { lastData, reconnecting } = useWebSocketContext();
+	const server = lastData?.servers[0];
+	return (
+		<>
+			<output aria-label="report">{server?.last_active}</output>
+			<output aria-label="node and CPU">
+				{server?.name} {server?.state.cpu}
+			</output>
+			<output aria-label="reconnecting">{String(reconnecting)}</output>
+		</>
+	);
+}
+
+test("restoring a tab reconnects despite a failed snapshot and keeps newer telemetry", async () => {
+	const transport = createTransport(true, false, false);
+	let requestCount = 0;
+	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+		if (new URL(input).pathname === "/api/servers") {
+			requestCount++;
+			if (requestCount === 2) return Response.json({}, { status: 503 });
+			if (requestCount === 3)
+				return Response.json({ servers: [{ ...node, name: "Renamed VPS" }] });
+		}
+		return transport(input, init);
+	});
+	const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	mount(<RecoveryProbe />);
+	await screen.findByText("Demo VPS 0");
+	const updated = now + 5_000;
+	const message = JSON.stringify({
+		type: "batchUpdate",
+		updates: [
+			{ serverId: node.id, samples: [{ ts: updated, data: { cpu: 42 } }] },
+		],
+	});
+	act(() => TestSocket.connections[0].onmessage?.({ data: message }));
+	await screen.findByText("Demo VPS 42", {}, { timeout: 2000 });
+	visibility.mockReturnValue(true);
+	act(() => document.dispatchEvent(new Event("visibilitychange")));
+	visibility.mockReturnValue(false);
+	act(() => document.dispatchEvent(new Event("visibilitychange")));
+	expect(TestSocket.connections).toHaveLength(2);
+	expect(screen.getByLabelText("reconnecting").textContent).toBe("true");
+	act(() => TestSocket.connections[1].onopen?.());
+	await screen.findByText("Renamed VPS 42", {}, { timeout: 2000 });
+	expect(screen.getByLabelText("report").textContent).toBe(
+		new Date(updated).toISOString(),
+	);
+	expect(TestSocket.connections).toHaveLength(2);
+});
+
+test("a socket that stops answering two pings is reconnected", async () => {
+	vi.stubGlobal("fetch", createTransport(true, false, false));
+	mount(<RecoveryProbe />);
+	await screen.findByText("Demo VPS 0");
+	vi.useFakeTimers();
+	const socket = TestSocket.connections[0];
+	act(() => socket.onopen?.());
+	act(() => vi.advanceTimersByTime(20_000));
+	act(() => socket.onmessage?.({ data: '{"type":"pong"}' }));
+	act(() => vi.advanceTimersByTime(40_000));
+	expect(socket.close).not.toHaveBeenCalled();
+	act(() => vi.advanceTimersByTime(21_000));
+	expect(socket.close).toHaveBeenCalledOnce();
+	expect(TestSocket.connections).toHaveLength(2);
+	expect(screen.getByLabelText("reconnecting").textContent).toBe("true");
 });
 
 test("detail renders the flag before the node name without a region row", async () => {

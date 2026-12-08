@@ -154,6 +154,7 @@
 		"verifyUnavailable": "人機驗證載入失敗，請重試。",
 		"retry": "重試",
 		"paused": "即時連線已暫停",
+		"reconnecting": "正在恢復即時連線…",
 		"resume": "繼續即時更新",
 		"timeout": "逾時"
 	},

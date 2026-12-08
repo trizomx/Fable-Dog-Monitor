@@ -46,7 +46,8 @@ function ServerDetail({
 const MainApp: React.FC = () => {
 	const { pathname } = useLocation();
 	const { t } = useTranslation();
-	const { paused, reconnect, loadError } = useWebSocketContext();
+	const { paused, reconnect, reconnecting, lastData, loadError } =
+		useWebSocketContext();
 	const { mobileBackgroundImage: customMobileBackgroundImage } =
 		useRuntimeConfig();
 	const { backgroundImage: customBackgroundImage } = useBackground();
@@ -81,6 +82,11 @@ const MainApp: React.FC = () => {
 					)}
 				>
 					<Header />
+					{reconnecting && lastData && (
+						<p className="mx-auto text-xs text-muted-foreground" role="status">
+							{t("cfMonitor.reconnecting")}
+						</p>
+					)}
 					{paused && (
 						<div
 							className="mx-auto flex items-center gap-3 text-sm"

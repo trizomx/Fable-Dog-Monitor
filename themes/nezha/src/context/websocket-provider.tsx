@@ -13,6 +13,7 @@ import {
 	type MonitorUpdate,
 } from "@/lib/monitor-api";
 import {
+	keepNewerMeasurements,
 	onlineWindow,
 	projectNode,
 	projectSnapshot,
@@ -20,6 +21,14 @@ import {
 } from "@/lib/monitor-metrics";
 import type { NezhaWebsocketResponse } from "@/types/nezha-api";
 import { WebSocketContext } from "./websocket-context";
+
+const heartbeatInterval = 20_000;
+const maxRetryDelay = 30_000;
+const requestTimeout = 15_000;
+
+function retryDelay(attempt: number) {
+	return Math.min(maxRetryDelay, 1000 * 2 ** attempt);
+}
 
 type CachedSnapshot = {
 	nodes: Map<string, MonitorNode>;
@@ -31,11 +40,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const home = !!useMatch("/");
 	const scope = detailId ?? (home ? "all" : null);
 	const config = useSiteConfig();
-	const snapshots = useRef(new Map<string, CachedSnapshot>());
+	const snapshots = useRef({
+		authorization: config.authorization,
+		scopes: new Map<string, CachedSnapshot>(),
+	});
 	const [frame, setFrame] = useState<NezhaWebsocketResponse | null>(null);
 	const [siteOnlineCount, setSiteOnlineCount] = useState<number | null>(null);
 	const [frames, setFrames] = useState<NezhaWebsocketResponse[]>([]);
 	const [connected, setConnected] = useState(false);
+	const [reconnecting, setReconnecting] = useState(false);
 	const [paused, setPaused] = useState(false);
 	const [loadError, setLoadError] = useState<Error | null>(null);
 	const resume = useRef<() => void>(() => {});
@@ -61,22 +74,42 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		setPaused(false);
+		setReconnecting(false);
 		setLoadError(null);
 		setFrame(null);
 		setFrames([]);
+		if (snapshots.current.authorization !== config.authorization) {
+			snapshots.current = {
+				authorization: config.authorization,
+				scopes: new Map(),
+			};
+			setSiteOnlineCount(null);
+		}
 		if (!scope) return;
 
 		let active = true;
 		let expired = false;
+		let accessDenied = false;
 		let ws: WebSocket | undefined;
 		let fetching: AbortController | undefined;
-		let retryTimer: number | undefined;
+		let socketRetry: number | undefined;
+		let snapshotRetry: number | undefined;
+		let heartbeatTimer: number | undefined;
+		let handshakeTimer: number | undefined;
 		let publishTimer: number | undefined;
 		let lifetimeTimer: number | undefined;
 		let statusTimer: number | undefined;
-		let attempts = 0;
+		let socketAttempts = 0;
+		let snapshotAttempts = 0;
+		let subscription = "";
 		let received = false;
-		let cached = snapshots.current.get(scope);
+		let cached = snapshots.current.scopes.get(scope);
+		const canRun = () =>
+			active &&
+			!expired &&
+			!accessDenied &&
+			!document.hidden &&
+			navigator.onLine !== false;
 
 		const publish = () => {
 			window.clearTimeout(publishTimer);
@@ -104,14 +137,12 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			}
 		};
 
-		function stop() {
-			window.clearTimeout(retryTimer);
-			window.clearTimeout(publishTimer);
+		function closeSocket() {
 			window.clearTimeout(lifetimeTimer);
-			window.clearTimeout(statusTimer);
-			retryTimer = publishTimer = lifetimeTimer = statusTimer = undefined;
-			fetching?.abort();
-			fetching = undefined;
+			window.clearTimeout(handshakeTimer);
+			window.clearInterval(heartbeatTimer);
+			lifetimeTimer = handshakeTimer = heartbeatTimer = undefined;
+			subscription = "";
 			if (ws) {
 				ws.onclose = ws.onopen = ws.onmessage = null;
 				ws.close();
@@ -120,70 +151,89 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			setConnected(false);
 		}
 
-		function retry() {
-			if (!active || expired || document.hidden || attempts >= 8) return;
-			const delay = Math.min(30_000, 1000 * 2 ** attempts++);
-			retryTimer = window.setTimeout(() => {
-				retryTimer = undefined;
-				void start(false);
-			}, delay);
+		function clearRetries() {
+			window.clearTimeout(socketRetry);
+			window.clearTimeout(snapshotRetry);
+			socketRetry = snapshotRetry = undefined;
 		}
 
-		async function start(refresh: boolean) {
-			if (!active || expired || document.hidden || ws || fetching) return;
-			setLoadError(null);
-			if (!cached || refresh) {
-				const request = new AbortController();
-				fetching = request;
-				try {
-					const result = await fetchNodes(detailId, request.signal);
-					if (!active || request.signal.aborted) return;
-					const nodes = new Map(result.servers.map((node) => [node.id, node]));
-					updateNodes(nodes, result.latestReportUpdates ?? []);
-					cached = {
-						nodes,
-						display: result.sysConfig,
-					};
-					snapshots.current.set(scope!, cached);
-				} catch (cause) {
-					if (request.signal.aborted || !active) return;
-					if (cause instanceof ApiError && cause.status === 401)
-						window.location.assign(adminUrl);
-					if (cause instanceof Error) setLoadError(cause);
-					return;
-				} finally {
-					if (fetching === request) fetching = undefined;
-				}
-			}
-			if (!active || expired || document.hidden) return;
-			publish();
-			const ids = [...cached.nodes.keys()];
-			if (ids.length === 0) return;
+		function stop() {
+			clearRetries();
+			window.clearTimeout(publishTimer);
+			window.clearTimeout(statusTimer);
+			publishTimer = statusTimer = undefined;
+			fetching?.abort();
+			fetching = undefined;
+			closeSocket();
+		}
 
-			const socket = new WebSocket(liveUrl(detailId));
+		function retrySocket() {
+			closeSocket();
+			if (!canRun() || socketRetry !== undefined) return;
+			setReconnecting(true);
+			socketRetry = window.setTimeout(() => {
+				socketRetry = undefined;
+				connect();
+			}, retryDelay(socketAttempts++));
+		}
+
+		function send(socket: WebSocket, message: object) {
+			try {
+				socket.send(JSON.stringify(message));
+				return true;
+			} catch {
+				retrySocket();
+				return false;
+			}
+		}
+
+		function syncSubscription() {
+			if (!ws || detailId || ws.readyState !== WebSocket.OPEN || !cached)
+				return;
+			const ids = [...cached.nodes.keys()].slice(0, 500);
+			const key = ids.join(",");
+			if (
+				key !== subscription &&
+				send(ws, { type: "subscribe", scope: "all", ids })
+			)
+				subscription = key;
+		}
+
+		function connect() {
+			if (!canRun() || ws || !cached?.nodes.size) return;
+			setReconnecting(true);
+			let socket: WebSocket;
+			try {
+				socket = new WebSocket(liveUrl(detailId));
+			} catch {
+				retrySocket();
+				return;
+			}
 			ws = socket;
+			handshakeTimer = window.setTimeout(retrySocket, requestTimeout);
+			let unanswered = 0;
 			socket.onopen = () => {
+				window.clearTimeout(handshakeTimer);
+				syncSubscription();
+				if (ws !== socket) return;
 				setConnected(true);
-				if (!detailId)
-					socket.send(
-						JSON.stringify({
-							type: "subscribe",
-							scope: "all",
-							ids: ids.slice(0, 500),
-						}),
-					);
+				setReconnecting(false);
+				if (socketAttempts > 0 && snapshotRetry === undefined)
+					void refreshSnapshot();
+				heartbeatTimer = window.setInterval(() => {
+					if (unanswered === 2) retrySocket();
+					else if (send(socket, { type: "ping" })) unanswered++;
+				}, heartbeatInterval);
 				if (config.frontend_ws_timeout_minutes > 0) {
 					lifetimeTimer = window.setTimeout(() => {
 						expired = true;
 						stop();
+						setReconnecting(false);
 						setPaused(true);
 					}, config.frontend_ws_timeout_minutes * 60_000);
 				}
 			};
-			socket.onclose = () => {
-				stop();
-				retry();
-			};
+			socket.onclose = retrySocket;
 			socket.onmessage = ({ data }) => {
 				if (typeof data !== "string" || !cached) return;
 				let message: { type?: string; updates?: MonitorUpdate[] };
@@ -192,49 +242,119 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				} catch {
 					return;
 				}
-				if (message.type === "hello" || message.type === "subscribed") {
-					attempts = 0;
-					return;
+				if (message.type === "pong") {
+					unanswered = 0;
+					socketAttempts = 0;
 				}
 				if (message.type !== "batchUpdate" || !Array.isArray(message.updates))
 					return;
-				attempts = 0;
+				unanswered = 0;
+				socketAttempts = 0;
 				updateNodes(cached.nodes, message.updates);
 				received = true;
 				publishTimer ??= window.setTimeout(publish, 1000);
 			};
 		}
 
+		async function refreshSnapshot() {
+			if (!canRun() || fetching) return;
+			const request = new AbortController();
+			fetching = request;
+			const timeout = window.setTimeout(() => request.abort(), requestTimeout);
+			try {
+				const result = await fetchNodes(detailId, request.signal);
+				if (!canRun() || request.signal.aborted) return;
+				const nodes = new Map(result.servers.map((node) => [node.id, node]));
+				updateNodes(nodes, result.latestReportUpdates ?? []);
+				keepNewerMeasurements(nodes, cached?.nodes);
+				cached = { nodes, display: result.sysConfig };
+				snapshots.current.scopes.set(scope!, cached);
+				snapshotAttempts = 0;
+				setLoadError(null);
+				publish();
+				if (nodes.size === 0) {
+					closeSocket();
+					setReconnecting(false);
+				} else if (ws) syncSubscription();
+				else if (socketRetry === undefined) connect();
+			} catch (cause) {
+				if (!canRun() || fetching !== request) return;
+				if (
+					cause instanceof ApiError &&
+					[401, 403, 404].includes(cause.status)
+				) {
+					accessDenied = true;
+					stop();
+					cached = undefined;
+					snapshots.current.scopes.delete(scope!);
+					setFrame(null);
+					setFrames([]);
+					if (!detailId) setSiteOnlineCount(null);
+					setReconnecting(false);
+					setLoadError(cause);
+					if (cause.status === 401) window.location.assign(adminUrl);
+					return;
+				}
+				if (!cached && cause instanceof Error) setLoadError(cause);
+				snapshotRetry = window.setTimeout(() => {
+					snapshotRetry = undefined;
+					void refreshSnapshot();
+				}, retryDelay(snapshotAttempts++));
+			} finally {
+				window.clearTimeout(timeout);
+				if (fetching === request) fetching = undefined;
+			}
+		}
+
+		function start() {
+			if (!canRun()) return;
+			clearRetries();
+			socketAttempts = snapshotAttempts = 0;
+			if (cached) publish();
+			connect();
+			void refreshSnapshot();
+		}
+
 		resume.current = () => {
-			expired = false;
-			attempts = 0;
+			expired = accessDenied = false;
 			setPaused(false);
 			stop();
-			void start(true);
+			start();
 		};
 
 		const onVisibility = () => {
 			if (document.hidden) {
 				stop();
-			} else if (!expired) {
-				attempts = 0;
-				void start(true);
-			}
+				setReconnecting(false);
+			} else start();
 		};
-		const onOnline = () => {
-			if (!retryTimer) void start(false);
+		const onOffline = () => {
+			stop();
+			setReconnecting(
+				!expired &&
+					!accessDenied &&
+					!document.hidden &&
+					Boolean(cached?.nodes.size),
+			);
 		};
 		document.addEventListener("visibilitychange", onVisibility);
-		window.addEventListener("online", onOnline);
-		void start(false);
+		window.addEventListener("online", start);
+		window.addEventListener("offline", onOffline);
+		start();
 		return () => {
 			active = false;
 			stop();
 			resume.current = () => {};
 			document.removeEventListener("visibilitychange", onVisibility);
-			window.removeEventListener("online", onOnline);
+			window.removeEventListener("online", start);
+			window.removeEventListener("offline", onOffline);
 		};
-	}, [config.frontend_ws_timeout_minutes, detailId, scope]);
+	}, [
+		config.authorization,
+		config.frontend_ws_timeout_minutes,
+		detailId,
+		scope,
+	]);
 
 	return (
 		<WebSocketContext.Provider
@@ -242,6 +362,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				lastData: frame,
 				siteOnlineCount,
 				connected,
+				reconnecting,
 				messageHistory:
 					frames.length < 30
 						? [...frames, ...seededFrames].slice(0, 30)

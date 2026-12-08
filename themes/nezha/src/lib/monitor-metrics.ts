@@ -174,7 +174,13 @@ export function updateNodes(
 			// Cached REST playback may include earlier high-frequency samples. Merge
 			// their fields, but keep the actual last report time monotonic.
 			const at = time(sample.ts);
-			if (at < Math.max(time(node.live_sample_at), time(node.timestamp)))
+			if (
+				at <
+				Math.max(
+					time(node.live_sample_at) || time(node.last_updated),
+					time(node.timestamp),
+				)
+			)
 				continue;
 			const updated = Math.max(
 				time(node.last_updated),
@@ -183,6 +189,51 @@ export function updateNodes(
 			);
 			Object.assign(node, data, { last_updated: updated, live_sample_at: at });
 		}
+	}
+}
+
+const realtimeFields = [
+	"last_updated",
+	"live_sample_at",
+	"cpu",
+	"load_avg",
+	"gpu_info",
+	"os",
+	"arch",
+	"cpu_info",
+	"boot_time",
+	"agent_version",
+	"ram_total",
+	"ram_used",
+	"disk_total",
+	"disk_used",
+	"swap_total",
+	"swap_used",
+	"net_rx",
+	"net_tx",
+	"net_in_speed",
+	"net_out_speed",
+	"processes",
+	"tcp_conn",
+	"udp_conn",
+] as const;
+
+export function keepNewerMeasurements(
+	nodes: Map<string, MonitorNode>,
+	previous: Map<string, MonitorNode> | undefined,
+) {
+	for (const [id, node] of nodes) {
+		const old = previous?.get(id);
+		if (
+			!old ||
+			(time(old.last_updated) || time(old.timestamp)) <=
+				(time(node.last_updated) || time(node.timestamp))
+		)
+			continue;
+		for (const field of realtimeFields) {
+			if (Object.hasOwnProperty.call(old, field)) node[field] = old[field];
+		}
+		if (!old.live_sample_at) delete node.live_sample_at;
 	}
 }
 
