@@ -231,11 +231,6 @@ function ServerCard({
 			onFocus={preloadServerDetail}
 		>
 			{heading}
-			{serverInfo.trafficQuota && (
-				<div className="w-full md:max-w-xs">
-					<TrafficBar quota={serverInfo.trafficQuota} />
-				</div>
-			)}
 			{parsedData?.planDataMod && <PlanInfo parsedData={parsedData} />}
 		</Card>
 	);

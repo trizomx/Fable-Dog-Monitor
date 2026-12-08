@@ -575,6 +575,61 @@ const quotaNode = {
 };
 
 test.each([
+	true,
+	false,
+])("sleep preserves server cards while recovering, agent reports in time=%s", async (reportsInTime) => {
+	vi.stubGlobal(
+		"fetch",
+		createTransport(true, false, false, [quotaNode], true),
+	);
+	const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	mount(<QuotaCards />);
+	const bars = await screen.findAllByRole("progressbar", {
+		name: "trafficQuota.label",
+	});
+	expect(bars).toHaveLength(2);
+	vi.useFakeTimers();
+	visibility.mockReturnValue(true);
+	act(() => document.dispatchEvent(new Event("visibilitychange")));
+	vi.setSystemTime(now + 6 * 60_000);
+	visibility.mockReturnValue(false);
+	await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+	expect(
+		screen.getAllByRole("progressbar", { name: "trafficQuota.label" }),
+	).toEqual(bars);
+	const socket = TestSocket.connections[1];
+	act(() => socket.onopen?.());
+	if (!reportsInTime) {
+		act(() => vi.advanceTimersByTime(15_000));
+		expect(
+			screen.queryByRole("progressbar", { name: "trafficQuota.label" }),
+		).toBeNull();
+		expect(screen.queryByText("CPU")).toBeNull();
+	}
+
+	act(() =>
+		socket.onmessage?.({
+			data: JSON.stringify({
+				type: "batchUpdate",
+				updates: [
+					{
+						serverId: node.id,
+						samples: [{ ts: Date.now(), data: { cpu: 42 } }],
+					},
+				],
+			}),
+		}),
+	);
+	act(() => vi.advanceTimersByTime(1000));
+	if (reportsInTime) act(() => vi.advanceTimersByTime(15_000));
+	const updatedBars = screen.getAllByRole("progressbar", {
+		name: "trafficQuota.label",
+	});
+	expect(updatedBars).toHaveLength(2);
+	if (reportsInTime) expect(updatedBars).toEqual(bars);
+});
+
+test.each([
 	undefined,
 	false,
 ])("dashboard quota is hidden when the backend switch is %s", async (show) => {
@@ -605,8 +660,6 @@ test.each([
 				{
 					...quotaNode,
 					traffic_calc_type: mode,
-					last_updated: 1,
-					timestamp: 1,
 				},
 				{
 					...quotaNode,

@@ -25,6 +25,7 @@ import { WebSocketContext } from "./websocket-context";
 const heartbeatInterval = 20_000;
 const maxRetryDelay = 30_000;
 const requestTimeout = 15_000;
+const resumeStatusGrace = 15_000;
 
 function retryDelay(attempt: number) {
 	return Math.min(maxRetryDelay, 1000 * 2 ** attempt);
@@ -99,6 +100,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		let snapshotAttempts = 0;
 		let subscription = "";
 		let received = false;
+		let previouslyOnline = new Set<string>();
+		let keepOnlineUntil = 0;
 		let cached = snapshots.current.scopes.get(scope);
 		const canRun = () =>
 			active &&
@@ -113,12 +116,29 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			publishTimer = statusTimer = undefined;
 			if (!cached) return;
 			const snapshot = projectSnapshot(cached.nodes.values(), cached.display);
+			if (snapshot.now < keepOnlineUntil) {
+				for (const server of snapshot.servers) {
+					if (previouslyOnline.has(server.id)) server.online = true;
+				}
+				snapshot.online = snapshot.servers.filter(
+					(server) => server.online,
+				).length;
+			}
+			previouslyOnline = new Set(
+				snapshot.servers.filter((server) => server.online).map(({ id }) => id),
+			);
 			setFrame(snapshot);
 			if (scope === "all") setSiteOnlineCount(snapshot.online ?? null);
 			const expires = snapshot.servers.reduce(
 				(earliest, server) =>
 					server.online
-						? Math.min(earliest, Date.parse(server.last_active) + onlineWindow)
+						? Math.min(
+								earliest,
+								Math.max(
+									keepOnlineUntil,
+									Date.parse(server.last_active) + onlineWindow,
+								),
+							)
 						: earliest,
 				Infinity,
 			);
@@ -132,6 +152,19 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				received = false;
 			}
 		};
+
+		function freezeOnlineStatus() {
+			if (previouslyOnline.size === 0) return;
+			// Disconnected browsers cannot confirm that their nodes have gone offline.
+			keepOnlineUntil = Infinity;
+			window.clearTimeout(statusTimer);
+			statusTimer = undefined;
+		}
+
+		function resumeOnlineStatus() {
+			if (keepOnlineUntil !== Infinity) return;
+			keepOnlineUntil = Date.now() + resumeStatusGrace;
+		}
 
 		function closeSocket() {
 			window.clearTimeout(lifetimeTimer);
@@ -164,6 +197,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		}
 
 		function retrySocket() {
+			freezeOnlineStatus();
 			closeSocket();
 			if (!canRun() || socketRetry !== undefined) return;
 			socketRetry = window.setTimeout(() => {
@@ -212,6 +246,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				syncSubscription();
 				if (ws !== socket) return;
 				setConnected(true);
+				if (keepOnlineUntil === Infinity) {
+					resumeOnlineStatus();
+					publish();
+				}
 				if (socketAttempts > 0 && snapshotRetry === undefined)
 					void refreshSnapshot();
 				heartbeatTimer = window.setInterval(() => {
@@ -263,6 +301,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				snapshots.current.scopes.set(scope!, cached);
 				snapshotAttempts = 0;
 				setLoadError(null);
+				resumeOnlineStatus();
 				publish();
 				if (nodes.size === 0) {
 					closeSocket();
@@ -307,18 +346,24 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
 		resume.current = () => {
 			expired = accessDenied = false;
+			freezeOnlineStatus();
 			stop();
 			start();
 		};
 
 		const onVisibility = () => {
 			if (document.hidden) {
+				freezeOnlineStatus();
 				stop();
 			} else start();
 		};
+		const onOffline = () => {
+			freezeOnlineStatus();
+			stop();
+		};
 		document.addEventListener("visibilitychange", onVisibility);
 		window.addEventListener("online", start);
-		window.addEventListener("offline", stop);
+		window.addEventListener("offline", onOffline);
 		start();
 		return () => {
 			active = false;
@@ -326,7 +371,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			resume.current = () => {};
 			document.removeEventListener("visibilitychange", onVisibility);
 			window.removeEventListener("online", start);
-			window.removeEventListener("offline", stop);
+			window.removeEventListener("offline", onOffline);
 		};
 	}, [
 		config.authorization,
