@@ -25,6 +25,7 @@
     --accent-yellow: var(--nz-warning);
     --accent-blue: var(--nz-info);
     --accent-cyan: var(--nz-info);
+    --icon-color: var(--nz-primary);
     --accent-purple: #c084fc;
     --accent-pink: #f472b6;
     --text-primary: var(--nz-fg);
@@ -1473,68 +1474,6 @@ body.light #admin-content {
 
 
 /* ---------- Theme store ---------- */
-
-#admin-content .theme-store-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 14px;
-}
-
-#admin-content .theme-current {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 9px 12px;
-    border: 1px solid var(--nz-border);
-    border-radius: 8px;
-    background: var(--nz-muted);
-}
-
-#admin-content .theme-current-label {
-    color: var(--nz-muted-fg);
-    font-size: 12px;
-}
-
-#admin-content .theme-current-value {
-    color: var(--nz-fg);
-    font-size: 12.5px;
-    font-weight: 500;
-}
-
-#admin-content .theme-custom {
-    padding: 16px;
-    border: 1px solid var(--nz-border);
-    border-radius: 10px;
-    background: var(--nz-card);
-    margin-bottom: 16px;
-}
-
-#admin-content .theme-custom-title {
-    color: var(--nz-fg);
-    font-size: 14px;
-    font-weight: 600;
-}
-
-#admin-content .theme-custom-desc {
-    margin-top: 3px;
-    color: var(--nz-muted-fg);
-    font-size: 12px;
-    line-height: 1.5;
-}
-
-#admin-content .theme-custom-form {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 12px;
-    flex-wrap: wrap;
-}
-
-#admin-content .theme-custom-form .form-input {
-    flex: 1 1 320px;
-}
 
 #admin-content .theme-grid {
     display: grid;
