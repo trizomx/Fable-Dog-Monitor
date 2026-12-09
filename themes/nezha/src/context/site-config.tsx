@@ -176,7 +176,7 @@ export function SiteConfigGate({ children }: { children: ReactNode }) {
 					if (!loaded || identityChanged) setError(cause);
 					else
 						setConfig(
-							(current) => current && { ...current, plugins: undefined },
+							(current) => current && { ...current, plugins: undefined, features: { ...current.features, fable_public_notices: undefined } },
 						);
 				})
 				.finally(() => {
@@ -196,7 +196,7 @@ export function SiteConfigGate({ children }: { children: ReactNode }) {
 					current &&
 					(pluginOnly
 						? { ...current, plugins: undefined }
-						: { ...current, authorization: false }),
+						: { ...current, authorization: false, features: { ...current.features, fable_public_notices: undefined } }),
 			);
 		};
 		const storage = (e: StorageEvent) => {
@@ -205,7 +205,7 @@ export function SiteConfigGate({ children }: { children: ReactNode }) {
 		const expire = () => {
 			pending?.abort();
 			needsChallenge.current = true;
-			setConfig((current) => current && { ...current, verified: false });
+			setConfig((current) => current && { ...current, verified: false, features: { ...current.features, fable_public_notices: undefined } });
 		};
 		// The admin can toggle the plugin in another tab (or on another device).
 		const timer = window.setInterval(visible, 60_000);

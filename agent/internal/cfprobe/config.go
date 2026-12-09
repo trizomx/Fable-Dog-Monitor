@@ -165,6 +165,10 @@ func readConfig(path string) (Config, error) {
 	cfg.ServerID = values["SERVER_ID"]
 	cfg.Secret = values["SECRET"]
 	cfg.WorkerURL = values["WORKER_URL"]
+	cfg.DisableEndpointMigration = values["ALLOW_ENDPOINT_MIGRATION"] == "0"
+	cfg.EndpointMigrationID = values["ENDPOINT_MIGRATION_ID"]
+	cfg.EndpointMigrationTarget = values["ENDPOINT_MIGRATION_TARGET"]
+	cfg.EndpointHistoryScope = values["ENDPOINT_HISTORY_SCOPE"]
 	cfg.Name = values["NAME"]
 	cfg.CollectInterval = parseIntDefault(values["COLLECT_INTERVAL"], cfg.CollectInterval)
 	cfg.ReportInterval = parseIntDefault(values["REPORT_INTERVAL"], cfg.ReportInterval)
@@ -209,6 +213,14 @@ func writeConfig(path string, cfg Config) error {
 	writeKV("SERVER_ID", cfg.ServerID)
 	writeKV("SECRET", cfg.Secret)
 	writeKV("WORKER_URL", cfg.WorkerURL)
+	if cfg.DisableEndpointMigration {
+		writeKV("ALLOW_ENDPOINT_MIGRATION", "0")
+	}
+	if cfg.EndpointMigrationID != "" && cfg.EndpointMigrationTarget == cfg.WorkerURL {
+		writeKV("ENDPOINT_MIGRATION_ID", cfg.EndpointMigrationID)
+		writeKV("ENDPOINT_MIGRATION_TARGET", cfg.EndpointMigrationTarget)
+		writeKV("ENDPOINT_HISTORY_SCOPE", cfg.EndpointHistoryScope)
+	}
 	writeKV("NAME", cfg.Name)
 	writeKV("COLLECT_INTERVAL", strconv.Itoa(cfg.CollectInterval))
 	writeKV("REPORT_INTERVAL", strconv.Itoa(cfg.ReportInterval))

@@ -229,3 +229,36 @@ func TestOfflineHistorySamplerRunsDuringLiveBackoffAndDrainsAfterRestart(t *test
 	stop()
 	<-done
 }
+
+func TestEndpointMigrationReusesPendingSQLiteQueueOnlyForVerifiedTarget(t *testing.T) {
+	cfg, job, _ := testMigration(t)
+	old, scope, err := offlineDestination(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	h, err := openOfflineHistory(ctx, filepath.Join(t.TempDir(), "probe-replay.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.db.Close()
+	ts := time.Now().UnixMilli()
+	if err := h.add(ctx, scope, offlineSample{TS: ts, Metrics: map[string]float64{"cpu": 17.2}}); err != nil {
+		t.Fatal(err)
+	}
+	next := cfg
+	next.WorkerURL, next.EndpointMigrationTarget, next.EndpointMigrationID, next.EndpointHistoryScope = job.Target, job.Target, job.ID, cfg.WorkerURL
+	current, moved, err := offlineDestination(next)
+	if err != nil || current == old || moved != scope {
+		t.Fatal("verified migration changed the durable queue key")
+	}
+	pending, err := h.pending(ctx, moved)
+	if err != nil || len(pending) != 1 || pending[0].TS != ts {
+		t.Fatal("old buffered metrics were not preserved")
+	}
+	next.WorkerURL = "https://different.example.test/update"
+	_, unverified, err := offlineDestination(next)
+	if err != nil || unverified == scope {
+		t.Fatal("manual unrelated URL change leaked old history into a new host")
+	}
+}

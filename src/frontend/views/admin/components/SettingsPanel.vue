@@ -4,6 +4,7 @@
       <div class="nz-settings-subnav nz-settings-subnav-compact" role="group" :aria-label="trans.notifications">
         <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'delivery'" :class="{ active: notificationSubTab === 'delivery' }" @click="notificationSubTab = 'delivery'">{{ trans.notifications }}</button>
         <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'rules'" :class="{ active: notificationSubTab === 'rules' }" @click="notificationSubTab = 'rules'">{{ trans.notificationAlertRules }}</button>
+        <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'public-notices'" :class="{ active: notificationSubTab === 'public-notices' }" @click="notificationSubTab = 'public-notices'">{{ trans.publicNotices }}</button>
       </div>
     </div>
     <div v-else-if="isSecurityView" class="nz-settings-subnav nz-security-subnav" role="group" :aria-label="trans.securityNav">
@@ -294,6 +295,23 @@
           <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'wss')">{{ saving ? trans.saving : trans.saveConfig }}</button>
         </div>
       </div>
+
+      <section v-if="isNotificationsView && settingsSubTab === 'public-notices'" class="settings-section" aria-labelledby="public-notices-title">
+        <h2 id="public-notices-title" class="section-title">{{ trans.publicNotices }}</h2>
+        <div class="nz-basic-switch-list">
+          <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeBell }}</span><HelpTooltip :text="trans.publicNoticeHint" /></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeBell" :aria-checked="Boolean(settings.public_notice_enabled)" @click="settings.public_notice_enabled = !settings.public_notice_enabled"><span aria-hidden="true"></span></button>
+          </div>
+        </div>
+        <label class="form-group nz-basic-history">
+          <span class="form-label">{{ trans.publicNoticeDays }}</span>
+          <input v-model="settings.public_notice_days" :disabled="!settings.public_notice_enabled" type="number" class="form-input" min="1" max="30" step="1">
+        </label>
+        <div class="nz-settings-card-actions"><button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'public-notices')">{{ saving ? trans.saving : trans.saveConfig }}</button></div>
+      </section>
+
+      <PublicNoticeList v-if="isNotificationsView && settingsSubTab === 'public-notices'" :key="selectedApiIndex" :api-index="selectedApiIndex" :trans="trans" :options-saving="saving" />
 
       <section class="settings-section" v-show="settingsSubTab === 'delivery'" aria-labelledby="notification-delivery-title">
         <div class="nz-notify-heading">
@@ -785,6 +803,7 @@ import {
   blankNotificationChannel, MAX_NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES,
   NOTIFICATION_CHANNEL_TYPES, normalizeNotificationDelivery, notificationChannelPreferences
 } from '../../../../shared/notification-channels.js'
+import PublicNoticeList from './PublicNoticeList.vue'
 import PasswordToggleButton from './PasswordToggleButton.vue'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY } from '../../../utils/constants.js'
 import { LANGUAGES, LANGUAGE_MAP } from '../../../locales'

@@ -1,4 +1,10 @@
 {
+	"publicNotice": {
+		"title": "Pemberitahuan",
+		"unread": "Ada pemberitahuan belum dibaca",
+		"empty": "Tidak ada masa aktif yang akan berakhir.",
+		"expiry": "Berakhir pada {{date}}"
+	},
 	"nezha": "Pemantauan Nezha",
 	"overview": "Ikhtisar",
 	"dashboard": "Dasbor",

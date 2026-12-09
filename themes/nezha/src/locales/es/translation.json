@@ -1,4 +1,10 @@
 {
+	"publicNotice": {
+		"title": "Notificaciones",
+		"unread": "Hay notificaciones sin leer",
+		"empty": "No hay vencimientos próximos.",
+		"expiry": "Vence el {{date}}"
+	},
 	"serviceTracker": {
 		"delay": "Latencia",
 		"noService": "No hay datos de servicio",

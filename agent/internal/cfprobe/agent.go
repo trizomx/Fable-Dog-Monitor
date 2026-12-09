@@ -30,6 +30,8 @@ type Agent struct {
 	offlineLiveReceipt     atomic.Int64
 	agentUpgradeMetricsACK atomic.Bool
 	serviceMonitorOwner    atomic.Pointer[serviceMonitorScope]
+	endpointSample         atomic.Pointer[endpointSample]
+	endpointCommits        chan endpointCommit
 	ctx                    context.Context
 
 	// 自动建号失败后置位：本次运行不再重试建号，也不再上报（空 id 的上报必然 404）。
@@ -245,6 +247,7 @@ func Run(instance, configFile string, debug bool, version string) error {
 		ctx:                ctx,
 		wake:               make(chan struct{}, 1),
 		remoteConfig:       make(chan remoteConfigRequest, 4),
+		endpointCommits:    make(chan endpointCommit),
 	}
 	a.resetNetworkBaseline(cfg.Interface)
 	a.reporter = newReportTransport(a)
@@ -266,6 +269,7 @@ func Run(instance, configFile string, debug bool, version string) error {
 	go a.networkWorker(ctx)
 	go a.runServiceMonitors(ctx)
 	a.startAgentUpgradeLane(ctx)
+	go a.runEndpointMigration(ctx)
 	if offlineHistorySupported {
 		go a.runOfflineHistory(ctx)
 	}
@@ -312,6 +316,8 @@ func (a *Agent) loop(ctx context.Context) error {
 				return ErrAutoDiscoveryFailed
 			}
 			resetTimer(timer, a.tickInterval())
+		case change := <-a.endpointCommits:
+			change.done <- a.commitEndpointMigration(change)
 		case req := <-a.remoteConfig:
 			err := a.applyRemoteConfigWithOptions(req.body, req.headers, req.allowMissingMD5)
 			req.done <- err
@@ -927,6 +933,7 @@ func (a *Agent) sendReport(cfg Config, m Metrics, preferWSS, allowPOST bool, rep
 		return reportSendResult{}
 	}
 	a.logMetricsSummary(m)
+	a.rememberEndpointSample(cfg, body, reportAt)
 	wssFailed := false
 	if preferWSS && a.reporter != nil {
 		a.log.debugf("WSS report attempt url=%s payload_bytes=%d samples=%d", a.reporter.url(), len(body), sampleCount)
@@ -1044,7 +1051,7 @@ func (a *Agent) postReportBody(cfg Config, body []byte, sampleCount int, fallbac
 	req.Header.Set("X-Agent-Config-Md5", firstNonEmpty(cfg.ConfigMD5, "none"))
 
 	started := time.Now()
-	resp, err := sharedReportHTTPClient(8*time.Second, usePublicDNSResolver(cfg)).Do(req)
+	resp, err := protectMigratedReport(sharedReportHTTPClient(8*time.Second, usePublicDNSResolver(cfg)), cfg).Do(req)
 	if err != nil {
 		a.log.debugf("%s failed: %v", label, err)
 		return 0, err
@@ -1553,7 +1560,7 @@ func (a *Agent) sendCorrectionConfirm(cfg Config, rx, tx string) error {
 	req.Header.Set("Content-Type", "application/json")
 	a.setAgentHeaders(req, cfg)
 	client := http.Client{Timeout: 4 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := protectMigratedReport(&client, cfg).Do(req)
 	if err != nil {
 		return err
 	}

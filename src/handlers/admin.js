@@ -1,4 +1,7 @@
+import { validNoticeDays } from '../features/publicNotices/store.js';
+import { publicNoticeAdminActions } from '../features/publicNotices/handlers.js';
 import { normalizeNotificationDelivery, notificationDeliveryDraft, withNotificationChannel, NOTIFICATION_CATEGORIES } from '../shared/notification-channels.js';
+import { migrationAdminActions } from '../features/agentMigration/handlers.js';
 import { agentUpgradeAdminActions } from '../features/agentUpgrade/handlers.js';
 import { monitorAdminActions } from '../features/monitoring/handlers.js';
 import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
@@ -879,7 +882,9 @@ async function handleSaveNotificationCard({ env, data }) {
 
 const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ...monitorAdminActions,
+  ...publicNoticeAdminActions,
   ...agentUpgradeAdminActions,
+  ...migrationAdminActions,
   totp_status: handleTotpAction,
   totp_setup: handleTotpAction,
   totp_confirm: handleTotpAction,
@@ -1003,6 +1008,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       const settings = data.settings || {};
       if (!String(sys?.password || '').trim() && !String(settings.password || '')) {
         return createBadRequestResponse('passwordRequired');
+      }
+      if (settings.public_notice_days !== undefined && !validNoticeDays(settings.public_notice_days)) {
+        return createBadRequestResponse('publicNoticeDaysInvalid');
       }
       const normalizedThemeUrl = normalizeThemeUrl(settings.theme_url);
       if (normalizedThemeUrl === null) {
@@ -1148,7 +1156,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeFrontendWsTimeoutMinutes(settings[field]);
           } else if (field === 'resource_alert_rules') {
             siteOptions[field] = normalizedResourceAlertRules;
-          } else if (field === 'wss_report_enabled') {
+          } else if (field === 'public_notice_days') {
+            siteOptions[field] = String(settings[field]);
+          } else if (field === 'wss_report_enabled' || field === 'public_notice_enabled') {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
           } else if (field === 'wss_report_hours') {
             siteOptions[field] = normalizeWssReportHours(settings[field]);

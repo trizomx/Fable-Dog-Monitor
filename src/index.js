@@ -1,3 +1,4 @@
+import { AGENT_MIGRATION_PATH, AGENT_MIGRATION_PROOF_PATH, handleMigrationAgent, handleMigrationProof } from './features/agentMigration/handlers.js';
 import { AGENT_UPGRADE_PATH, handleAgentUpgrade } from './features/agentUpgrade/handlers.js';
 import { pruneMonitorHistory } from './features/monitoring/store.js';
 import { handleMonitorAgent, handleMonitorLatency, MONITOR_LATENCY_PATH } from './features/monitoring/handlers.js';
@@ -7,6 +8,7 @@ import { FABLE_AGENT_BOOTSTRAP_PATH } from './shared/fableAgentRelease.js';
 import { handleOfflineHistory } from './handlers/offlineHistory.js';
 import { initDatabase, pruneHistory, getMetricsHistory, getLatestMetrics, clearHistory } from './database/schema.js';
 import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
+import { publicNoticeFeature } from './features/publicNotices/feed.js';
 import { getPublicSiteNotices } from './plugins/store/index.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
@@ -220,6 +222,8 @@ export default {
 
     if (path === MONITOR_AGENT_PATH) return handleMonitorAgent(request, env);
     if (path === AGENT_UPGRADE_PATH) return handleAgentUpgrade(request, env);
+    if (path === AGENT_MIGRATION_PATH) return handleMigrationAgent(request, env);
+    if (path === AGENT_MIGRATION_PROOF_PATH) return handleMigrationProof(request, env);
 
     if (method === 'GET' && path === '/admin/') {
       const target = new URL(request.url);
@@ -353,6 +357,8 @@ export default {
 
         const isLoggedIn = await checkAuth(request, env, sys);
         const remoteVersion = isLoggedIn ? await getRemoteVersion() : null;
+        const mayView = ((sys.is_public === 'true' || isLoggedIn) && (!turnstileEnabled || verified))
+          || hasAppPasswordAccess(request, sys);
 
         return createSuccessResponse({
           version: CURRENT_VERSION,
@@ -363,11 +369,10 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          features: { monitor_latency: true },
+          features: { monitor_latency: true, ...await publicNoticeFeature(env.DB, sys, mayView) },
           plugins: {
             advanced_history: await getAdvancedHistoryCapabilities(env.DB),
-            site_notices: ((sys.is_public === 'true' || isLoggedIn) && (!turnstileEnabled || verified)
-              || hasAppPasswordAccess(request, sys)) ? await getPublicSiteNotices(env.DB) : []
+            site_notices: mayView ? await getPublicSiteNotices(env.DB) : []
           },
           turnstile_enabled: turnstileEnabled,
           turnstile_login_enabled: turnstileEnabled || turnstileLoginEnabled,

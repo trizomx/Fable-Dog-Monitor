@@ -126,6 +126,8 @@
         </div>
 
         <div class="nz-content">
+          <AgentMigrationPanel v-if="activeTab === 'servers' && !adminSiteLoading"
+            :selected-ids="selectedServers" :api-index="selectedApiIndex" :trans="trans" />
           <ServerTable
             v-model:new-server-name="newServerName"
             v-model:new-server-group="newServerGroup"
@@ -581,6 +583,7 @@ import AdminToastStack from './components/AdminToastStack.vue'
 import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
 import AgentUpgradeDialog from './components/AgentUpgradeDialog.vue'
+import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { notificationDeliveryDraft, normalizeRuleChannelIds } from '../../../shared/notification-channels.js'
 import MonitoringPanel from './components/MonitoringPanel.vue'
@@ -984,6 +987,8 @@ const settings = ref({
   is_public: false,
   show_price: true,
   show_expire: true,
+  public_notice_enabled: false,
+  public_notice_days: '7',
   show_tf: true,
   show_three_net_details: true,
   wss_report_enabled: true,
@@ -1592,6 +1597,8 @@ const loadSettings = async () => {
         is_public: settingsData.is_public === 'true',
         show_price: settingsData.show_price === 'true',
         show_expire: settingsData.show_expire === 'true',
+        public_notice_enabled: settingsData.public_notice_enabled === 'true',
+        public_notice_days: String(settingsData.public_notice_days || 7),
         show_tf: settingsData.show_tf === 'true',
         show_three_net_details: settingsData.show_three_net_details === 'true' || settingsData.show_three_net_details === true,
         wss_report_enabled: settingsData.wss_report_enabled === 'true' || settingsData.wss_report_enabled === true,
@@ -1738,6 +1745,13 @@ const saveSettingsCard = async (section) => {
       custom_head: current.custom_head,
       custom_script: current.custom_script,
       appearance_options: { theme_options: themeOptions }
+    }
+  } else if (section === 'public-notices') {
+    fields = { public_notice_enabled: settings.value.public_notice_enabled ? 'true' : 'false' }
+    if (settings.value.public_notice_enabled) {
+      const days = Number(settings.value.public_notice_days)
+      if (!Number.isInteger(days) || days < 1 || days > 30) return notifyWarning(trans.value.publicNoticeDaysInvalid)
+      fields.public_notice_days = String(days)
     }
   } else if (section === 'display') {
     const current = settings.value

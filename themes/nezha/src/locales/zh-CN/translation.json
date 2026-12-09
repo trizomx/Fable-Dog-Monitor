@@ -1,4 +1,10 @@
 {
+	"publicNotice": {
+		"title": "通知",
+		"unread": "通知，有未读提醒",
+		"empty": "暂无到期提醒",
+		"expiry": "将于 {{date}} 到期"
+	},
 	"nezha": "哪吒监控",
 	"overview": "概览",
 	"dashboard": "管理后台",

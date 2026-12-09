@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { assignedMonitorNodeIds, currentTaskResult, defaultTaskForm, latencyKinds, monitorLabels, monitorResultState, monitorTaskPayload, moveMonitorTask, taskFormFrom } from '../src/frontend/views/admin/monitoring.js'
+import { assignedMonitorNodeIds, currentTaskResult, defaultTaskForm, latencyKinds, monitorLabels, monitorResultState, monitorTaskPayload, monitorDropSlot, moveMonitorTask, taskFormFrom } from '../src/frontend/views/admin/monitoring.js'
 
 import { monitorAvailability, monitorHistoryPaths, monitorSort, prepareMonitorHistory } from '../src/frontend/utils/monitoringPresentation.js'
 
@@ -186,4 +186,15 @@ test('moving a task preserves the relative order of all remaining entries', () =
   assert.equal(moveMonitorTask(tasks, 'b', 'b'), tasks)
   assert.equal(moveMonitorTask(tasks, 'unknown', 'b'), tasks)
   assert.deepEqual(tasks.map(task => task.id), ['a','b','c','d'])
+})
+
+test('press-and-drag drop slots use the midpoints of rows that are not lifted', () => {
+  const centers = [120, 190, 260]
+  assert.deepEqual([80, 120, 180, 190, 230, 260, 300].map(y => monitorDropSlot(centers, y)), [0, 1, 1, 2, 2, 3, 3])
+  assert.equal(monitorDropSlot([], 120), 0)
+
+  // Once the physical gap moves below a row, the crossed row moves above the
+  // pointer. It should not keep jumping back and forth across the same boundary.
+  assert.equal(monitorDropSlot([120, 190, 260], 192), 2)
+  assert.equal(monitorDropSlot([120, 138, 260], 192), 2)
 })

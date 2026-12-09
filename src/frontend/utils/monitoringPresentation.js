@@ -1,6 +1,6 @@
 const labels = {
   en: {
-    reorder: 'Reorder {name}', reorderHint: 'Drag or use the Up and Down arrow keys.', orderConflict: 'The monitoring list changed. It has been refreshed; try again.',
+    reorder: 'Reorder {name}', reorderHint: 'Press and hold, then drag. Or use the Up and Down arrow keys.', dropHere: 'Insert here', orderConflict: 'The monitoring list changed. It has been refreshed; try again.',
     latencyIntro: 'Measure latency from the assigned nodes with ICMP Ping or TCPing.', noLatencySamples: 'No successful latency measurements in this range.',
     loading: 'Loading checks…', latency: 'Latency', publicTitle: 'Services', publicEmpty: 'No public service checks at this site.', unavailable: 'Unable to load service checks.',
     scope: 'Node coverage', selected: 'Only selected nodes', all: 'All nodes', exclude: 'All except selected nodes', excluded: 'Excluded nodes',
@@ -19,7 +19,7 @@ const labels = {
     invalidTask: 'Enter a name, valid target, display order, interval, and timeout.'
   },
   zh: {
-    reorder: '调整 {name} 的顺序', reorderHint: '拖动，或用上下方向键调整顺序。', orderConflict: '监控列表已更改并刷新，请重新排序。',
+    reorder: '调整 {name} 的顺序', reorderHint: '长按后拖动，或用上下方向键调整顺序。', dropHere: '插到这里', orderConflict: '监控列表已更改并刷新，请重新排序。',
     latencyIntro: '由指定的 Agent 通过 ICMP Ping 或 TCPing 测量目标的延迟。', noLatencySamples: '这个时段没有测得有效延迟。',
     loading: '正在加载监控…', latency: '延迟', publicTitle: '服务监控', publicEmpty: '这个站点没有公开的监控服务。', unavailable: '未能加载服务监控。',
     scope: '覆盖范围', selected: '仅选中的节点', all: '所有节点', exclude: '排除选中的节点', excluded: '排除节点',
@@ -38,7 +38,7 @@ const labels = {
     invalidTask: '请检查名称、目标、排序、间隔与超时。'
   },
   'zh-TW': {
-    reorder: '調整 {name} 的順序', reorderHint: '拖曳，或使用上下方向鍵調整順序。', orderConflict: '監控清單已變更並重新載入，請再次排序。',
+    reorder: '調整 {name} 的順序', reorderHint: '長按後拖曳，或使用上下方向鍵調整順序。', dropHere: '插到這裡', orderConflict: '監控清單已變更並重新載入，請再次排序。',
     latencyIntro: '由指定的 Agent 透過 ICMP Ping 或 TCPing 測量目標的延遲。', noLatencySamples: '此時段未測得有效延遲。',
     loading: '正在載入監控…', latency: '延遲', publicTitle: '服務監控', publicEmpty: '這個站點沒有公開的監控服務。', unavailable: '無法載入服務監控。',
     scope: '覆蓋範圍', selected: '僅選取的節點', all: '所有節點', exclude: '排除選取的節點', excluded: '排除節點',

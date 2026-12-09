@@ -1,4 +1,10 @@
 {
+	"publicNotice": {
+		"title": "Notifications",
+		"unread": "Notifications, unread items",
+		"empty": "No upcoming expirations.",
+		"expiry": "Expires on {{date}}"
+	},
 	"nezha": "Nezha Monitoring",
 	"overview": "Overview",
 	"dashboard": "Dashboard",

@@ -1,0 +1,103 @@
+import { normalizeNotificationTimezone } from '../../utils/settings.js';
+
+const DAY = 86400000;
+const NOTICE_LIMIT = 100;
+const STATE_LIMIT = 500;
+const noticeSchema = new WeakMap();
+const noticeIdPattern = /^expiry:([a-z0-9_-]{1,128}):(\d{4}-\d{2}-\d{2})$/i;
+
+export function validNoticeDays(value) {
+  return /^(?:[1-9]|[12]\d|30)$/.test(String(value));
+}
+
+function noticeRange(settings, now) {
+  const zone = normalizeNotificationTimezone(settings.expire_notification_timezone || settings.notification_timezone);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(now).map(p => [p.type, p.value]));
+  const start = `${parts.year}-${parts.month}-${parts.day}`;
+  const days = validNoticeDays(settings.public_notice_days) ? Number(settings.public_notice_days) : 7;
+  return [start, new Date(Date.parse(start) + DAY * days).toISOString().slice(0, 10)];
+}
+
+function ensureNoticeState(db) {
+  if (!noticeSchema.has(db)) {
+    noticeSchema.set(db, db.prepare(`
+      CREATE TABLE IF NOT EXISTS fable_notice_state (
+        server_id TEXT NOT NULL,
+        expires_on TEXT NOT NULL,
+        is_read INTEGER NOT NULL DEFAULT 0,
+        is_hidden INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (server_id, expires_on)
+      )
+    `).run().catch(error => {
+      noticeSchema.delete(db);
+      throw error;
+    }));
+  }
+  return noticeSchema.get(db);
+}
+
+// Both views operate on the same bounded inventory. Suppression can't cause
+// unmanageable rows outside the admin list to appear in the visitor feed.
+const upcoming = `
+  SELECT id, name, expire_date FROM servers
+  WHERE is_hidden = '0' AND length(trim(name)) > 0 AND expire_date BETWEEN ? AND ?
+    AND date(expire_date, '+0 days') = expire_date
+  ORDER BY expire_date, id LIMIT ${NOTICE_LIMIT}
+`;
+
+export async function listNoticeItems(db, settings, administrator = false, now = Date.now()) {
+  await ensureNoticeState(db);
+  const { results } = await db.prepare(`
+    SELECT s.id, s.name, s.expire_date${administrator ? ', state.is_read, state.is_hidden' : ''}
+    FROM (${upcoming}) AS s
+    LEFT JOIN fable_notice_state AS state ON state.server_id = s.id AND state.expires_on = s.expire_date
+    ${administrator ? '' : 'WHERE COALESCE(state.is_hidden, 0) = 0'}
+    ORDER BY s.expire_date, s.id
+  `).bind(...noticeRange(settings, now)).all();
+  return results.map(s => ({
+    id: `expiry:${s.id}:${s.expire_date}`,
+    name: s.name,
+    expires_on: s.expire_date,
+    ...(administrator ? { read: s.is_read === 1, hidden: s.is_hidden === 1 } : {})
+  }));
+}
+
+export function parseNoticeStateUpdate(data) {
+  const id = typeof data.id === 'string' && data.id.match(noticeIdPattern);
+  if (!id) return null;
+  const { read, hidden } = data;
+  if ((read === undefined) === (hidden === undefined) ||
+      (read !== undefined && typeof read !== 'boolean') ||
+      (hidden !== undefined && typeof hidden !== 'boolean')) return null;
+  return { serverId: id[1], expiresOn: id[2], read: read === undefined ? null : +read, hidden: hidden === undefined ? null : +hidden };
+}
+
+export async function setNoticeState(db, settings, update, now = Date.now()) {
+  await ensureNoticeState(db);
+  const [start, last] = noticeRange(settings, now);
+  const { serverId, expiresOn, read, hidden } = update;
+  const [, result] = await db.batch([
+    db.prepare(`
+      DELETE FROM fable_notice_state
+      WHERE expires_on < ? OR NOT EXISTS (
+        SELECT 1 FROM servers
+        WHERE servers.id = fable_notice_state.server_id AND servers.expire_date = fable_notice_state.expires_on
+      )
+    `).bind(start),
+    db.prepare(`
+      INSERT INTO fable_notice_state (server_id, expires_on, is_read, is_hidden)
+      SELECT id, expire_date, COALESCE(?, 0), COALESCE(?, 0)
+      FROM (${upcoming}) AS s WHERE s.id = ? AND s.expire_date = ? AND (
+        EXISTS (SELECT 1 FROM fable_notice_state WHERE server_id = s.id AND expires_on = s.expire_date)
+        OR (SELECT count(*) FROM fable_notice_state) < ${STATE_LIMIT}
+      )
+      ON CONFLICT (server_id, expires_on) DO UPDATE SET
+        is_read = COALESCE(?, fable_notice_state.is_read),
+        is_hidden = COALESCE(?, fable_notice_state.is_hidden)
+    `).bind(read, hidden, start, last, serverId, expiresOn, read, hidden),
+    db.prepare('DELETE FROM fable_notice_state WHERE server_id = ? AND expires_on = ? AND is_read = 0 AND is_hidden = 0').bind(serverId, expiresOn)
+  ]);
+  return result.meta.changes > 0;
+}

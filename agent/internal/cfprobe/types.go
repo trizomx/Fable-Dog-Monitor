@@ -24,24 +24,28 @@ const (
 )
 
 type Config struct {
-	ServerID        string
-	Secret          string
-	WorkerURL       string
-	Name            string // 仅在自动发现阶段使用：未绑定 server id 时作为新建服务器的名称。
-	CollectInterval int
-	ReportInterval  int
-	CTNode          string
-	CUNode          string
-	CMNode          string
-	BDNode          string
-	Node1           string
-	Node2           string
-	Node3           string
-	Node4           string
-	Interface       string
-	ResetDay        int
-	ConnectionMode  string
-	PingMode        string
+	ServerID                 string
+	Secret                   string
+	WorkerURL                string
+	DisableEndpointMigration bool
+	EndpointMigrationID      string
+	EndpointMigrationTarget  string
+	EndpointHistoryScope     string
+	Name                     string // 仅在自动发现阶段使用：未绑定 server id 时作为新建服务器的名称。
+	CollectInterval          int
+	ReportInterval           int
+	CTNode                   string
+	CUNode                   string
+	CMNode                   string
+	BDNode                   string
+	Node1                    string
+	Node2                    string
+	Node3                    string
+	Node4                    string
+	Interface                string
+	ResetDay                 int
+	ConnectionMode           string
+	PingMode                 string
 	// PingSource 是探测使用的源 IP，本地安装参数 -ping_source 独占：
 	// 服务端下发的配置不能设置它，也不参与 ConfigMD5 比对。
 	PingSource string

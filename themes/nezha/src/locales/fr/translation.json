@@ -1,4 +1,10 @@
 {
+	"publicNotice": {
+		"title": "Notifications",
+		"unread": "Notifications non lues",
+		"empty": "Aucune échéance à venir.",
+		"expiry": "Échéance : {{date}}"
+	},
 	"online": "En ligne",
 	"offline": "Hors ligne",
 	"login": "Connexion",

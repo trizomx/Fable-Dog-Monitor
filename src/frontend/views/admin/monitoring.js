@@ -83,3 +83,11 @@ export function moveMonitorTask(tasks, fromId, toId) {
   reordered.splice(to, 0, moved)
   return reordered
 }
+
+
+export function monitorDropSlot(midpoints, pointerY) {
+  // Each boundary is the midpoint of a non-dragged row. Crossing it
+  // opens a real gap on the other side without moving the captured row.
+  const next = midpoints.findIndex(center => pointerY < center)
+  return next < 0 ? midpoints.length : next
+}

@@ -1,0 +1,99 @@
+<template>
+  <section class="settings-section" aria-labelledby="public-notice-items-title">
+    <div class="nz-notify-heading">
+      <h2 id="public-notice-items-title" class="section-title">{{ trans.publicNoticeItems }}</h2>
+      <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="refresh">{{ trans.refresh }}</button>
+    </div>
+    <p v-if="error" class="text-red" role="alert">{{ error }}</p>
+    <div v-if="!loaded && busy" class="notice-placeholder"><MonitorSpinner :label="trans.publicNoticeItems" /></div>
+    <template v-if="loaded">
+      <p v-if="!enabled || !expiryVisible" class="notice-note">{{ trans.publicNoticeInactive }}</p>
+      <p v-if="!items.length" class="nz-notify-empty">{{ trans.publicNoticeNoItems }}</p>
+      <ul v-else class="notice-list">
+        <li v-for="item in items" :key="item.id" class="nz-notify-card notice-row">
+          <div class="notice-info">
+            <strong>{{ item.name }}</strong>
+            <p class="notice-detail"><time :datetime="item.expires_on">{{ item.expires_on }}</time>
+              <span class="nz-notify-badge"><i v-if="!item.read" class="notice-dot" aria-hidden="true"></i>{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
+              <span class="nz-notify-badge">{{ item.hidden ? trans.publicNoticeHidden : trans.publicNoticeShown }}</span>
+            </p>
+          </div>
+          <div class="notice-actions" role="group" :aria-label="item.name">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { read: !item.read })">{{ item.read ? trans.publicNoticeMarkUnread : trans.publicNoticeMarkRead }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { hidden: !item.hidden })">{{ item.hidden ? trans.publicNoticeShowItem : trans.publicNoticeHideItem }}</button>
+          </div>
+        </li>
+      </ul>
+    </template>
+  </section>
+</template>
+
+<script setup>
+import { onMounted, ref, watch } from 'vue'
+import MonitorSpinner from '../../../components/MonitorSpinner.vue'
+import { adminApi } from '../../../utils/api.js'
+
+const props = defineProps({
+  trans: { type: Object, required: true },
+  apiIndex: { type: Number, default: 0 },
+  optionsSaving: { type: Boolean, default: false }
+})
+
+const items = ref([])
+const loaded = ref(false)
+const enabled = ref(false)
+const expiryVisible = ref(false)
+const busy = ref(false)
+const error = ref('')
+let queued = false
+
+async function request(body) {
+  if (busy.value) return
+  error.value = ''
+  busy.value = true
+  try {
+    const result = await adminApi(body, props.apiIndex)
+    if (result.error || !Array.isArray(result.data?.items)) {
+      error.value = props.trans[result.error] || props.trans.operationFailed
+      return
+    }
+    items.value = result.data.items
+    enabled.value = result.data.enabled
+    expiryVisible.value = result.data.show_expire
+    loaded.value = true
+  } catch {
+    error.value = props.trans.operationFailed
+  } finally {
+    busy.value = false
+    if (queued) {
+      queued = false
+      void refresh()
+    }
+  }
+}
+
+function refresh() {
+  if (busy.value) { queued = true; return }
+  return request({ action: 'list_public_notices' })
+}
+
+function update(id, update) {
+  return request({ action: 'set_public_notice_state', id, ...update })
+}
+
+onMounted(refresh)
+watch(() => props.optionsSaving, (saving, wasSaving) => {
+  if (wasSaving && !saving) void refresh()
+})
+</script>
+
+<style scoped>
+.notice-placeholder { display: flex; justify-content: center; padding: 20px; }
+.notice-note { color: var(--nz-muted-fg); font-size: 13px; margin: 0 0 12px; }
+.notice-list { padding: 0; margin: 0; list-style: none; }
+.notice-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px; }
+.notice-info { min-width: 0; overflow-wrap: anywhere; }
+.notice-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 5px 0 0; color: var(--nz-muted-fg); font-size: 12px; }
+.notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notice-dot { display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px; border-radius: 50%; background: #e5484d; }
+</style>

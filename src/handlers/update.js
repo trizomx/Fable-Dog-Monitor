@@ -1,3 +1,4 @@
+import { MIGRATION_TRIAL_HEADER, validateMigrationTrial, acknowledgeMigrationTrial } from '../features/agentMigration/handlers.js';
 import { saveMetricsHistory } from '../database/schema.js';
 import { getServerDetail, clearServerDetailCache, patchServerDetailCache } from '../utils/cache.js';
 import { evaluateTrafficAlert, hasNotificationTarget } from '../services/notification.js';
@@ -8,7 +9,7 @@ import {
   coerceNumericMetricFields,
   applyRequestIpFallback
 } from '../utils/metrics.js';
-import { createErrorResponse, createUnauthorizedResponse, createBadRequestResponse } from '../utils/errors.js';
+import { AppError, createErrorResponse, createUnauthorizedResponse, createBadRequestResponse } from '../utils/errors.js';
 import { ensureServerOptimization } from '../database/indexOptimization.js';
 import { getResourceAlertConfig, getWssReportScheduleState, isWssReportConfigured, loadSiteSettings } from '../utils/settings.js';
 import { cacheLatestReportUpdate } from '../utils/latestReportCache.js';
@@ -571,9 +572,10 @@ export async function handleUpdate(request, env, ctx) {
 
   // 自定义 UA 只下发给已认证且本次请求成功的 agent，401/400/404 一律不带，避免暴露。
   const attachUa = authState.ok && authState.ua && response.ok;
-  if (!discovery.mode && !attachUa) return response;
+  if (!discovery.mode && !attachUa && !authState.migration) return response;
 
   const headers = new Headers(response.headers);
+  if (authState.migration) headers.set('X-Fable-Migration-Ack',authState.migration);
   if (attachUa) {
     headers.set(AGENT_UA_HEADER, authState.ua);
     headers.set('Cache-Control', 'no-store');
@@ -620,6 +622,8 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
     const agentVersion = normalizeAgentVersion(request.headers.get('X-Agent-Version'));
 
     const normalizedRequestId = typeof requestedId === 'string' ? requestedId.trim() : '';
+    const migration = request.headers.has(MIGRATION_TRIAL_HEADER) ? await validateMigrationTrial(request,env,normalizedRequestId) : null;
+    if (migration === false) return createBadRequestResponse('Invalid migration trial');
     let serverDetail = normalizedRequestId
       ? await getServerDetail(env.DB, normalizedRequestId, true)
       : null;
@@ -691,6 +695,7 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
       Object.prototype.hasOwnProperty.call(data, 'rx_correction') ||
       Object.prototype.hasOwnProperty.call(data, 'tx_correction')
     ) {
+      if (migration) return createBadRequestResponse('Migration requires a normal report');
       const ackRx = normalizeCorrectionValue(data.rx_correction);
       const ackTx = normalizeCorrectionValue(data.tx_correction);
       if (ackRx === null || ackTx === null) {
@@ -742,16 +747,18 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
     // 探针没探到公网 IP（ip_v4/ip_v6 均为空或 "0"）时，用本次连接的来源 IP 补位，
     // 按地址族写入对应字段；只作用于落库的指标，广播 payload 本就不含 ip 字段。
     const historyMetrics = applyRequestIpFallback(getHistoryMetrics(data, samples, latestSample), request);
-    await saveMetricsHistory(
+    const saved = await saveMetricsHistory(
       env.DB,
       id,
       historyPartitionId,
       historyMetrics,
       regionCode,
       latestSample.ts,
-      agentVersion
+      agentVersion,
+      Boolean(migration)
     );
 
+    if (migration && !saved) return createErrorResponse(new AppError("Migration report not persisted",503),false);
     const broadcastSamples = toBroadcastSamples(id, samples, regionCode, agentVersion, latestMetrics);
     cacheLatestReportUpdate(id, broadcastSamples, Date.now());
     // 加入批量队列，由后台定时任务统一推送到 DO
@@ -762,6 +769,10 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
       patchCache: (serverId, value) => patchServerDetailCache(serverId, { traffic_alert_state: value })
     }));
 
+    if (migration && authState) {
+      authState.migration = await acknowledgeMigrationTrial(env,migration);
+      if (!authState.migration) return createErrorResponse(new AppError('Migration changed',409),false);
+    }
     const clientConfigSchema = normalizeAgentConfigSchemaVersion(request.headers.get(AGENT_CONFIG_SCHEMA_HEADER));
     if (!clientConfigSchema) {
       return new Response('OK', {

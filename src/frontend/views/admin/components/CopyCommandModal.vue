@@ -152,25 +152,6 @@
           <span class="config-label">{{ trans.txCorrection }} (GB)</span>
           <span class="config-value">{{ formatWithUnit(txCorrection, 'GB') }}</span>
         </div>
-        <div class="config-row">
-          <span class="config-label">{{ settings.custom_ct_name || trans.customCt }}</span>
-          <span class="config-value">{{ isBlank(customCt) ? '-' : customCt }}</span>
-        </div>
-        <div class="config-row">
-          <span class="config-label">{{ settings.custom_cu_name || trans.customCu }}</span>
-          <span class="config-value">{{ isBlank(customCu) ? '-' : customCu }}</span>
-        </div>
-        <div class="config-row">
-          <span class="config-label">{{ settings.custom_cm_name || trans.customCm }}</span>
-          <span class="config-value">{{ isBlank(customCm) ? '-' : customCm }}</span>
-        </div>
-        <div class="config-row">
-          <span class="config-label">{{ settings.custom_bd_name || 'BGP' }}</span>
-          <span class="config-value">{{ isBlank(customBd) ? '-' : customBd }}</span>
-        </div>
-        <div v-for="(node, index) in [node1, node2, node3, node4]" :key="index" class="config-row">
-          <span class="config-label">{{ settings[`node_${index + 1}_name`] || `Node ${index + 1}` }}</span><span class="config-value">{{ isBlank(node) ? '-' : node }}</span>
-        </div>
       </div>
 
       <div class="form-group">
@@ -293,3 +274,9 @@ watch(
 const isBlank = (value) => value === '' || value === null || value === undefined
 const formatWithUnit = (value, unit) => (isBlank(value) ? '-' : `${value} ${unit}`)
 </script>
+
+<style scoped>
+.config-list > .config-row:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+</style>

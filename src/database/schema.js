@@ -573,7 +573,7 @@ export async function pruneHistory(db, now = Date.now()) {
   await pruneOfflineHistory(db, now - MAX_HISTORY_HOURS * 3_600_000);
 }
 
-export async function saveMetricsHistory(db, serverId, historyPartitionId, metrics, regionCode = '', timestamp = null, agentVersion = '') {
+export async function saveMetricsHistory(db, serverId, historyPartitionId, metrics, regionCode = '', timestamp = null, agentVersion = '', acceptSameSecond = false) {
   const historyId = buildHistoryId(historyPartitionId, timestamp);
   const rawTimestamp = Number(timestamp);
   const now = Number.isFinite(rawTimestamp) && rawTimestamp > 0
@@ -661,20 +661,32 @@ export async function saveMetricsHistory(db, serverId, historyPartitionId, metri
     ).run();
   };
 
+  // The old reporter may have already filled this exact one-second slot.
+  // Never overwrite its history; accept a duplicate only when the durable row
+  // actually exists for this same node and the request is a verified trial.
+  const isSameSecond = async error => acceptSameSecond &&
+    /UNIQUE constraint failed: metrics_history\.id/i.test(String(error?.message)) &&
+    !!await db.prepare('SELECT id FROM metrics_history WHERE id=? AND server_id=?').bind(historyId,serverId).first();
+
   try {
     await insertHistoryRow();
+    return true;
   } catch (e) {
+    if (await isSameSecond(e)) return true;
     if (e?.message && /has no column/i.test(e.message)) {
       console.warn('检测到数据库字段缺失，尝试添加缺失字段...');
       await addHistoryColumns(db);
       try {
         await insertHistoryRow();
+        return true;
       } catch (retryError) {
+        if (await isSameSecond(retryError)) return true;
         console.error('保存历史数据失败:', retryError);
       }
-      return;
+      return false;
     }
     console.error('保存历史数据失败:', e);
+    return false;
   }
 }
 

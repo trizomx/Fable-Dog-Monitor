@@ -310,6 +310,19 @@ test('copy command modal exposes the ping_source input and its update event', ()
   assert.match(source, /pingSource:\s*\{\s*type: String/, 'the modal should declare the pingSource prop')
 })
 
+test('copy command summary hides legacy probe slots without hiding traffic correction or copy', () => {
+  const source = readSource('src/frontend/views/admin/components/CopyCommandModal.vue')
+  const summary = source.match(/<div class="config-list">([\s\S]*?)<div class="form-group">/)?.[1]
+  assert.ok(summary)
+  for (const field of ['rxCorrection', 'txCorrection', 'pingMode', 'wssReportInterval']) {
+    assert.ok(summary.includes('trans.' + field), field)
+  }
+  assert.doesNotMatch(summary, /custom_(?:ct|cu|cm|bd)_name|node_.*_name|\b(?:custom(?:Ct|Cu|Cm|Bd)|node[1-4])\b/)
+  assert.match(source, /\$emit\('copy-cmd'\)/)
+  assert.match(source, /\{\{ installCommand \}\}/)
+  assert.match(source, /last-child:nth-child\(odd\)\s*\{\s*grid-column: 1 \/ -1;/)
+})
+
 test('copy command modal hides the instance field when Docker is selected', () => {
   const source = readSource('src/frontend/views/admin/components/CopyCommandModal.vue')
   assert.match(

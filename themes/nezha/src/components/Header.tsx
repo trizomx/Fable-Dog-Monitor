@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import SkeletonBar from "./loading/SkeletonBar";
 import NumericText from "./NumericText";
+import { PublicNoticeBell } from "./PublicNoticeBell";
 import { SearchButton } from "./SearchButton";
 import { Button } from "./ui/button";
 
@@ -168,6 +169,7 @@ function Header({
 						<Links />
 						<DashboardLink />
 					</div>
+					<PublicNoticeBell />
 					<SearchButton />
 					<LanguageSwitcher />
 					<ModeToggle />

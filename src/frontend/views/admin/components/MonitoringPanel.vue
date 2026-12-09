@@ -24,65 +24,74 @@
     </div>
 
     <p id="monitoring-reorder-hint" class="monitoring-sr-only">{{ labels.reorderHint }}</p>
-    <ul v-if="tasks.length" ref="taskList" class="monitoring-list" :class="{ 'is-reordering': drag?.started }">
-      <li v-for="task in tasks" :key="task.id" :data-monitor-task="task.id"
-          :class="dragRowClass(task.id)">
-        <div class="monitoring-row">
-          <button type="button" class="monitoring-drag" data-monitor-drag
-            :aria-label="labels.reorder.replace('{name}', task.name)" :title="labels.reorderHint"
-            aria-describedby="monitoring-reorder-hint"
-            :aria-disabled="!canReorder"
-            @pointerdown="startDrag(task.id, $event)" @pointermove="moveDrag" @pointerup="endDrag"
-            @pointercancel="cancelDrag" @lostpointercapture="cancelDrag" @keydown="reorderFromKeyboard(task.id, $event)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-          </button>
-          <span class="monitoring-identity">
-            <strong :title="task.name">{{ task.name }}</strong>
-            <span class="monitoring-meta">
-              <span>{{ latencyKinds[task.kind] }}</span>
-              <span class="monitoring-target" :title="task.target">{{ task.target }}</span>
+    <ul v-if="tasks.length" ref="taskList" class="monitoring-list" :class="{ 'is-reordering': drag?.started, 'is-drop-outside': drag?.started && !drag.inside }">
+      <template v-for="(task, index) in tasks" :key="task.id">
+        <li v-if="slotBefore(index)" class="monitoring-drop-slot" :style="slotStyle" aria-hidden="true">
+          <span>{{ labels.dropHere }}</span>
+        </li>
+        <li :data-monitor-task="task.id" :class="{ 'monitoring-sort-source': lifted(task.id) }">
+          <div class="monitoring-row" :class="{ 'monitoring-row-lifted': lifted(task.id) }"
+            :style="lifted(task.id) ? liftedStyle : undefined">
+            <button type="button" class="monitoring-drag" data-monitor-drag
+              :aria-label="labels.reorder.replace('{name}', task.name)" :title="labels.reorderHint"
+              aria-describedby="monitoring-reorder-hint"
+              :aria-disabled="!canReorder"
+              @pointerdown="startDrag(task.id, $event)" @pointermove="moveDrag" @pointerup="endDrag"
+              @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
+              @contextmenu.prevent @dragstart.prevent @keydown="reorderFromKeyboard(task.id, $event)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
+            <span class="monitoring-identity">
+              <strong :title="task.name">{{ task.name }}</strong>
+              <span class="monitoring-meta">
+                <span>{{ latencyKinds[task.kind] }}</span>
+                <span class="monitoring-target" :title="task.target">{{ task.target }}</span>
+              </span>
             </span>
-          </span>
-          <span class="monitoring-time">{{ task.interval_seconds }}s</span>
-          <span class="monitoring-badge" :class="{ muted: !task.enabled }">
-            {{ task.enabled ? labels.enabled : labels.disabled }}
-          </span>
-          <div class="monitoring-actions">
-            <button type="button" class="btn monitoring-icon" :aria-label="trans.edit" :title="trans.edit"
-              :disabled="mutating || !!drag" aria-haspopup="dialog" @click="startEdit(task)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l-1 4 4-1L21 9a2.8 2.8 0 0 0-4-4z" /></svg>
-            </button>
-            <button type="button" class="btn monitoring-icon monitoring-remove" :aria-label="trans.delete"
-              :title="trans.delete" :disabled="mutating || !!drag" @click="remove(task)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v5m4-5v5M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
-            </button>
-            <button type="button" class="btn monitoring-icon monitoring-chevron"
-              :aria-label="(expandedId === task.id ? labels.closeHistory : labels.history) + ': ' + task.name"
-              :aria-expanded="expandedId === task.id" :aria-controls="expandedId === task.id ? 'node-history-' + task.id : undefined"
-              @click="toggleHistory(task)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-            </button>
-          </div>
-        </div>
-
-        <section v-if="expandedId === task.id" :id="'node-history-' + task.id" class="monitoring-details" :aria-label="labels.history">
-          <div class="monitoring-detail-toolbar">
-            <label class="monitoring-node">
-              <span>{{ labels.node }}</span>
-              <select v-model="historyNodeId" class="form-select" :aria-label="labels.node" :disabled="!expandedRows.length">
-                <option v-for="row in expandedRows" :key="row.id" :value="row.id">{{ row.name }}</option>
-              </select>
-            </label>
-            <div v-if="selectedRow" class="monitoring-latest">
-              <span :class="resultClasses[selectedRow.state]">{{ labels[selectedRow.state] }}</span>
-              <span v-if="selectedRow.result?.latency_ms != null"><b>{{ selectedRow.result.latency_ms }} ms</b></span>
-              <span v-if="selectedRow.result?.checked_at">{{ labels.checked }} {{ checkedTime(selectedRow.result.checked_at) }}</span>
+            <span class="monitoring-time">{{ task.interval_seconds }}s</span>
+            <span class="monitoring-badge" :class="{ muted: !task.enabled }">
+              {{ task.enabled ? labels.enabled : labels.disabled }}
+            </span>
+            <div class="monitoring-actions">
+              <button type="button" class="btn monitoring-icon" :aria-label="trans.edit" :title="trans.edit"
+                :disabled="mutating || !!drag" aria-haspopup="dialog" @click="startEdit(task)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l-1 4 4-1L21 9a2.8 2.8 0 0 0-4-4z" /></svg>
+              </button>
+              <button type="button" class="btn monitoring-icon monitoring-remove" :aria-label="trans.delete"
+                :title="trans.delete" :disabled="mutating || !!drag" @click="remove(task)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v5m4-5v5M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
+              </button>
+              <button type="button" class="btn monitoring-icon monitoring-chevron"
+                :aria-label="(expandedId === task.id ? labels.closeHistory : labels.history) + ': ' + task.name"
+                :aria-expanded="expandedId === task.id" :aria-controls="expandedId === task.id ? 'node-history-' + task.id : undefined"
+                @click="toggleHistory(task)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
             </div>
           </div>
-          <MonitorHistory v-if="historyNodeId" :key="task.id + ':' + task.revision + ':' + historyNodeId" :fetch-history="loadHistory" />
-          <p v-else class="text-secondary">{{ labels.noAssigned }}</p>
-        </section>
-      </li>
+
+          <section v-if="expandedId === task.id" v-show="!lifted(task.id)" :id="'node-history-' + task.id"
+            class="monitoring-details" :aria-label="labels.history">
+            <div class="monitoring-detail-toolbar">
+              <label class="monitoring-node">
+                <span>{{ labels.node }}</span>
+                <select v-model="historyNodeId" class="form-select" :aria-label="labels.node" :disabled="!expandedRows.length">
+                  <option v-for="row in expandedRows" :key="row.id" :value="row.id">{{ row.name }}</option>
+                </select>
+              </label>
+              <div v-if="selectedRow" class="monitoring-latest">
+                <span :class="resultClasses[selectedRow.state]">{{ labels[selectedRow.state] }}</span>
+                <span v-if="selectedRow.result?.latency_ms != null"><b>{{ selectedRow.result.latency_ms }} ms</b></span>
+                <span v-if="selectedRow.result?.checked_at">{{ labels.checked }} {{ checkedTime(selectedRow.result.checked_at) }}</span>
+              </div>
+            </div>
+            <MonitorHistory v-if="historyNodeId" :key="task.id + ':' + task.revision + ':' + historyNodeId" :fetch-history="loadHistory" />
+            <p v-else class="text-secondary">{{ labels.noAssigned }}</p>
+          </section>
+        </li>
+      </template>
+      <li v-if="drag?.started && drag.slot === tasks.length - 1" class="monitoring-drop-slot"
+        :style="slotStyle" aria-hidden="true"><span>{{ labels.dropHere }}</span></li>
     </ul>
 
     <dialog ref="editor" class="modal-dialog monitoring-editor" aria-labelledby="monitoring-editor-title"
@@ -154,7 +163,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import MonitorHistory from '../../../components/MonitorHistory.vue'
 import { currentLang } from '../../../utils/i18n.js'
-import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, moveMonitorTask, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
+import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, moveMonitorTask, monitorDropSlot, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -182,8 +191,27 @@ const historyNodeId = ref('')
 const taskList = ref(null)
 const drag = ref(null)
 const canReorder = computed(() => !loading.value && !mutating.value && !form.value && tasks.value.length > 1)
+const LONG_PRESS_MS = 260
+const HOLD_TOLERANCE = 9
+let pressTimer = null
 let pointerFrame = null
-let lastPointer = null
+
+const lifted = id => drag.value?.started && drag.value.from === id
+const slotBefore = index => {
+  const current = drag.value
+  return current?.started && index !== current.origin && current.slot === index - Number(index > current.origin)
+}
+const slotStyle = computed(() => ({ height: drag.value?.height + 'px' }))
+const liftedStyle = computed(() => {
+  const current = drag.value
+  if (!current?.started) return undefined
+  return {
+    left: current.left + 'px',
+    top: current.y - current.offset + 'px',
+    width: current.width + 'px',
+    height: current.height + 'px'
+  }
+})
 let editorLauncher
 let ticker
 let disposed = false
@@ -244,67 +272,103 @@ async function loadTasks() {
   }
 }
 
-function dragRowClass(id) {
-  const current = drag.value
-  if (!current?.started) return {}
-  const from = tasks.value.findIndex(task => task.id === current.from)
-  const to = tasks.value.findIndex(task => task.id === current.to)
-  return {
-    'monitoring-dragging': id === current.from,
-    'monitoring-insert-before': id === current.to && to < from,
-    'monitoring-insert-after': id === current.to && to > from
-  }
-}
-
 function startDrag(id, event) {
   if (!canReorder.value || drag.value || !event.isPrimary || event.button !== 0) return
-  event.currentTarget.setPointerCapture(event.pointerId)
-  drag.value = { pointer: event.pointerId, from: id, to: id, y: event.clientY, started: false }
-}
-
-function updateDragTarget(x, y) {
-  const row = document.elementFromPoint(x, y)?.closest('[data-monitor-task]')
-  if (row && taskList.value?.contains(row)) drag.value.to = row.dataset.monitorTask
-}
-
-function dragScroll() {
-  pointerFrame = null
-  if (!drag.value?.started || !lastPointer) return
-  const { x, y } = lastPointer
-  const edge = 64
-  const velocity = y < edge ? -Math.min(24, (edge-y)/3) :
-    y > window.innerHeight - edge ? Math.min(24, (y-window.innerHeight+edge)/3) : 0
-  if (velocity) {
-    window.scrollBy({ top: velocity, behavior: 'instant' })
-    updateDragTarget(x, y)
+  const origin = tasks.value.findIndex(task => task.id === id)
+  const handle = event.currentTarget
+  const row = handle.closest('.monitoring-row')
+  if (origin < 0 || !row) return
+  handle.setPointerCapture(event.pointerId)
+  drag.value = {
+    pointer: event.pointerId, from: id, origin, slot: origin, row, handle,
+    x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY,
+    started: false, inside: true
   }
-  pointerFrame = requestAnimationFrame(dragScroll)
+  pressTimer = setTimeout(() => {
+    pressTimer = null
+    const current = drag.value
+    if (!current || !canReorder.value) return cancelDrag()
+    const rect = current.row.getBoundingClientRect()
+    if (!rect.height) return cancelDrag()
+    Object.assign(current, {
+      started: true, offset: current.y - rect.top, left: rect.left,
+      width: rect.width, height: rect.height
+    })
+  }, LONG_PRESS_MS)
+}
+
+function updateDropSlot(current) {
+  const list = taskList.value
+  if (!list) return
+  const bounds = list.getBoundingClientRect()
+  current.inside = current.x >= bounds.left - 28 && current.x <= bounds.right + 28 &&
+    current.y >= bounds.top - 24 && current.y <= bounds.bottom + 24
+  if (!current.inside) return
+  const rows = Array.from(list.querySelectorAll(':scope > [data-monitor-task] > .monitoring-row'))
+    .filter(row => row !== current.row)
+  const midpoints = rows.map(row => {
+    const range = row.getBoundingClientRect()
+    return range.top + range.height / 2
+  })
+  current.slot = monitorDropSlot(midpoints, current.y)
+}
+
+function dragFrame() {
+  pointerFrame = null
+  const current = drag.value
+  if (!current?.started) return
+  const edge = 62
+  const velocity = current.y < edge ? -Math.min(22, (edge - current.y) / 3) :
+    current.y > window.innerHeight - edge ? Math.min(22, (current.y - window.innerHeight + edge) / 3) : 0
+  const before = window.scrollY
+  if (velocity) window.scrollBy({ top: velocity, behavior: 'instant' })
+  updateDropSlot(current)
+  if (before !== window.scrollY) queueDragFrame()
+}
+
+function queueDragFrame() {
+  if (pointerFrame === null) pointerFrame = requestAnimationFrame(dragFrame)
 }
 
 function moveDrag(event) {
-  if (drag.value?.pointer !== event.pointerId) return
-  if (!drag.value.started && Math.abs(event.clientY - drag.value.y) < 5) return
-  drag.value.started = true
-  lastPointer = { x: event.clientX, y: event.clientY }
-  updateDragTarget(lastPointer.x, lastPointer.y)
-  if (pointerFrame === null) pointerFrame = requestAnimationFrame(dragScroll)
+  const current = drag.value
+  if (current?.pointer !== event.pointerId) return
+  current.x = event.clientX
+  current.y = event.clientY
+  if (!current.started) {
+    if (Math.hypot(current.x - current.startX, current.y - current.startY) > HOLD_TOLERANCE) cancelDrag()
+    return
+  }
+  queueDragFrame()
 }
 
 function cancelDrag(event) {
-  if (event && drag.value?.pointer !== event.pointerId) return
+  const current = drag.value
+  if (!current || (event?.pointerId != null && current.pointer !== event.pointerId)) return
+  if (pressTimer !== null) clearTimeout(pressTimer)
   if (pointerFrame !== null) cancelAnimationFrame(pointerFrame)
+  pressTimer = null
   pointerFrame = null
-  lastPointer = null
   drag.value = null
+  if (current.handle.hasPointerCapture(current.pointer)) current.handle.releasePointerCapture(current.pointer)
 }
 
 function endDrag(event) {
   const current = drag.value
   if (current?.pointer !== event.pointerId) return
-  if (current.started) updateDragTarget(event.clientX, event.clientY)
-  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-monitor-task]')
+  current.x = event.clientX
+  current.y = event.clientY
+  if (current.started) updateDropSlot(current)
+  const target = current.started && current.inside ? tasks.value[current.slot] : null
   cancelDrag()
-  if (current.started && row && taskList.value?.contains(row)) void persistOrder(current.from, current.to)
+  if (target) void persistOrder(current.from, target.id)
+}
+
+function escapeDrag(event) {
+  if (event.key === 'Escape' && drag.value) {
+    event.preventDefault()
+    cancelDrag()
+  }
 }
 
 function reorderFromKeyboard(id, event) {
@@ -428,12 +492,18 @@ async function remove(task) {
 
 defineExpose({ loadTasks })
 onMounted(() => {
+  window.addEventListener('keydown', escapeDrag)
+  window.addEventListener('blur', cancelDrag)
+  window.addEventListener('resize', cancelDrag)
   ticker = setInterval(() => { localTime.value = Date.now() }, 60_000)
   loadTasks()
 })
 onBeforeUnmount(() => {
   disposed = true
   cancelDrag()
+  window.removeEventListener('keydown', escapeDrag)
+  window.removeEventListener('blur', cancelDrag)
+  window.removeEventListener('resize', cancelDrag)
   clearInterval(ticker)
 })
 </script>
@@ -461,24 +531,38 @@ onBeforeUnmount(() => {
 .monitoring-list > li { position: relative; }
 .monitoring-list.is-reordering { user-select: none; cursor: grabbing; }
 .monitoring-list.is-reordering :deep(*) { cursor: grabbing; }
-.monitoring-list .monitoring-dragging .monitoring-row { opacity: .55; }
-.monitoring-insert-before::before, .monitoring-insert-after::after {
-  content: ""; position: absolute; z-index: 1; pointer-events: none;
-  inset-inline: 4px; height: 2px; border-radius: 2px; background: var(--nz-primary);
+.monitoring-list > .monitoring-sort-source { border-top: 0; margin: 0; }
+.monitoring-list .monitoring-row-lifted {
+  position: fixed; z-index: 100; box-sizing: border-box; pointer-events: none;
+  border: 1px solid var(--nz-border); border-radius: 9px; opacity: .76;
+  background: light-dark(#fff, #202020);
+  box-shadow: 0 7px 24px rgb(0 0 0 / 23%);
+  transform: translateX(5px) scale(.976);
 }
-.monitoring-insert-before::before { top: -1px; }
-.monitoring-insert-after::after { bottom: -1px; }
+.monitoring-list > .monitoring-drop-slot {
+  display: grid; place-items: center; box-sizing: border-box; margin: 0 3px;
+  border: 1px dashed var(--nz-primary); border-radius: 7px;
+  background: color-mix(in srgb, var(--nz-primary) 7%, transparent);
+  color: var(--nz-muted-fg); font-size: .77rem;
+}
+.monitoring-drop-slot > span {
+  position: absolute; z-index: 101; left: 50%; bottom: -8px; transform: translateX(-50%);
+  border: 1px solid var(--nz-primary); border-radius: 12px; padding: 0 8px;
+  background: var(--nz-primary); color: var(--nz-primary-fg);
+  line-height: 1.3; white-space: nowrap; pointer-events: none;
+}
+.monitoring-list.is-drop-outside .monitoring-drop-slot { opacity: .35; }
 .monitoring-drag {
   display: inline-grid; place-items: center; width: 28px; height: 32px;
   border: 0; border-radius: 5px; background: transparent; color: var(--nz-muted-fg);
-  cursor: grab; touch-action: none; padding: 0;
+  cursor: grab; touch-action: none; -webkit-touch-callout: none; user-select: none; padding: 0;
 }
 .monitoring-drag:hover, .monitoring-drag:focus-visible { background: var(--nz-muted); color: var(--nz-fg); }
 .monitoring-drag:focus-visible { outline: 2px solid var(--nz-primary); outline-offset: 1px; }
 .monitoring-drag[aria-disabled='true'] { opacity: .45; cursor: default; }
 .monitoring-drag svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; pointer-events: none; }
 .monitoring-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.monitoring-list li + li { border-top: 1px solid var(--nz-border); }
+.monitoring-list > [data-monitor-task] + [data-monitor-task]:not(.monitoring-sort-source) { border-top: 1px solid var(--nz-border); }
 .monitoring-row {
   display: grid; align-items: center; gap: 8px 14px;
   grid-template-columns: auto minmax(0, 1fr) 60px max-content max-content;

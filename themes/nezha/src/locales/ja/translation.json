@@ -1,4 +1,10 @@
 {
+	"publicNotice": {
+		"title": "お知らせ",
+		"unread": "未読のお知らせがあります",
+		"empty": "期限が近いノードはありません。",
+		"expiry": "{{date}} に期限切れ"
+	},
 	"overview": "概要",
 	"nezha": "ナタモニタリング",
 	"dashboard": "ダッシュボード",

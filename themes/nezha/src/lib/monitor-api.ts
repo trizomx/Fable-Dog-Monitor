@@ -15,7 +15,7 @@ export const verificationExpired = "monitor:verification-expired";
 
 export const accessExpired = "monitor:access-expired";
 export type SiteConfig = {
-	features?: { monitor_latency?: boolean };
+	features?: { monitor_latency?: boolean; fable_public_notices?: unknown };
 	/** Local identity generation; never sent to the Worker. */
 	historySession?: number;
 	plugins?: {

@@ -128,7 +128,11 @@ func offlineDestination(cfg Config) (string, string, error) {
 	u.Path = strings.TrimRight(u.Path, "/") + "/history"
 	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
 	address := u.String()
-	key := fmt.Sprintf("%x", sha256.Sum256([]byte(address+"\x00"+cfg.ServerID)))
+	scopeURL := address
+	if cfg.EndpointMigrationID != "" && cfg.EndpointMigrationTarget == cfg.WorkerURL && canonicalReportEndpoint(cfg.EndpointHistoryScope) != "" {
+		scopeURL = strings.TrimRight(cfg.EndpointHistoryScope, "/") + "/history"
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(scopeURL+"\x00"+cfg.ServerID)))
 	return address, key, nil
 }
 

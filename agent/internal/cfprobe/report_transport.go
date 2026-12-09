@@ -197,7 +197,7 @@ func (r *reportTransport) resetReportInterval() {
 }
 
 func (r *reportTransport) start(ctx context.Context) bool {
-	if r == nil || r.wsURL == "" {
+	if r == nil || r.url() == "" {
 		return false
 	}
 	r.mu.Lock()
@@ -255,7 +255,7 @@ func (r *reportTransport) isStopped() bool {
 }
 
 func (r *reportTransport) run(ctx context.Context) {
-	if r == nil || r.wsURL == "" {
+	if r == nil || r.url() == "" {
 		return
 	}
 	defer func() {
@@ -278,7 +278,14 @@ func (r *reportTransport) run(ctx context.Context) {
 			return
 		}
 		r.clearRestartRequest()
-		conn, headers, started, received, err := r.dial(ctx)
+		endpoint := r.url()
+		conn, headers, started, received, err := r.dialEndpoint(ctx, endpoint)
+		if endpoint != r.url() {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			continue
+		}
 		if err != nil {
 			if handshakeErr := (*wsHandshakeError)(nil); errors.As(err, &handshakeErr) {
 				if reason, ok := wssScheduleInactiveFromHandshake(handshakeErr); ok {
@@ -314,11 +321,14 @@ func (r *reportTransport) run(ctx context.Context) {
 			}
 			return
 		}
-		if !r.setConnIfActive(ctx, conn) {
+		if !r.setEndpointConnIfActive(ctx, conn, endpoint) {
 			_ = conn.Close()
+			if endpoint != r.url() {
+				continue
+			}
 			return
 		}
-		r.agent.log.info("WSS connected url=%s protocol=%s ts=%d", r.wsURL, hello.Protocol, hello.TS)
+		r.agent.log.info("WSS connected url=%s protocol=%s ts=%d", endpoint, hello.Protocol, hello.TS)
 		// 握手与 hello 都通过说明凭证和协议正常，直接解除上报熔断：
 		// 否则暂停期内收不到 ack，计数无从清零，退避会一直停在最高档。
 		r.agent.noteReportSuccess()
@@ -326,6 +336,9 @@ func (r *reportTransport) run(ctx context.Context) {
 		err = r.readLoop(ctx, conn)
 		r.clearConn(conn)
 		_ = conn.Close()
+		if endpoint != r.url() {
+			continue
+		}
 		if r.handleConnectionError(ctx, err, &backoff) {
 			continue
 		}
@@ -362,11 +375,14 @@ func (r *reportTransport) clearRestartRequest() {
 }
 
 func (r *reportTransport) dial(ctx context.Context) (*webSocketConn, http.Header, time.Time, time.Time, error) {
+	return r.dialEndpoint(ctx, r.url())
+}
+func (r *reportTransport) dialEndpoint(ctx context.Context, endpoint string) (*webSocketConn, http.Header, time.Time, time.Time, error) {
 	cfg := r.agent.configSnapshot()
 	configMD5 := firstNonEmpty(cfg.ConfigMD5, "none")
-	wsURL, err := reportWebSocketURLWithConfig(r.wsURL, configSchemaVersion, configMD5)
+	wsURL, err := reportWebSocketURLWithConfig(endpoint, configSchemaVersion, configMD5)
 	if err != nil {
-		wsURL = r.wsURL
+		wsURL = endpoint
 	}
 	headers := http.Header{}
 	headers.Set("Accept", "*/*")
@@ -638,7 +654,30 @@ func (r *reportTransport) url() string {
 	if r == nil {
 		return ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.wsURL
+}
+
+func (r *reportTransport) switchEndpoint(target string) {
+	ws, err := reportWebSocketURL(target)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	r.wsURL = ws
+	old := r.conn
+	r.conn = nil
+	r.pauseUntil = time.Time{}
+	r.pauseReason = ""
+	r.nextReportAfter = 0
+	r.lastConfigAt = time.Time{}
+	wake := r.wake
+	r.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	signalReportTransportWake(wake)
 }
 
 func (r *reportTransport) send(body []byte) bool {
@@ -701,12 +740,15 @@ func (r *reportTransport) currentConn() *webSocketConn {
 }
 
 func (r *reportTransport) setConnIfActive(ctx context.Context, conn *webSocketConn) bool {
+	return r.setEndpointConnIfActive(ctx, conn, r.url())
+}
+func (r *reportTransport) setEndpointConnIfActive(ctx context.Context, conn *webSocketConn, endpoint string) bool {
 	if r == nil || conn == nil || r.agent == nil || isContextDone(ctx) || !r.agent.usesWSS() {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped {
+	if r.stopped || r.wsURL != endpoint {
 		return false
 	}
 	r.conn = conn
