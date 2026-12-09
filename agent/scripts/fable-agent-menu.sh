@@ -3,6 +3,7 @@
 set -euo pipefail
 readonly VERSION=__FABLE_AGENT_RELEASE_VERSION__
 readonly SCRIPT_VERSION='__FABLE_AGENT_SCRIPT_VERSION__'
+readonly FABLE_PAIRED_UPGRADE=1
 readonly RELEASES="https://github.com/trizomx/Fable-Dog-Monitor/releases/download"
 readonly CHANNEL="https://raw.githubusercontent.com/trizomx/Fable-Dog-Monitor/main/agent/updates/stable.txt"
 readonly SCRIPT_PATH=/usr/local/bin/fable-dog-agent.sh
@@ -34,6 +35,7 @@ legacy_rollback=0
 legacy_was_active=0
 legacy_was_enabled=0
 new_rollback=0
+manager_rollback=0
 new_was_active=0
 new_was_enabled=0
 trap finish EXIT
@@ -121,7 +123,20 @@ legacy_present(){
 rollback_step(){
   "$@" || printf '回滚步骤失败：%s\n' "$*" >&2
 }
+restore_paired_manager(){
+  if [[ ! -f "$tmp/previous-manager" ]]; then
+    rm -f -- "$SCRIPT_PATH"
+  else
+    local backup
+    backup=$(mktemp "${SCRIPT_PATH}.rollback.XXXXXX") || return
+    if ! cp -p -- "$tmp/previous-manager" "$backup" || ! mv -fT -- "$backup" "$SCRIPT_PATH"; then
+      rm -f -- "$backup"
+      return 1
+    fi
+  fi
+}
 rollback(){
+  if ((manager_rollback)); then rollback_step restore_paired_manager; fi
   if ((new_rollback)); then
     if [[ -f "$service_file" ]]; then
       rollback_step service_disable
@@ -329,18 +344,60 @@ replace_script(){
   mv -fT -- "$script_tmp" "$SCRIPT_PATH"
   script_tmp=''
 }
-persist_installed_script(){
-  local current
+prepare_paired_manager(){
+  paired_manager_version=$(read_index_key script_version) || die '索引缺少配套脚本版本，未更新。'
+  local tag sum current='' current_sum=''
+  tag=$(read_index_key script_tag) || die '索引缺少配套脚本标签，未更新。'
+  sum=$(read_index_key script_sha256) || die '索引缺少配套脚本校验值，未更新。'
+  [[ "$sum" =~ ^[0-9a-f]{64}$ && ( "$tag" == "agent-v$paired_manager_version" || "$tag" == "agent-script-v$paired_manager_version" ) ]] &&
+    valid_script_version "$paired_manager_version" &&
+    [[ "$paired_manager_version" == "$1" || "$paired_manager_version" == "$1".* ]] ||
+    die '官方索引的 Agent 与管理脚本版本不匹配，未更新。'
   if is_present "$SCRIPT_PATH"; then
-    current=$(read_script_version "$SCRIPT_PATH") || die '发现无法识别的同名脚本，未替换。'
-    valid_script_version "$current" || die '发现无法识别的同名脚本，未替换。'
-    if version_at_least "$current" "$SCRIPT_VERSION"; then return 0; fi
+    current=$(read_script_version "$SCRIPT_PATH") || die '发现无法识别的同名脚本，未更新。'
+    valid_script_version "$current" && version_at_least "$paired_manager_version" "$current" ||
+      die '配套管理脚本比本机版本旧或不兼容，未更新。'
+    current_sum=$(sha256sum -- "$SCRIPT_PATH")
   fi
-  replace_script "$SELF" "$SCRIPT_VERSION"
+  if [[ "$current" == "$paired_manager_version" && "${current_sum%% *}" == "$sum" ]]; then
+    paired_manager_path="$SCRIPT_PATH"
+  else
+    paired_manager_path="$tmp/paired-manager"
+    download_file "$RELEASES/$tag/fable-dog-agent.sh" "$paired_manager_path" 65536 45
+    check_file_digest "$sum" "$paired_manager_path"
+  fi
+  [[ $(read_script_version "$paired_manager_path") == "$paired_manager_version" ]] &&
+    grep -Fxq -- "readonly VERSION=$1" "$paired_manager_path" &&
+    grep -Fxq -- 'readonly FABLE_PAIRED_UPGRADE=1' "$paired_manager_path" &&
+    bash -n "$paired_manager_path" ||
+    die '已校验的脚本不支持此 Agent 的配套升级，未更换文件。'
+}
+apply_paired_manager(){
+  [[ "$paired_manager_path" != "$SCRIPT_PATH" ]] || return 0
+  use_tmp
+  if is_present "$SCRIPT_PATH"; then cp -p -- "$SCRIPT_PATH" "$tmp/previous-manager"; fi
+  manager_rollback=1
+  replace_script "$paired_manager_path" "$paired_manager_version"
+}
+prepare_install_manager(){
+  paired_manager_path=$SELF
+  paired_manager_version=$SCRIPT_VERSION
+  if is_present "$SCRIPT_PATH"; then
+    local current
+    current=$(read_script_version "$SCRIPT_PATH") || die '发现无法识别的同名脚本，未更新。'
+    valid_script_version "$current" || die '发现无法识别的同名脚本，未更新。'
+    if version_at_least "$current" "$SCRIPT_VERSION"; then
+      grep -Fxq -- "readonly VERSION=$1" "$SCRIPT_PATH" &&
+        grep -Fxq -- 'readonly FABLE_PAIRED_UPGRADE=1' "$SCRIPT_PATH" ||
+        die '已有管理脚本对应不同版本，请改用最新安装命令。'
+      paired_manager_path=$SCRIPT_PATH
+      paired_manager_version=$current
+    fi
+  fi
 }
 update_script(){
   root_lock
-  local current target tag sum
+  local current target tag sum installed
   current=$(read_script_version "$SCRIPT_PATH") || die '未找到已安装管理脚本，请先运行安装。'
   valid_script_version "$current" || die '现有管理脚本版本无效，未替换。'
   printf '当前脚本：%s\n' "$current"
@@ -349,6 +406,9 @@ update_script(){
   tag=$(read_index_key script_tag) || die '更新索引缺少脚本标签。'
   sum=$(read_index_key script_sha256) || die '更新索引缺少脚本校验值。'
   valid_script_version "$target" || die '目标脚本版本无效。'
+  installed=$(legacy_or_installed_version) || exit 1
+  [[ -n "$installed" && ( "$target" == "$installed" || "$target" == "$installed".* ) ]] ||
+    die '目标脚本对应不同的 Agent；请用 update-agent 一起更新。'
   [[ "$tag" == "agent-v$target" || "$tag" == "agent-script-v$target" ]] || die '目标脚本标签无效。'
   [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die '目标脚本校验值无效。'
   printf '目标脚本：%s\n' "$target"
@@ -356,6 +416,9 @@ update_script(){
   version_at_least "$target" "$current" || die '目标脚本版本更旧，未降级。'
   download_file "$RELEASES/$tag/fable-dog-agent.sh" "$tmp/new-script" 65536 45
   check_file_digest "$sum" "$tmp/new-script"
+  grep -Fxq -- "readonly VERSION=$installed" "$tmp/new-script" &&
+    grep -Fxq -- 'readonly FABLE_PAIRED_UPGRADE=1' "$tmp/new-script" ||
+    die '管理脚本与当前 Agent 不匹配，未替换。'
   replace_script "$tmp/new-script" "$target"
   echo '管理脚本已更新，重新运行 fable-dog-agent.sh 即可使用新版。Agent 未改动。'
 }
@@ -415,8 +478,17 @@ write_panel_outcome(){
     return 1
   fi
 }
+set_panel_permission(){
+  if [[ "$1" == off ]]; then rm -f -- "$PANEL_OPT_IN"; return; fi
+  local file
+  file=$(mktemp "$STATE/.panel-upgrade-enabled.XXXXXX") || return
+  if ! chmod 0600 "$file" || ! mv -fT -- "$file" "$PANEL_OPT_IN"; then
+    rm -f -- "$file"
+    return 1
+  fi
+}
 allow_panel_upgrade(){
-  local enabled=$1 installed file
+  local enabled=$1 installed
   root_lock
   if [[ "$enabled" == off ]]; then
     rm -f -- "$PANEL_OPT_IN"
@@ -433,9 +505,7 @@ allow_panel_upgrade(){
   else
     [[ -r /etc/alpine-release ]] || die '面板更新仅支持 Linux systemd 或 Alpine OpenRC。'
   fi
-  file=$(mktemp "$STATE/.panel-upgrade-enabled.XXXXXX")
-  chmod 0600 "$file"
-  mv -fT -- "$file" "$PANEL_OPT_IN"
+  set_panel_permission on
   echo '已允许面板手动触发单次 Agent 更新。不会定时或自动升级。'
 }
 panel_apply_upgrade(){
@@ -451,7 +521,7 @@ panel_apply_upgrade(){
 }
 install_or_update(){
   local op=$1; shift
-  local addr='' node_id='' secret='' mode=auto name='' ua='' ping='' noninteractive=0
+  local addr='' node_id='' secret='' mode=auto name='' ua='' ping='' noninteractive=0 permission=''
   while [[ $# != 0 ]]; do
     noninteractive=1
     case "$1" in
@@ -459,6 +529,8 @@ install_or_update(){
       --server-id=*) node_id="${1#*=}";;
       --secret=*) secret="${1#*=}";;
       --offline-history=*) mode="${1#*=}";;
+      --panel-upgrade=on|--panel-upgrade=off) permission="${1#*=}";;
+      --panel-upgrade=*) die '面板更新权限只能是 on 或 off。';;
       --name=*) name="${1#*=}";;
       --user-agent=*) ua="${1#*=}";;
       --ping-source=*) ping="${1#*=}";;
@@ -478,6 +550,13 @@ install_or_update(){
       service_active || die '面板更新要求官方 Fable Dog Agent 服务正在运行。'
   fi
   local installed_node
+  # A missing config alone must not change permissions of a broken or
+  # previously installed service. Migrations and reinstalls preserve them.
+  if [[ "$op" == install && -z "$permission" ]] &&
+    ! is_present "$CONFIG" && ! is_present "$service_file" && ! is_present "$legacy_file" &&
+    ! is_present "$BINARY" && ! is_present "$LEGACY_BINARY"; then
+    permission=on
+  fi
   if [[ -s "$CONFIG" ]]; then
     if ((noninteractive)); then
       validate_config_input
@@ -509,7 +588,10 @@ install_or_update(){
     enable_new=$legacy_was_enabled
   fi
   validate_current_service
-  local installed target=$VERSION tag sum='' arch
+  # Apply an explicit local denial before the service can be restarted; this
+  # remains in force even when the requested installation later fails.
+  if [[ "$permission" == off ]]; then set_panel_permission off; fi
+  local installed target=$VERSION tag sum='' arch paired_manager_version='' paired_manager_path=''
   tag="agent-v$target"
   if [[ "$op" == update ]]; then
     installed=$(legacy_or_installed_version) || exit 1
@@ -526,7 +608,18 @@ install_or_update(){
     if [[ -n "$panel_id" && ( "$installed" != "$panel_source" || "$target" != "$panel_target" ) ]]; then
       die '运行版本或官方索引与面板任务不一致，无更改。'
     fi
-    if [[ "$installed" == "$target" ]]; then echo 'Agent 已是目标版本，无需更新。'; return; fi
+    version_guard "$target"
+    prepare_paired_manager "$target"
+    if [[ "$installed" == "$target" ]]; then
+      if [[ "$paired_manager_path" == "$SCRIPT_PATH" ]]; then
+        echo 'Agent 和管理脚本均已是目标版本，无需更新。'
+      else
+        apply_paired_manager
+        manager_rollback=0
+        echo 'Agent 已是目标版本，仅补齐配套管理脚本。没有重启 Agent。'
+      fi
+      return
+    fi
     if ((!migrating)); then
       start_new=0; enable_new=0
       if service_active; then start_new=1; fi
@@ -534,10 +627,13 @@ install_or_update(){
     fi
   fi
   version_guard "$target"
+  if [[ "$op" == install ]]; then prepare_install_manager "$target"; fi
   # Rerunning the generated command also installs the manager without an
   # unnecessary restart when this exact binary and service are already present.
   if [[ "$op" == install && -f "$service_file" && $(legacy_or_installed_version) == "$target" ]]; then
-    persist_installed_script
+    apply_paired_manager
+    if [[ "$permission" == on ]]; then set_panel_permission on; fi
+    manager_rollback=0
     echo 'Agent 已安装。可以运行 fable-dog-agent.sh 管理。'
     return
   fi
@@ -563,6 +659,7 @@ install_or_update(){
     if ((legacy_was_enabled)); then service_disable "$LEGACY_SERVICE"; fi
   fi
   new_rollback=1
+  apply_paired_manager
   install -m 0755 "$tmp/agent" "$BINARY.new"
   mv -f -- "$BINARY.new" "$BINARY"
   write_service_file
@@ -577,13 +674,14 @@ install_or_update(){
     rm -f -- "$legacy_file" "$LEGACY_BINARY"
     service_reload
   fi
-  if [[ "$op" == install ]]; then persist_installed_script; fi
+  if [[ "$op" == install && "$permission" == on ]]; then set_panel_permission on; fi
   new_rollback=0
   legacy_rollback=0
+  manager_rollback=0
   if [[ "$op" == update ]]; then
-    echo 'Agent 已更新。管理脚本、节点配置和历史均未改动。'
+    echo 'Agent 和配套管理脚本已更新。节点配置和历史未改动。'
   else
-    echo '安装成功。运行 fable-dog-agent.sh 即可管理；自动更新未开启。'
+    echo '安装成功。运行 fable-dog-agent.sh 即可管理；不会定时更新。'
   fi
 }
 
@@ -614,8 +712,9 @@ usage(){
           [--name=名称] [--user-agent=UA] [--ping-source=IP] [--offline-history=auto|on|off]
   支持 Linux amd64/arm64：systemd 或 Alpine/OpenRC。Alpine 如缺依赖，先执行：
     apk add --no-cache bash ca-certificates curl coreutils flock
-  安装成功会保留 /usr/local/bin/fable-dog-agent.sh。脚本与 Agent 分别手动更新。
-  allow-panel-upgrade on|off：允许或禁止面板手动触发单次更新，默认关闭。
+  安装成功会保留 /usr/local/bin/fable-dog-agent.sh。更新 Agent 时会同时切换配套管理脚本；也可单独更新兼容脚本。
+  install --panel-upgrade=off：新装默认允许面板手动更新，可用此参数禁止。
+  allow-panel-upgrade on|off：在本机更改权限，不影响定时更新（不会启用）。
   卸载 Agent 保留配置、SQLite 历史和管理脚本。
 HELP
 }

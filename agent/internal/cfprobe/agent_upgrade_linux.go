@@ -107,7 +107,8 @@ func officialAgentUpgradeAllowed() bool {
 		return false
 	}
 	script, err := readAgentUpgradeLocalFile(agentUpgradeManager, 0022, 65536)
-	if err != nil || !agentUpgradeManagerVersionRE.Match(script) {
+	if err != nil || !agentUpgradeManagerVersionRE.Match(script) ||
+		!strings.Contains("\n"+string(script)+"\n", "\nreadonly FABLE_PAIRED_UPGRADE=1\n") {
 		return false
 	}
 	return isOfficialAgentUpgradeProcess() && agentUpgradeLinuxService() != ""

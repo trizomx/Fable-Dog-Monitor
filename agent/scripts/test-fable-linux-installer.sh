@@ -5,8 +5,11 @@ assets=$(realpath -- "${1:?pass the generated release directory}")
 old_assets=$(realpath -- "${2:?pass the pinned 1.1.5c test assets}")
 version=$(jq -er '.version' "$assets/agent-index.json")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[e-z]$ ]]
-grep -qxF "script_version=$version" "$assets/agent-channel.txt"
-script_next="$version.1"
+script_current=$(sed -n 's/^script_version=//p' "$assets/agent-channel.txt")
+[[ "$script_current" == "$version" || "$script_current" =~ ^${version//./[.]}[.][0-9]+$ ]]
+script_revision=0
+if [[ "$script_current" != "$version" ]]; then script_revision=${script_current#"$version".}; fi
+script_next="$version.$((10#$script_revision + 1))"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture"/{mocks,run/systemd/system,run/lock,bin,units,active,enabled}
@@ -74,7 +77,7 @@ if [[ "$file" == stable.txt ]]; then
   exit 0
 fi
 if [[ "$url" == */agent-v1.1.5c/* ]]; then dir=$OLD_ASSETS
-elif [[ "$url" == */agent-script-v*/* ]]; then dir=$MOCK_SCRIPT_ASSETS
+elif [[ "$url" == */agent-script-v*/* ]]; then dir=${MOCK_SCRIPT_ASSETS:-$ASSETS}
 elif [[ -n "${MOCK_REMOTE_VERSION:-}" && "$url" == */agent-v"$MOCK_REMOTE_VERSION"/* ]]; then dir=$MOCK_REMOTE_ASSETS
 else dir=$ASSETS
 fi
@@ -99,6 +102,11 @@ rewrite(){
 }
 rewrite "$assets/fable-dog-agent.sh" "$fixture/new"
 rewrite "$old_assets/install-fable-agent.sh" "$fixture/old"
+mkdir "$fixture/paired-base"
+cp "$fixture/new" "$fixture/paired-base/fable-dog-agent.sh"
+base_script_sum=$(sha256sum "$fixture/paired-base/fable-dog-agent.sh")
+sed -e "s/^script_tag=.*/script_tag=agent-script-v$script_current/"   -e "s/^script_sha256=.*/script_sha256=${base_script_sum%% *}/" "$assets/agent-channel.txt" > "$fixture/paired-base-channel"
+export MOCK_CHANNEL="$fixture/paired-base-channel" MOCK_SCRIPT_ASSETS="$fixture/paired-base"
 install_fixture(){
   local script=$1; shift
   bash "$fixture/$script" install --url=https://monitor.example/update \
@@ -115,6 +123,7 @@ old_unit="$fixture/units/$old_service"
 
 if MOCK_ARCH=armv7l install_fixture new; then exit 1; fi
 test ! -e "$fixture/state/agent.conf"
+if install_fixture new --panel-upgrade=invalid; then exit 1; fi
 if MOCK_CORRUPT_BINARY=1 install_fixture new; then exit 1; fi
 test ! -e "$new_exe"
 install_fixture new
@@ -125,11 +134,21 @@ grep -Fx 'AUTO_UPDATE="0"' "$fixture/state/agent.conf"
 grep -Fx 'UA="cfsm test(+)"' "$fixture/state/agent.conf"
 test "$(stat -c '%a' "$fixture/state/agent.conf")" = 600
 test ! -e "$fixture/state/offline-history.sqlite"
+if grep -Fxq "readonly FABLE_PAIRED_UPGRADE=1" "$fixture/new"; then
+  test "$(stat -c '%a' "$fixture/state/panel-upgrade.enabled")" = 600
+fi
 test -x "$manager"
 old_manager_sha=$(sha256sum "$manager")
 ops_before=$(wc -l < "$fixture/systemctl.log")
 install_fixture new
 test "$(sha256sum "$manager")" = "$old_manager_sha"
+test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
+
+# Local denial remains in place even on a repeated install without parameters.
+install_fixture new --panel-upgrade=off
+test ! -e "$fixture/state/panel-upgrade.enabled"
+install_fixture new
+test ! -e "$fixture/state/panel-upgrade.enabled"
 test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
 
 # Agent and script no-op results expose current/target without restarting.
@@ -153,6 +172,8 @@ grep -Fx "readonly SCRIPT_VERSION='$script_next'" "$manager"
 test "$(sha256sum "$new_exe")" = "$agent_sha"
 test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
 
+# Keep later fixtures on their frozen source pair after testing script-only updates.
+install -m 0755 "$fixture/new" "$manager"
 if install_fixture new --server-id=bb04f54f-ded2-45bc-a400-d96a983ad995; then exit 1; fi
 bash "$fixture/new" update
 bash "$fixture/new" uninstall
@@ -213,7 +234,9 @@ printf '%s\n' 'Fable Dog Agent $next'
 MOCK
   sum=$(sha256sum "$MOCK_REMOTE_ASSETS/fable-dog-agent-linux-amd64")
   remote_channel="$fixture/remote-channel"
-  printf '%s\n' schema=1 "agent_version=$next" "agent_tag=agent-v$next" "agent_amd64_sha256=${sum%% *}" > "$remote_channel"
+  sed -e "s/^readonly VERSION=.*/readonly VERSION=$next/" -e "s/^readonly SCRIPT_VERSION=.*/readonly SCRIPT_VERSION='$next'/"     "$fixture/new" > "$MOCK_REMOTE_ASSETS/fable-dog-agent.sh"
+  remote_script_sum=$(sha256sum "$MOCK_REMOTE_ASSETS/fable-dog-agent.sh")
+  printf '%s\n' schema=1 "agent_version=$next" "agent_tag=agent-v$next" "agent_amd64_sha256=${sum%% *}"     "script_version=$next" "script_tag=agent-v$next" "script_sha256=${remote_script_sum%% *}" > "$remote_channel"
   exercise_panel(){
     bash "$manager" __panel-apply-upgrade "$job" "$version" "$1" "${2:-$deadline}" "${3:-$scope}"
   }
@@ -238,19 +261,34 @@ MOCK
   mv "$fixture/source-config" "$fixture/state/agent.conf"
   test "$( "$new_exe" version )" = "Fable Dog Agent $version"
   agent_sha=$(sha256sum "$new_exe")
-  script_sha=$(sha256sum "$manager")
+  baseline_manager="$(sha256sum "$manager")"
+  if MOCK_CHANNEL="$remote_channel" MOCK_BAD_SCRIPT=1 exercise_panel "$next"; then exit 1; fi
+  test "$(sha256sum "$manager")" = "$baseline_manager"
   if MOCK_CHANNEL="$remote_channel" MOCK_FAIL_VERSION="$next" exercise_panel "$next"; then exit 1; fi
+  test "$(sha256sum "$manager")" = "$baseline_manager"
   test "$(cat "$fixture/state/panel-upgrade-result")" = "$job failed"
   test "$(sha256sum "$new_exe")" = "$agent_sha"
   test -e "$fixture/active/$new_service"
   MOCK_CHANNEL="$remote_channel" exercise_panel "$next"
   test "$(cat "$fixture/state/panel-upgrade-result")" = "$job finished"
+  cmp "$manager" "$MOCK_REMOTE_ASSETS/fable-dog-agent.sh"
   test "$( "$new_exe" version )" = "Fable Dog Agent $next"
-  test "$(sha256sum "$manager")" = "$script_sha"
   test "$(sha256sum "$fixture/state/agent.conf" "$fixture/state/offline-history.sqlite")" = "$config_sha"
   bash "$manager" allow-panel-upgrade off
   test ! -e "$fixture/state/panel-upgrade.enabled"
   bash "$manager" uninstall
   test ! -e "$fixture/state/panel-upgrade-result"
   echo 'Verified panel opt-in/out, fixed exact match, expiry, live opt-out/rebind, source rollback, and verified one-time update.'
+fi
+
+# Fresh install explicitly denying permission never writes the opt-in marker.
+if grep -Fxq "readonly FABLE_PAIRED_UPGRADE=1" "$fixture/new"; then
+  rm -f "$fixture/state/agent.conf" "$manager"
+  install_fixture new --panel-upgrade=off
+  test ! -e "$fixture/state/panel-upgrade.enabled"
+  install_fixture new --panel-upgrade=on
+  test "$(stat -c '%a' "$fixture/state/panel-upgrade.enabled")" = 600
+  install_fixture new
+  test -e "$fixture/state/panel-upgrade.enabled"
+  bash "$manager" uninstall
 fi
