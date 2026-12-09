@@ -1,0 +1,8 @@
+schema=1
+script_version=1.1.5e
+script_tag=agent-v1.1.5e
+script_sha256=966998c548548cd83c5f7afa4c79abceab29cdde208b8bca070d1f566d79fd80
+agent_version=1.1.5e
+agent_tag=agent-v1.1.5e
+agent_amd64_sha256=8f9dcc433315a0baa6d7c5f951750d27b61501982723cc27d7d24ad4e6149f8c
+agent_arm64_sha256=80d320a1b30e8e95554674c657e237c337a383bfc5c29414f7569945eaebec6e

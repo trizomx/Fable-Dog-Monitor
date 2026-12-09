@@ -1,3 +1,5 @@
+import { fableAgentBootstrapResponse } from './handlers/fableAgentBootstrap.js';
+import { FABLE_AGENT_BOOTSTRAP_PATH } from './shared/fableAgentRelease.js';
 import { handleOfflineHistory } from './handlers/offlineHistory.js';
 import { initDatabase, pruneHistory, getMetricsHistory, clearHistory } from './database/schema.js';
 import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
@@ -193,6 +195,7 @@ export default {
     const url = new URL(request.url);
     const method = request.method;
     const path = url.pathname;
+    if (path === FABLE_AGENT_BOOTSTRAP_PATH) return fableAgentBootstrapResponse(request, url);
 
     const corsAllowedOrigins = getCorsAllowedOrigins(env);
     

@@ -328,14 +328,30 @@ test('uninstall-all hides the instance warning while the input is disabled', () 
   )
 })
 
-test('one-line Fable Dog Agent commands verify the exact complete script and safely pass positional arguments', (t) => {
+test('one-line same-origin command rejects partial responses and runs only a verified release', async (t) => {
   const fixture = mkdtempSync(resolve(tmpdir(), 'fable-install-cmd-'))
   t.after(() => rmSync(fixture, { recursive: true, force: true }))
   const capture = resolve(fixture, 'args')
-  const urlLog = resolve(fixture, 'url')
-  const downloaded = resolve(fixture, 'downloaded')
-  const generated = resolve(fixture, 'generated')
-  writeFileSync(generated, readSource('agent/scripts/fable-agent-menu.sh').replaceAll('__FABLE_AGENT_RELEASE_VERSION__', '1.1.5d'))
+  const urlLog = resolve(fixture, 'urls')
+  const fetched = resolve(fixture, 'files')
+  const official = resolve(fixture, 'official')
+  const wrapper = resolve(fixture, 'wrapper')
+  const initial = `${HOST}/agent/install`
+  const { default: worker } = await import('../src/index.js')
+  const response = await worker.fetch(new Request(initial), {}, {})
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('Content-Type'), /^text\/x-shellscript/)
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  assert.equal((await worker.fetch(new Request(initial, { method: 'POST' }), {}, {})).status, 405)
+  assert.equal((await worker.fetch(new Request(`${initial}?credential=fixture`), {}, {})).status, 400)
+  assert.equal((await worker.fetch(new Request(initial.replace('https:', 'http:')), {}, {})).status, 400)
+  assert.equal(await (await worker.fetch(new Request(initial, { method: 'HEAD' }), {}, {})).text(), '')
+  const bootstrap = await response.text()
+  assert.ok(bootstrap.trimEnd().endsWith('# FABLE_DOG_BOOTSTRAP_V1_END'))
+  writeFileSync(wrapper, bootstrap)
+  writeFileSync(official, readSource('agent/scripts/fable-agent-menu.sh')
+    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', '1.1.5e').replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', '1.1.5e'))
   function mock(name, content) {
     const path = resolve(fixture, name)
     writeFileSync(path, content)
@@ -343,51 +359,76 @@ test('one-line Fable Dog Agent commands verify the exact complete script and saf
   }
   mock('curl', `#!/bin/bash
 set -eu
-for item; do case "$item" in https://*) printf '%s' "$item" > "$URL_LOG";; esac; done
-out="\${!#}"
-printf '%s' "$out" > "$DOWNLOADED"
-if [ -n "\${MOCK_BAD_DOWNLOAD:-}" ]; then
-  printf '%s\\n' '#!/bin/bash' 'echo this file is truncated' > "$out"
-  [ "$MOCK_BAD_DOWNLOAD" != error ]
-else
-  cp "$GENERATED" "$out"
-fi
+while (($#)); do
+  case "$1" in
+    https://*) url=$1;;
+    -o|-fsSo) out=$2; shift;;
+  esac
+  shift
+done
+printf '%s\\n' "$url" >> "$URL_LOG"
+printf '%s\\n' "$out" >> "$FILES_LOG"
+case "$url" in
+  https://api.test/agent/install)
+    case "\${MOCK_DOWNLOAD:-}" in
+      error) head -c 25 "$WRAPPER" > "$out"; exit 18;;
+      incomplete) head -n -1 "$WRAPPER" > "$out";;
+      html) printf '<html>SPA fallback</html>\\n' > "$out";;
+      *) cp "$WRAPPER" "$out";;
+    esac
+    ;;
+  https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5e/fable-dog-agent.sh)
+    case "\${MOCK_DOWNLOAD:-}" in
+      upstream-error) head -c 25 "$OFFICIAL" > "$out"; exit 18;;
+      upstream-incomplete) head -c 25 "$OFFICIAL" > "$out";;
+      *) cp "$OFFICIAL" "$out";;
+    esac
+    ;;
+  *) exit 77;;
+esac
 `)
-  mock('bash', '#!/bin/sh\nshift\nprintf "%s\\n" "$@" > "$CAPTURE"\n')
+  mock('bash', `#!/bin/sh
+if grep -qx '# FABLE_DOG_BOOTSTRAP_V1_END' "$1"; then exec /bin/bash "$@"; fi
+shift
+printf '%s\\n' "$@" > "$CAPTURE"
+`)
   const env = { ...process.env, PATH: `${fixture}:${process.env.PATH}`, CAPTURE: capture,
-    URL_LOG: urlLog, DOWNLOADED: downloaded, GENERATED: generated }
-  const pinned = 'https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5d/install-fable-dog-agent.sh'
+    URL_LOG: urlLog, FILES_LOG: fetched, WRAPPER: wrapper, OFFICIAL: official }
+  const upstream = 'https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5e/fable-dog-agent.sh'
+  function run(command, mockDownload) {
+    for (const file of [capture, urlLog, fetched]) rmSync(file, { force: true })
+    const result = spawnSync('/bin/sh', ['-c', command], { env: { ...env, MOCK_DOWNLOAD: mockDownload ?? '' }, encoding: 'utf8' })
+    for (const path of readFileSync(fetched, 'utf8').trimEnd().split('\n')) {
+      assert.throws(() => readFileSync(path), { code: 'ENOENT' }, 'temporary download was not removed')
+    }
+    return result
+  }
   for (const targetOs of ['fable-linux', 'fable-alpine']) {
     const base = { targetOs, host: HOST + '/', secret: "x'; literal $(echo no)", ua: 'site probe',
       version: '1.1.999', autoUpdate: true, ghProxy: 'https://other.invalid' }
     const install = buildCustomInstallCommand({ ...base, serverId: SERVER_ID, pingSource: ' 192.0.2.1 ' })
-    for (const bad of ['error', 'truncated']) {
-      rmSync(capture, { force: true })
-      const fail = spawnSync('/bin/sh', ['-c', install], { env: { ...env, MOCK_BAD_DOWNLOAD: bad }, encoding: 'utf8' })
-      assert.notEqual(fail.status, 0)
-      assert.throws(() => readFileSync(capture), { code: 'ENOENT' }, 'unsafe download must not reach Bash')
-      assert.throws(() => readFileSync(readFileSync(downloaded, 'utf8')), { code: 'ENOENT' }, 'temporary file was not removed')
+    for (const bad of ['error', 'incomplete', 'html', 'upstream-error', 'upstream-incomplete']) {
+      assert.notEqual(run(install, bad).status, 0)
+      assert.throws(() => readFileSync(capture), { code: 'ENOENT' }, 'unsafe response reached the actual installer')
     }
     const outputs = [
       [install, ['install', `--url=${HOST}/update`, `--secret=${base.secret}`, `--server-id=${SERVER_ID}`,
         '--user-agent=site probe', '--ping-source=192.0.2.1']],
       [buildAutoDiscoveryInstallCommand({ ...base, name: 'localized node' }), ['install', `--url=${HOST}/update`,
         `--secret=${base.secret}`, '--user-agent=site probe', '--name=localized node']],
-      [buildUninstallCommand({ targetOs, version: 'shell' }), ['uninstall']]
+      [buildUninstallCommand({ ...base, version: 'shell' }), ['uninstall']]
     ]
     for (const [command, expected] of outputs) {
-      assert.doesNotMatch(command, /latest|other\.invalid|auto_update|1\.1\.999|[\r\n]|sudo|doas|apk add/)
-      assert.match(command, /--proto =https --proto-redir =https/)
-      assert.match(command, /sha256sum -c && bash/)
-      const run = spawnSync('/bin/sh', ['-c', command], { env, encoding: 'utf8' })
-      assert.equal(run.status, 0, run.stderr)
-      assert.equal(readFileSync(urlLog, 'utf8'), pinned)
+      assert.doesNotMatch(command, /latest|other\.invalid|auto_update|1\.1\.999|[\r\n]|sudo|doas|apk add|https:\/\/github\.com/)
+      assert.match(command, /--proto =https/)
+      const result = run(command)
+      assert.equal(result.status, 0, result.stderr)
+      assert.deepEqual(readFileSync(urlLog, 'utf8').trimEnd().split('\n'), [initial, upstream])
       assert.deepEqual(readFileSync(capture, 'utf8').trimEnd().split('\n'), expected)
-      assert.throws(() => readFileSync(readFileSync(downloaded, 'utf8')), { code: 'ENOENT' })
     }
   }
   for (const targetOs of ['linux', 'windows', 'mac', 'unix', 'docker']) {
-    assert.doesNotMatch(buildCustomInstallCommand({ host: HOST, serverId: SERVER_ID, secret: SECRET, targetOs }), /releases\/download\/agent-v/)
+    assert.doesNotMatch(buildCustomInstallCommand({ host: HOST, serverId: SERVER_ID, secret: SECRET, targetOs }), /\/agent\/install/)
   }
 })
 
@@ -398,6 +439,7 @@ test('Alpine offers separate setup instructions and both Fable versions use the 
   assert.equal(fableAgentInstallTargetForOS('notalpine'), 'fable-linux')
   assert.equal(isFableAgentReleaseVersion('v1.1.5c'), true)
   assert.equal(isFableAgentReleaseVersion('1.1.5d'), true)
+  assert.equal(isFableAgentReleaseVersion('1.1.5e'), true)
   assert.equal(isFableAgentReleaseVersion('1.1.5'), false)
   for (const name of ['CopyCommandModal', 'AutoDiscoveryCommandModal', 'DeleteServerModal']) {
     const modal = readSource(`src/frontend/views/admin/components/${name}.vue`)

@@ -7,7 +7,7 @@ import {
   buildUninstallScopeFlag
 } from './instance-command.js'
 
-import { FABLE_AGENT_INSTALL_SHA256, FABLE_AGENT_INSTALL_URL, isFableAgentInstallTarget } from '../../shared/fableAgentRelease.js'
+import { FABLE_AGENT_BOOTSTRAP_END, FABLE_AGENT_BOOTSTRAP_PATH, isFableAgentInstallTarget } from '../../shared/fableAgentRelease.js'
 
 export const buildGhRawUrl = (proxy, path) => {
   const base = 'https://raw.githubusercontent.com'
@@ -81,16 +81,17 @@ export function buildInstallAsCfsmCommand(command, runStep, trans = {}) {
 // a failed or truncated download never passes a partial script to the shell.
 export function buildFableAgentCommand(operation, { host = '', serverId = '', secret = '', ua = '', pingSource = '', name = '' } = {}) {
   const params = [operation]
+  const base = String(host).replace(/\/+$/, '')
   if (operation === 'install') {
-    params.push(`--url=${quotePosixShellArg(`${String(host).replace(/\/+$/, '')}/update`)}`, `--secret=${quotePosixShellArg(secret)}`)
+    params.push(`--url=${quotePosixShellArg(`${base}/update`)}`, `--secret=${quotePosixShellArg(secret)}`)
     if (serverId) params.push(`--server-id=${quotePosixShellArg(serverId)}`)
     if (ua) params.push(`--user-agent=${quotePosixShellArg(ua)}`)
     if (pingSource) params.push(`--ping-source=${quotePosixShellArg(pingSource)}`)
     if (name) params.push(`--name=${quotePosixShellArg(name)}`)
   }
-  // Run in a root shell; setup instructions are shown beside the copy button.
-  // Even if a server closes a partial response with success, the digest must match.
-  return `(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL --proto =https --proto-redir =https --max-time 60 --max-filesize 65536 ${quotePosixShellArg(FABLE_AGENT_INSTALL_URL)} -o "$f" && printf '%s  %s\\n' ${FABLE_AGENT_INSTALL_SHA256} "$f" | sha256sum -c && bash "$f" ${params.join(' ')})`
+  // No redirects and no stream-to-shell: a cut-off response and an HTML
+  // fallback cannot reach Bash. The complete bootstrap pins the release SHA.
+  return `(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSo "$f" --proto =https -m45 --max-filesize 65536 ${quotePosixShellArg(base + FABLE_AGENT_BOOTSTRAP_PATH)} && [ "$(tail -n1 "$f")" = ${quotePosixShellArg(FABLE_AGENT_BOOTSTRAP_END)} ] && bash "$f" ${params.join(' ')})`
 }
 
 export function buildUninstallCommand({
@@ -103,7 +104,7 @@ export function buildUninstallCommand({
   all = false,
   trans = {}
 } = {}) {
-  if (isFableAgentInstallTarget(targetOs)) return buildFableAgentCommand('uninstall')
+  if (isFableAgentInstallTarget(targetOs)) return buildFableAgentCommand('uninstall', { host })
   const isGo = version === 'go'
   const proxy = isGo ? String(ghProxy || '').trim() : ''
   if (isGo) {
