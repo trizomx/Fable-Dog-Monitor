@@ -37,9 +37,9 @@ async function fixture(t) {
     admin(data, headers = auth) {
       return worker.fetch(new Request(SITE + '/admin/api', { method: 'POST', body: JSON.stringify(data), headers }), env, context);
     },
-    plan(node = ID_A, token = SECRET) {
+    plan(node = ID_A, token = SECRET, flexibleInterval = false) {
       return worker.fetch(new Request(SITE + '/update/monitors', {
-        headers: { Authorization: 'Bearer ' + token, 'X-Server-ID': node }
+        headers: { Authorization: 'Bearer ' + token, 'X-Server-ID': node, ...(flexibleInterval ? { 'X-Monitor-Interval-Schema': '2' } : {}) }
       }), env, context);
     },
     send(node, data) {
@@ -76,6 +76,22 @@ test('monitor management/configuration stays behind the existing admin login; Ag
   assert.deepEqual((await (await f.plan(ID_B)).json()).tasks, []);
   assert.equal((await (await f.admin({ action: 'monitorList' })).json()).tasks[0].name, task.name);
   assert.equal((await f.admin({ action: 'monitorSave', task: validTask({ node_ids: [ID_C] }) })).status, 400);
+});
+
+test('short and long intervals reach capable Agents without breaking old Agent plans', async t => {
+  const f = await fixture(t);
+  for (const seconds of [0, -1, 1.5, 2_147_483_648]) {
+    assert.equal((await f.admin({ action: 'monitorSave', task: validTask({ interval_seconds: seconds }) })).status, 400);
+  }
+  for (const seconds of [1, 30, 60, 259200]) {
+    const resp = await f.admin({ action: 'monitorSave', task: validTask({ name: 'Interval ' + seconds, interval_seconds: seconds }) });
+    assert.equal(resp.status, 200, await resp.clone().text());
+    assert.equal((await resp.json()).task.interval_seconds, seconds);
+  }
+  const intervals = async response => (await (await response).json()).tasks.map(t => t.interval_seconds).sort((a,b)=>a-b);
+  assert.deepEqual(await intervals(f.plan()), [60]);
+  assert.deepEqual(await intervals(f.plan(ID_A, SECRET, true)), [1, 30, 60, 259200]);
+  assert.deepEqual(await intervals(f.plan(ID_B, SECRET, true)), []);
 });
 
 test('results are isolated by assignment, revision and freshness, and a retry does not overwrite or grow storage', async t => {

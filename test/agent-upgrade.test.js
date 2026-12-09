@@ -1,3 +1,4 @@
+import { FABLE_AGENT_RELEASE_VERSION } from '../src/shared/fableAgentRelease.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Miniflare } from 'miniflare'
@@ -64,7 +65,9 @@ test('Agent update stays limited to admin, opted-in Fable nodes and a fixed rele
   assert.equal((await f.admin('agentUpgradeQueue', A, { Origin: 'https://elsewhere.invalid' })).status, 403)
   assert.equal((await f.admin('agentUpgradeQueue', A, { Origin: 'https://elsewhere.invalid', Authorization: 'Bearer fake' })).status, 403)
   assert.equal((await f.admin('agentUpgradeQueue', A, {}, false)).status, 403)
-  assert.equal((await f.prod('agentUpgradeQueue', f.cookie)).status, 409, 'first deployed version cannot trigger a downgrade')
+  assert.equal((await f.poll({ version: FABLE_AGENT_RELEASE_VERSION })).status, 200)
+  assert.equal((await f.prod('agentUpgradeQueue', f.cookie)).status, 409, 'the installed current release is never reinstalled')
+  assert.equal((await f.poll()).status, 200)
   const ready = await (await f.admin('agentUpgradeStatus')).json()
   assert.equal(ready.ready, true)
   assert.equal(ready.can_queue, true)

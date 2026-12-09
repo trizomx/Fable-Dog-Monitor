@@ -100,7 +100,8 @@
             </label>
             <label class="form-group">
               <span class="form-label">{{ labels.interval }}</span>
-              <input v-model.number="form.interval_seconds" class="form-input" type="number" min="60" :max="monitorLimits.maxInterval" step="1" required>
+              <input v-model.number="form.interval_seconds" class="form-input" type="number" min="1" step="1" required>
+              <small v-if="requiresFlexibleIntervals(form.interval_seconds)" class="text-secondary">{{ labels.flexIntervalHelp }}</small>
             </label>
             <label class="form-group">
               <span class="form-label">{{ labels.timeout }}</span>
@@ -144,7 +145,7 @@ import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import MonitorHistory from '../../../components/MonitorHistory.vue'
 import { monitorSort } from '../../../utils/monitoringPresentation.js'
 import { currentLang } from '../../../utils/i18n.js'
-import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, nodeModes, assignedMonitorNodeIds } from '../monitoring.js'
+import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -324,7 +325,12 @@ onBeforeUnmount(() => {
 .monitoring-page-head .monitoring-actions { justify-content: flex-end; }
 #admin-content .monitoring-page-site { grid-column: 1 / -1; overflow-wrap: anywhere; margin: 0; }
 .monitoring-actions svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-.monitoring-list { padding: 0; margin: 0; list-style: none; min-width: 0; border: 1px solid var(--nz-border); border-radius: 10px; }
+.monitoring-list {
+  padding: 0; margin: 0; list-style: none; min-width: 0; border: 1px solid var(--nz-border); border-radius: 10px;
+  background: var(--nz-card-soft);
+  background: light-dark(#fff, #181818);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
 .monitoring-list li + li { border-top: 1px solid var(--nz-border); }
 .monitoring-row {
   display: grid; align-items: center; gap: 8px 14px;
@@ -337,14 +343,14 @@ onBeforeUnmount(() => {
 .monitoring-meta span:first-child, .monitoring-time { flex-shrink: 0; white-space: nowrap; }
 .monitoring-target { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .monitoring-time { color: var(--nz-muted-fg); font-size: .85em; }
-.monitoring-badge { justify-self: start; color: var(--nz-success); border: 1px solid var(--nz-border); border-radius: 5px; padding: 2px 6px; white-space: nowrap; font-size: .8rem; }
+.monitoring-badge { justify-self: start; color: var(--nz-success); border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 9%, transparent); border-radius: 5px; padding: 2px 6px; white-space: nowrap; font-size: .8rem; }
 .monitoring-badge.muted { color: var(--nz-muted-fg); }
 .monitoring-row .monitoring-actions { flex-wrap: nowrap; gap: 4px; }
 .monitoring-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; }
 .monitoring-remove { color: var(--nz-danger); }
 .monitoring-chevron[aria-expanded='true'] svg { transform: rotate(180deg); }
 .monitoring-chevron svg { transition: transform 160ms ease; }
-.monitoring-details { padding: 12px 14px 14px; border-top: 1px solid var(--nz-border); background: var(--nz-muted); }
+.monitoring-details { padding: 12px 14px 14px; border-top: 1px solid var(--nz-border); background: var(--nz-muted); background: light-dark(#f3f4f6, #111); }
 .monitoring-list li:last-child .monitoring-details { border-radius: 0 0 9px 9px; }
 .monitoring-node { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 #admin-content .monitoring-node select { width: min(180px, 54vw); }

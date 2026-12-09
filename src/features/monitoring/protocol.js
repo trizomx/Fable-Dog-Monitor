@@ -1,3 +1,5 @@
+import { validMonitorInterval } from '../../shared/monitorTiming.js';
+
 export const MONITOR_AGENT_PATH = '/update/monitors';
 export const MONITOR_SCHEMA = 1;
 export const MONITOR_LEASE_SECONDS = 300;
@@ -79,7 +81,7 @@ export function normalizeMonitorTask(input) {
   if (kind !== 'tcp' && kind !== 'icmp') throw new MonitorInputError('monitorInvalidKind');
   const target = normalizeMonitorTarget(kind, input.target);
   if (!target) throw new MonitorInputError('monitorInvalidTarget');
-  if (!integer(interval_seconds, 60, 86400) || !integer(timeout_seconds, 1, 10) || typeof enabled !== 'boolean') {
+  if (!validMonitorInterval(interval_seconds) || !integer(timeout_seconds, 1, 10) || typeof enabled !== 'boolean') {
     throw new MonitorInputError('monitorInvalidTiming');
   }
   const node_mode = input.node_mode ?? 'selected';

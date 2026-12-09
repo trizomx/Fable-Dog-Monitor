@@ -1,8 +1,9 @@
+import { validMonitorInterval, LEGACY_MONITOR_MIN_INTERVAL_SECONDS, LEGACY_MONITOR_MAX_INTERVAL_SECONDS } from '../../../shared/monitorTiming.js'
 export { kinds, monitorLabels, monitorCheckedMillis, monitorResultState, currentTaskResult } from '../../utils/monitoringPresentation.js'
 
 export const latencyKinds = Object.freeze({ icmp: 'ICMP Ping', tcp: 'TCPing' })
 
-export const monitorLimits = Object.freeze({ maxInterval: 86400, maxTimeout: 10, maxNodes: 64, maxSortOrder: 1000000 })
+export const monitorLimits = Object.freeze({ maxTimeout: 10, maxNodes: 64, maxSortOrder: 1000000 })
 export const defaultTaskForm = () => ({
   name: '', kind: 'icmp', target: '', interval_seconds: 60, timeout_seconds: 5, enabled: true, node_mode: 'selected', node_ids: [], sort_order: 0
 })
@@ -20,6 +21,9 @@ export const taskFormFrom = (task) => ({
   node_ids: [...(task.node_ids || [])].map(String),
   sort_order: Number(task.sort_order) || 0
 })
+
+export const requiresFlexibleIntervals = (value) => validMonitorInterval(Number(value)) &&
+  (Number(value) < LEGACY_MONITOR_MIN_INTERVAL_SECONDS || Number(value) > LEGACY_MONITOR_MAX_INTERVAL_SECONDS)
 
 export const nodeModes = ['selected', 'all', 'exclude']
 
@@ -59,9 +63,9 @@ export function monitorTaskPayload(form) {
   if (!task.name || task.name.length > 80 || !validTarget(task.kind, task.target) ||
       (task.node_mode === 'selected' && task.node_ids.length === 0) || task.node_ids.length > monitorLimits.maxNodes ||
       !Number.isInteger(task.sort_order) || Math.abs(task.sort_order) > monitorLimits.maxSortOrder ||
-      !Number.isInteger(task.interval_seconds) || task.interval_seconds < 60 || task.interval_seconds > monitorLimits.maxInterval ||
+      !validMonitorInterval(task.interval_seconds) ||
       !Number.isInteger(task.timeout_seconds) || task.timeout_seconds < 1 ||
-      task.timeout_seconds > monitorLimits.maxTimeout || task.timeout_seconds >= task.interval_seconds) return null
+      task.timeout_seconds > monitorLimits.maxTimeout) return null
   if (form.id) {
     task.id = form.id
     task.revision = form.revision

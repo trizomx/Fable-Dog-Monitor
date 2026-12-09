@@ -1,3 +1,4 @@
+import { LEGACY_MONITOR_MIN_INTERVAL_SECONDS, LEGACY_MONITOR_MAX_INTERVAL_SECONDS } from '../../shared/monitorTiming.js';
 import { MAX_MONITOR_TASKS, MAX_TASKS_PER_NODE, MAX_RESULT_AGE_MS, MonitorInputError } from './protocol.js';
 
 const schemas = new WeakMap();
@@ -177,11 +178,17 @@ export async function isKnownMonitorNode(db, id) {
   return Boolean(await db.prepare('SELECT id FROM servers WHERE id=?').bind(id).first());
 }
 
-const planEligibility = `WHERE t.enabled=1 AND t.deleted_at IS NULL AND ${latencyTask} AND (${assignment('t','?1')}) ORDER BY t.id LIMIT ${MAX_TASKS_PER_NODE}`;
-export async function listMonitorPlan(db, node) {
+const planScope = `WHERE t.enabled=1 AND t.deleted_at IS NULL AND ${latencyTask} AND (${assignment('t','?1')})`;
+const planLimit = `ORDER BY t.id LIMIT ${MAX_TASKS_PER_NODE}`;
+const planEligibility = `${planScope} ${planLimit}`;
+export async function listMonitorPlan(db, node, flexibleInterval = false) {
   await ensure(db);
+  // A single unsupported task made older Agents reject the whole plan.
+  // Keep their supported tasks intact until the node advertises the new range.
+  const legacyRange = flexibleInterval ? '' :
+    `AND t.interval_seconds BETWEEN ${LEGACY_MONITOR_MIN_INTERVAL_SECONDS} AND ${LEGACY_MONITOR_MAX_INTERVAL_SECONDS}`;
   const { results } = await db.prepare(`SELECT t.id,t.revision,t.kind,t.target,t.interval_seconds,t.timeout_seconds
-    FROM monitor_tasks t ${planEligibility}`).bind(node).all();
+    FROM monitor_tasks t ${planScope} ${legacyRange} ${planLimit}`).bind(node).all();
   return results;
 }
 

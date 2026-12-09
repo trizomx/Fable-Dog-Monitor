@@ -134,6 +134,8 @@ onBeforeUnmount(() => { requestId++ })
   border: 1px solid var(--nz-border, var(--border-color));
   border-radius: 8px;
   padding: 8px 10px;
+  background: var(--nz-card-soft, var(--bg-card));
+  background: light-dark(#fff, #181818);
 }
 .service-history-graph svg {
   display: block;

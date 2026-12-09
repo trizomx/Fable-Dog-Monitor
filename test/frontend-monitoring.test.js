@@ -41,9 +41,21 @@ test('target examples and local bounds match safe task form syntax', () => {
     { target: 'https://example.com/?secret=test' }, { target: 'https://example.com/#fragment' },
     { kind: 'tcp', target: 'example.com:65536' }, { kind: 'tcp', target: 'example.com' },
     { kind: 'icmp', target: 'example.com:443' }, { kind: 'scan' },
-    { interval_seconds: 59 }, { interval_seconds: 86401 }, { timeout_seconds: 0 },
+    { interval_seconds: 0 }, { interval_seconds: -1 }, { interval_seconds: 0.5 }, { interval_seconds: 2147483648 }, { timeout_seconds: 0 },
     { timeout_seconds: 11 }, { node_ids: [] }, { node_ids: Array.from({ length: 65 }, (_v, i) => String(i)) }
   ]) assert.equal(monitorTaskPayload({ ...form, ...change }), null, JSON.stringify(change))
+})
+
+test('checks can use 30 seconds, 1 second or several days with an independent timeout', () => {
+  for (const interval_seconds of [1, 30, 60, 86401, 259200]) {
+    const payload = monitorTaskPayload({ ...form, interval_seconds, timeout_seconds: 5 })
+    assert.equal(payload.task.interval_seconds, interval_seconds)
+    assert.equal(payload.task.timeout_seconds, 5)
+  }
+  const panel = source('components/MonitoringPanel.vue')
+  assert.match(panel, /v-model.number="form.interval_seconds"[^>]*min="1"[^>]*step="1"/)
+  assert.doesNotMatch(panel, /v-model.number="form.interval_seconds"[^>]*max=/)
+  assert.match(panel, /background: light-dark\(#fff, #181818\)/)
 })
 
 test('places new monitoring navigation and calls at the admin API, not legacy routes', () => {
