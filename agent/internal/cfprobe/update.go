@@ -675,9 +675,9 @@ func parseUpdateVersion(raw string) (updateVersion, error) {
 	}
 	core := raw
 	fableRevision := 0
-	if raw == fableReleaseVersion {
-		core = strings.TrimSuffix(raw, "c")
-		fableRevision = 1
+	if isFableReleaseVersion(raw) {
+		fableRevision = int(raw[len(raw)-1] - 'b')
+		core = raw[:len(raw)-1]
 	}
 	var pre []string
 	if i := strings.Index(core, "-"); i >= 0 {

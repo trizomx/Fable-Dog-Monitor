@@ -337,36 +337,32 @@ func testGitHubRelease(tag string, prerelease, draft bool, publishedAt time.Time
 }
 
 func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
-	const fable = "1.1.5c"
-	if got := offlineCapableVersion(fable); got != fable {
-		t.Fatalf("public version = %q, want %q", got, fable)
+	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "v1.1.6"}
+	var previous updateVersion
+	for i, raw := range versions {
+		version, err := parseUpdateVersion(raw)
+		if err != nil || (i > 0 && compareUpdateVersion(version, previous) <= 0) {
+			t.Fatalf("incorrect version order for %s: %v", raw, err)
+		}
+		previous = version
 	}
-	release, err := parseUpdateVersion(fable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	upstream, err := parseUpdateVersion("v1.1.5")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compareUpdateVersion(release, upstream) <= 0 {
-		t.Fatal("1.1.5c should sort after its upstream base")
-	}
-	next, err := parseUpdateVersion("v1.1.6")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compareUpdateVersion(next, release) <= 0 {
-		t.Fatal("1.1.5c should sort before 1.1.6")
+	if got := agentProductName("1.1.5d"); got != "Fable Dog Agent" {
+		t.Fatalf("unexpected 1.1.5d product name: %q", got)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, ok, err := checkLatestUpdate(ctx, fable, false); ok || err != nil {
-		t.Fatalf("Fable must not query the upstream updater, ok=%v err=%v", ok, err)
-	}
+	upstream, _ := parseUpdateVersion("v1.1.5")
 	const binary = "cf-probe-linux-amd64"
-	fakeUpstream := []githubRelease{{TagName: fable, Assets: []githubReleaseAsset{{Name: binary, Size: 1}}}}
-	if _, ok := selectLatestStableRelease(fakeUpstream, binary, upstream); ok {
-		t.Fatal("upstream release selector must never choose 1.1.5c")
+	for _, raw := range versions[1:3] {
+		if got := offlineCapableVersion(raw); got != raw {
+			t.Fatalf("public version = %q, want %q", got, raw)
+		}
+		if _, ok, err := checkLatestUpdate(ctx, raw, false); ok || err != nil {
+			t.Fatalf("Fable must not query the upstream updater, ok=%v err=%v", ok, err)
+		}
+		invalidUpstream := []githubRelease{{TagName: raw, Assets: []githubReleaseAsset{{Name: binary, Size: 1}}}}
+		if _, ok := selectLatestStableRelease(invalidUpstream, binary, upstream); ok {
+			t.Fatal("upstream release selector must never choose a Fable release")
+		}
 	}
 }

@@ -44,7 +44,7 @@ func Execute(args []string, buildVersion string) error {
 		}
 		return ApplyScheduledUpdate(instance, buildVersion)
 	case "version", "-v", "--version":
-		fmt.Printf("CF-Server-Monitor Go Probe %s\n", buildVersion)
+		fmt.Printf("%s %s\n", agentProductName(buildVersion), buildVersion)
 		return nil
 	case "help", "-h", "--help":
 		printUsage(os.Stdout)
@@ -52,6 +52,13 @@ func Execute(args []string, buildVersion string) error {
 	default:
 		return fmt.Errorf("未知指令 %q，可选命令: install | run | uninstall | version", args[0])
 	}
+}
+
+func agentProductName(version string) string {
+	if strings.TrimPrefix(strings.TrimSpace(version), "v") == fableReleaseVersion {
+		return "Fable Dog Agent"
+	}
+	return "CF-Server-Monitor Go Probe"
 }
 
 func parseInstallOptions(args []string) (InstallOptions, error) {

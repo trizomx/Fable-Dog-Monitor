@@ -4,53 +4,147 @@ set -euo pipefail
 readonly VERSION=__FABLE_AGENT_RELEASE_VERSION__
 readonly TAG="agent-v$VERSION"
 readonly BASE="https://github.com/trizomx/Fable-Dog-Monitor/releases/download/$TAG"
-readonly SERVICE=fable-cfsm-agent
+readonly SERVICE=fable-dog-agent
+readonly LEGACY_SERVICE=fable-cfsm-agent
 readonly STATE=/var/lib/fable-cfsm-agent
 readonly CONFIG="$STATE/agent.conf"
-readonly BINARY=/usr/local/bin/fable-cfsm-agent
+readonly BINARY=/usr/local/bin/fable-dog-agent
+readonly LEGACY_BINARY=/usr/local/bin/fable-cfsm-agent
 service_file=''
+legacy_file=''
 init_kind=''
 tmp=''
-trap '[[ -z "$tmp" ]] || rm -rf -- "$tmp"' EXIT
+legacy_rollback=0
+legacy_was_active=0
+legacy_was_enabled=0
+new_rollback=0
+new_was_active=0
+new_was_enabled=0
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 die(){ printf '%s\n' "$*" >&2; exit 1; }
 require_host(){
   [[ $(uname -s) == Linux ]] || die 'Linux is required; use the upstream installer on other platforms.'
   if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null; then
     init_kind=systemd
-    service_file="/etc/systemd/system/$SERVICE.service"
   elif [[ -x /sbin/openrc-run ]] && command -v rc-service >/dev/null && command -v rc-update >/dev/null; then
     init_kind=openrc
-    service_file="/etc/init.d/$SERVICE"
   else
     die 'Linux with systemd or Alpine/OpenRC is required. Use the upstream installer otherwise.'
   fi
+  service_file=$(get_service_file "$SERVICE")
+  legacy_file=$(get_service_file "$LEGACY_SERVICE")
+}
+get_service_file(){
+  if [[ "$init_kind" == systemd ]]; then printf '/etc/systemd/system/%s.service\n' "$1"; else printf '/etc/init.d/%s\n' "$1"; fi
 }
 service(){
-  # OpenRC forks the supervisor itself. Never let it inherit fd 9, or
-  # its long-lived process can keep the install lock after the CLI exits.
-  if [[ "$init_kind" == systemd ]]; then systemctl "$1" "$SERVICE.service" 9>&-; else rc-service "$SERVICE" "$1" 9>&-; fi
+  # OpenRC forks the supervisor directly; it must not inherit the install lock.
+  local name="${2:-$SERVICE}"
+  if [[ "$init_kind" == systemd ]]; then systemctl "$1" "$name.service" 9>&-; else rc-service "$name" "$1" 9>&-; fi
 }
 service_reload(){
   if [[ "$init_kind" == systemd ]]; then systemctl daemon-reload; fi
 }
 service_enable(){
-  if [[ "$init_kind" == systemd ]]; then systemctl enable "$SERVICE.service"; else rc-update add "$SERVICE" default; fi
+  local name="${1:-$SERVICE}"
+  if [[ "$init_kind" == systemd ]]; then systemctl enable "$name.service"; else rc-update add "$name" default; fi
+}
+service_enabled(){
+  local name="${1:-$SERVICE}"
+  if [[ "$init_kind" == systemd ]]; then
+    systemctl is-enabled --quiet "$name.service"
+  else
+    [[ -L "/etc/runlevels/default/$name" ]]
+  fi
 }
 service_disable(){
+  local name="${1:-$SERVICE}"
   if [[ "$init_kind" == systemd ]]; then
-    systemctl disable --now "$SERVICE.service"
+    systemctl disable --now "$name.service"
   else
-    rc-service --ifstarted "$SERVICE" stop 9>&- || return
-    if [[ -L "/etc/runlevels/default/$SERVICE" ]]; then rc-update del "$SERVICE" default; fi
+    rc-service --ifstarted "$name" stop 9>&- || return
+    if service_enabled "$name"; then rc-update del "$name" default; fi
   fi
 }
 service_active(){
+  local name="${1:-$SERVICE}"
   if [[ "$init_kind" == systemd ]]; then
-    systemctl is-active --quiet "$SERVICE.service"
+    systemctl is-active --quiet "$name.service"
   else
-    rc-service "$SERVICE" status >/dev/null
+    rc-service "$name" status >/dev/null 2>&1
   fi
+}
+recognize_service_file(){
+  local path=$1 binary=$2
+  [[ -f "$path" && ! -L "$path" ]] || return 1
+  if [[ "$init_kind" == systemd ]]; then
+    grep -Fxq -- "ExecStart=$binary run -instance=fable -config=$CONFIG" "$path"
+  else
+    grep -Fxq -- "command=\"$binary\"" "$path" &&
+      grep -Fxq -- "command_args=\"run -instance=fable -config=$CONFIG\"" "$path"
+  fi
+}
+is_present(){ [[ -e "$1" || -L "$1" ]]; }
+legacy_present(){
+  is_present "$legacy_file" || return 1
+  recognize_service_file "$legacy_file" "$LEGACY_BINARY" || die 'An unrecognized fable-cfsm-agent service exists; nothing was changed.'
+  [[ -f "$LEGACY_BINARY" && ! -L "$LEGACY_BINARY" ]] || die 'The existing 1.1.5c binary is missing or not a regular file; nothing was changed.'
+  [[ -s "$CONFIG" ]] || die 'The existing 1.1.5c configuration is missing; nothing was changed.'
+  local expected actual
+  case "$(uname -m)" in
+    x86_64) expected=0d47b0a9d185d8f3edd067ca705e2ac4c5de2307b280c5c7b30273e46ef80169;;
+    arm64|aarch64) expected=e9407c212df1025abcf687e86b2df63488ec5a4120d989414d0d4336a99b3601;;
+    *) die 'The existing 1.1.5c architecture is not supported; nothing was changed.';;
+  esac
+  actual=$(sha256sum "$LEGACY_BINARY") || die 'Cannot verify the existing 1.1.5c binary.'
+  [[ "${actual%% *}" == "$expected" ]] || die 'The existing legacy binary is not the published 1.1.5c Fable Agent; nothing was changed.'
+}
+rollback_step(){
+  "$@" || printf 'Rollback step failed: %s\n' "$*" >&2
+}
+rollback(){
+  if ((new_rollback)); then
+    if [[ -f "$service_file" ]]; then
+      rollback_step service_disable
+      if service_active; then
+        printf 'Cannot verify that Fable Dog Agent stopped; not restarting another Agent. Inspect both services manually.\n' >&2
+        return
+      fi
+    fi
+    if [[ -f "$tmp/previous.bin" ]]; then
+      rollback_step install -m 0755 "$tmp/previous.bin" "$BINARY"
+    else
+      rollback_step rm -f -- "$BINARY"
+    fi
+    if [[ -f "$tmp/previous.service" ]]; then
+      rollback_step cp -p -- "$tmp/previous.service" "$service_file"
+      rollback_step service_reload
+      if ((new_was_enabled)); then rollback_step service_enable; fi
+      if ((new_was_active)); then rollback_step service start; fi
+    else
+      rollback_step rm -f -- "$service_file"
+      rollback_step service_reload
+    fi
+    rollback_step rm -f -- "$BINARY.new" "$service_file.new"
+  fi
+  if ((legacy_rollback)); then
+    if [[ ! -f "$LEGACY_BINARY" ]]; then rollback_step install -m 0755 "$tmp/legacy.bin" "$LEGACY_BINARY"; fi
+    if [[ ! -f "$legacy_file" ]]; then rollback_step cp -p -- "$tmp/legacy.service" "$legacy_file"; fi
+    rollback_step service_reload
+    if ((legacy_was_enabled)); then rollback_step service_enable "$LEGACY_SERVICE"; fi
+    if ((legacy_was_active)); then rollback_step service start "$LEGACY_SERVICE"; fi
+  fi
+}
+finish(){
+  local code=$?
+  trap - EXIT
+  set +e
+  if ((code != 0)); then rollback; fi
+  [[ -z "$tmp" ]] || rm -rf -- "$tmp"
+  exit "$code"
 }
 service_logs(){
   if [[ "$init_kind" == systemd ]]; then
@@ -67,7 +161,7 @@ write_service_file(){
   if [[ "$init_kind" == openrc ]]; then
     cat > "$service_file.new" <<OC
 #!/sbin/openrc-run
-description="Fable CF-Server-Monitor Agent"
+description="Fable Dog Agent"
 supervisor="supervise-daemon"
 command="$BINARY"
 command_args="run -instance=fable -config=$CONFIG"
@@ -84,7 +178,7 @@ OC
   else
     cat > "$service_file.new" <<SD
 [Unit]
-Description=Fable CF-Server-Monitor Agent
+Description=Fable Dog Agent
 After=network-online.target
 Wants=network-online.target
 
@@ -104,7 +198,7 @@ SD
 }
 root_lock(){
   require_host
-  [[ $(id -u) == 0 ]] || die 'Run this operation as root (e.g. sudo bash install-fable-agent.sh).'
+  [[ $(id -u) == 0 ]] || die 'Run this operation as root (e.g. sudo bash install-fable-dog-agent.sh).'
   command -v flock >/dev/null || die 'flock is required.'
   mkdir -p /run/lock
   exec 9>/run/lock/fable-cfsm-agent.lock
@@ -127,10 +221,10 @@ download(){
     arm64|aarch64) arch=arm64;;
     *) die 'Only Linux amd64 and arm64 are supported; use the upstream installer on other architectures.';;
   esac
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+c$ ]] || die 'Download the generated installer from a tagged release.'
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]] || die 'Download the generated installer from a tagged release.'
   for dep in curl sha256sum; do command -v "$dep" >/dev/null || die "$dep is required."; done
   tmp=$(mktemp -d)
-  asset="fable-cfsm-agent-linux-$arch"
+  asset="fable-dog-agent-linux-$arch"
   curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 30 --max-filesize 16384 \
     "$BASE/SHA256SUMS" -o "$tmp/SHA256SUMS"
   [[ $(wc -c < "$tmp/SHA256SUMS") -le 16384 ]] || die 'Release checksum file too large.'
@@ -140,16 +234,24 @@ download(){
     "$BASE/$asset" -o "$tmp/agent"
   (cd "$tmp" && printf '%s  agent\n' "$sum" | sha256sum -c -)
   chmod 0755 "$tmp/agent"
-  [[ $("$tmp/agent" version) == "CF-Server-Monitor Go Probe $VERSION" ]] || die 'Binary and release version disagree.'
-  printf 'Verified Fable Agent %s (%s).\n' "$VERSION" "$arch"
+  [[ $("$tmp/agent" version) == "Fable Dog Agent $VERSION" ]] || die 'Binary and release version disagree.'
+  printf 'Verified Fable Dog Agent %s (%s).\n' "$VERSION" "$arch"
+}
+validate_current_service(){
+  if is_present "$service_file"; then
+    recognize_service_file "$service_file" "$BINARY" ||
+      die 'An unrecognized fable-dog-agent service exists; nothing was changed.'
+  fi
 }
 version_guard(){
-  [[ -x "$BINARY" ]] || return 0
-  local installed=$("$BINARY" version)
-  installed="${installed#CF-Server-Monitor Go Probe }"
-  [[ "$installed" =~ ^[0-9]+\.[0-9]+\.[0-9]+c$ ]] || die 'The existing binary is not a recognized Fable release; refusing to overwrite it.'
+  is_present "$BINARY" || return 0
+  [[ -x "$BINARY" && ! -L "$BINARY" ]] || die 'The existing fable-dog-agent binary is not a regular executable.'
+  local installed
+  installed=$("$BINARY" version) || die 'Cannot identify the existing fable-dog-agent binary.'
+  installed="${installed#Fable Dog Agent }"
+  [[ "$installed" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]] || die 'The existing binary is not a recognized Fable Dog Agent release; refusing to overwrite it.'
   [[ $(printf '%s\n%s\n' "$installed" "$VERSION" | LC_ALL=C sort -V | tail -n1) == "$VERSION" ]] ||
-    die "Installed Fable Agent $installed is newer than $VERSION; refusing to downgrade."
+    die "Installed Fable Dog Agent $installed is newer than $VERSION; refusing to downgrade."
 }
 
 validate_config_input(){
@@ -218,50 +320,84 @@ install_or_update(){
     fi
     validate_config_input
   fi
+  local migrating=0 start_new=1 enable_new=1
+  if legacy_present; then
+    if is_present "$service_file" || is_present "$BINARY"; then
+      die 'Both Fable Agent names are installed; inspect the services before attempting migration.'
+    fi
+    migrating=1
+    if service_enabled "$LEGACY_SERVICE"; then legacy_was_enabled=1; fi
+    if service_active "$LEGACY_SERVICE"; then legacy_was_active=1; fi
+    start_new=$legacy_was_active
+    enable_new=$legacy_was_enabled
+  fi
+  validate_current_service
   version_guard
   download
   install -d -m 0700 "$STATE"
   [[ -s "$CONFIG" ]] || save_new_config
-  if [[ -x "$BINARY" ]]; then install -m 0755 "$BINARY" "$tmp/previous"; fi
-  if [[ -f "$service_file" ]]; then cp -p -- "$service_file" "$tmp/previous.service"; fi
+  if [[ -x "$BINARY" ]]; then install -m 0755 "$BINARY" "$tmp/previous.bin"; fi
+  if [[ -f "$service_file" ]]; then
+    cp -p -- "$service_file" "$tmp/previous.service"
+    if service_enabled; then new_was_enabled=1; fi
+    if service_active; then new_was_active=1; fi
+  fi
+  if ((migrating)); then
+    install -m 0755 "$LEGACY_BINARY" "$tmp/legacy.bin"
+    cp -p -- "$legacy_file" "$tmp/legacy.service"
+    legacy_rollback=1
+    if ((legacy_was_active)); then service stop "$LEGACY_SERVICE"; fi
+    if service_active "$LEGACY_SERVICE"; then die 'The previous Fable Agent did not stop.'; fi
+    if ((legacy_was_enabled)); then service_disable "$LEGACY_SERVICE"; fi
+  fi
+  new_rollback=1
   install -m 0755 "$tmp/agent" "$BINARY.new"
   mv -f -- "$BINARY.new" "$BINARY"
   write_service_file
-  if ! { service_reload && service_enable && service restart && service_active; }; then
-    if [[ -f "$tmp/previous" ]]; then
-      install -m 0755 "$tmp/previous" "$BINARY"
-    else
-      service_disable || true
-      rm -f -- "$BINARY"
+  service_reload
+  if ((enable_new)); then service_enable; fi
+  if ((start_new)); then
+    if ! { service restart && service_active; }; then
+      die 'Fable Dog Agent did not start; restoring the previous installation.'
     fi
-    if [[ -f "$tmp/previous.service" ]]; then
-      cp -p -- "$tmp/previous.service" "$service_file"
-    else
-      rm -f -- "$service_file"
-    fi
-    service_reload || true
-    if [[ -f "$tmp/previous.service" ]]; then service restart || true; fi
-    die 'Service startup failed; the previous installation, configuration and history were preserved.'
   fi
-  echo 'Ready. Automatic updates are off. Do not run another probe using the same node UUID.'
+  if ((migrating)); then
+    rm -f -- "$legacy_file" "$LEGACY_BINARY"
+    service_reload
+  fi
+  new_rollback=0
+  legacy_rollback=0
+  echo 'Fable Dog Agent is installed. Automatic updates are off.'
 }
 
 uninstall(){
   root_lock
-  if [[ -f "$service_file" ]]; then service_disable; fi
-  rm -f -- "$service_file" "$BINARY"
+  validate_current_service
+  if is_present "$service_file"; then
+    if is_present "$legacy_file"; then die 'Both Fable Agent names exist; inspect them before uninstalling.'; fi
+    version_guard
+    service_disable
+    rm -f -- "$service_file" "$BINARY"
+  elif legacy_present; then
+    service_disable "$LEGACY_SERVICE"
+    rm -f -- "$legacy_file" "$LEGACY_BINARY"
+  elif is_present "$BINARY"; then
+    version_guard
+    rm -f -- "$BINARY"
+  fi
   service_reload
-  echo "Uninstalled Fable Agent only. Configuration and SQLite history remain in $STATE."
+  echo "Uninstalled only Fable Dog Agent (or its legacy Fable Agent). Configuration and SQLite history remain in $STATE."
 }
 usage(){
   cat <<'HELP'
-bash install-fable-agent.sh [install|update|start|stop|restart|status|logs|uninstall]
+bash install-fable-dog-agent.sh [install|update|start|stop|restart|status|logs|uninstall]
   install --url=https://example.net/update --secret=... [--server-id=UUID]
           [--name=NAME] [--user-agent=UA] [--ping-source=IP] [--offline-history=auto|on|off]
   Linux amd64/arm64: systemd or Alpine/OpenRC. Alpine prerequisites:
     apk add --no-cache bash ca-certificates curl coreutils flock
   Use existing node UUID, or omit it to use the site's auto-discovery.
-  When switching an existing node, stop the old Agent first to avoid dual reports.
+  update migrates the official 1.1.5c installation without changing config/data.
+  Stop any separate upstream probe using the same node UUID before installing.
   With no argument, open the interactive menu. Uninstall keeps configuration and data.
 HELP
 }
