@@ -4,6 +4,7 @@
 	"dashboard": "管理后台",
 	"login": "登录",
 	"online": "在线",
+	"onlineVisitors": "在线访客",
 	"offline": "离线",
 	"whereTheTimeIs": "当前时间",
 	"refreshing": "刷新中",

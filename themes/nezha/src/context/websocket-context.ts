@@ -3,7 +3,6 @@ import type { NezhaWebsocketResponse } from "@/types/nezha-api";
 
 export interface WebSocketContextType {
 	lastData: NezhaWebsocketResponse | null;
-	siteOnlineCount: number | null;
 	connected: boolean;
 	messageHistory: NezhaWebsocketResponse[];
 	reconnect: () => void;
@@ -12,7 +11,6 @@ export interface WebSocketContextType {
 
 export const WebSocketContext = createContext<WebSocketContextType>({
 	lastData: null,
-	siteOnlineCount: null,
 	connected: false,
 	messageHistory: [],
 	reconnect: () => {},

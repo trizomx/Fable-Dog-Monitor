@@ -46,7 +46,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		scopes: new Map<string, CachedSnapshot>(),
 	});
 	const [frame, setFrame] = useState<NezhaWebsocketResponse | null>(null);
-	const [siteOnlineCount, setSiteOnlineCount] = useState<number | null>(null);
 	const [frames, setFrames] = useState<NezhaWebsocketResponse[]>([]);
 	const [connected, setConnected] = useState(false);
 	const [loadError, setLoadError] = useState<Error | null>(null);
@@ -84,7 +83,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				authorization: config.authorization,
 				scopes: new Map(),
 			};
-			setSiteOnlineCount(null);
 		}
 		if (!scope) return;
 
@@ -132,7 +130,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				snapshot.servers.filter((server) => server.online).map(({ id }) => id),
 			);
 			setFrame(snapshot);
-			if (scope === "all") setSiteOnlineCount(snapshot.online ?? null);
 			const expires = snapshot.servers.reduce(
 				(earliest, server) =>
 					server.online
@@ -323,7 +320,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					snapshots.current.scopes.delete(scope!);
 					setFrame(null);
 					setFrames([]);
-					if (!detailId) setSiteOnlineCount(null);
 					setLoadError(cause);
 					if (cause.status === 401) window.location.assign(adminUrl);
 					return;
@@ -388,7 +384,6 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		<WebSocketContext.Provider
 			value={{
 				lastData: frame,
-				siteOnlineCount,
 				connected,
 				messageHistory:
 					frames.length < 30

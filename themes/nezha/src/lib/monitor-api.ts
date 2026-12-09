@@ -130,6 +130,25 @@ export async function fetchConfig(signal?: AbortSignal, challenge?: string) {
 	}
 }
 
+export async function fetchOnlineVisitors(
+	signal: AbortSignal,
+): Promise<number | null> {
+	// The health route returns a public aggregate. It must not read/send
+	// dashboard credentials or invalidate a dashboard session on failure.
+	const result = await requestJson<{ ok?: unknown; subscribers?: unknown }>(
+		new URL("/__do/health", monitorOrigin).href,
+		{ signal, credentials: "omit", cache: "no-store" },
+	);
+	const count = result?.subscribers;
+	// "sockets" includes agents; a missing/unhealthy count is not zero.
+	return result?.ok === true &&
+		typeof count === "number" &&
+		Number.isSafeInteger(count) &&
+		count >= 0
+		? count
+		: null;
+}
+
 export async function fetchNodes(
 	id: string | null,
 	signal: AbortSignal,

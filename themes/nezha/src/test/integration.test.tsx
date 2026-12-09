@@ -21,6 +21,7 @@ import TrafficBar from "@/components/TrafficBar";
 import { StatusProvider } from "@/context/status-provider";
 import { SiteConfigGate } from "@/context/site-config";
 import { WebSocketProvider } from "@/context/websocket-provider";
+import { useOnlineVisitors } from "@/hooks/use-online-visitors";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { useMetricHistory } from "@/hooks/use-metric-history";
 import type { DashboardDisplay, MonitorNode } from "@/lib/monitor-api";
@@ -71,12 +72,11 @@ class TestSocket {
 }
 
 function Probe() {
-	const { lastData, siteOnlineCount } = useWebSocketContext();
+	const { lastData } = useWebSocketContext();
 	const navigate = useNavigate();
 	return (
 		<>
 			<output>{lastData?.servers[0]?.name ?? "pending"}</output>
-			<output aria-label="全站在线台数">{siteOnlineCount ?? "—"}</output>
 			<button type="button" onClick={() => navigate(`/server/${node.id}`)}>
 				详情
 			</button>
@@ -364,32 +364,155 @@ test("hiding the page closes its socket and showing it refreshes the snapshot on
 	]);
 });
 
-test("detail navigation keeps the last site-wide online count during reconnect", async () => {
-	const fetcher = createTransport(true, false, false, [
-		node,
-		{ ...node, id: "def-456", name: "Second VPS" },
-	]);
+function VisitorProbe() {
+	const { connected } = useWebSocketContext();
+	const onlineVisitors = useOnlineVisitors(connected);
+	return <output aria-label="在线访客">{onlineVisitors ?? "—"}</output>;
+}
+
+function mountVisitorProbe(entry?: string) {
+	return mount(<><Probe /><VisitorProbe /></>, entry);
+}
+
+const healthPath = "/__do/health";
+
+test.each([
+	["home", "/"],
+	["detail", `/server/${node.id}`],
+])("a fresh %s starts and refreshes visitor counting without subscribing a second socket", async (_, entry) => {
+	const transport = createTransport(true, false, false, [node, { ...node, id: "other" }]);
+	const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+		if (new URL(url).pathname !== healthPath) return transport(url, init);
+		return Response.json({
+			ok: true,
+			subscribers: TestSocket.connections[0]?.send.mock.calls.length ? 4 : 3,
+			sockets: 18,
+			agentSockets: 14,
+		});
+	});
 	vi.stubGlobal("fetch", fetcher);
-	mount(<Probe />);
-
-	await screen.findByText(node.name);
-	const count = screen.getByLabelText("全站在线台数");
-	expect(count.textContent).toBe("2");
-
-	act(() => screen.getByRole("button", { name: "详情" }).click());
-	expect(count.textContent).toBe("2");
-	await waitFor(() => expect(TestSocket.connections).toHaveLength(2));
-	expect(TestSocket.connections[1].url.searchParams.get("subscribe")).toBe(
-		node.id,
-	);
-	expect(count.textContent).toBe("2");
-	act(() => TestSocket.connections[1].onopen?.());
-	expect(count.textContent).toBe("2");
+	mountVisitorProbe(entry);
+	const count = await screen.findByLabelText("在线访客");
+	await waitFor(() => expect(count.textContent).toBe("3"));
+	await waitFor(() => expect(TestSocket.connections).toHaveLength(1));
+	const socket = TestSocket.connections[0];
+	expect(socket.url.searchParams.get("subscribe")).toBe(entry === "/" ? "all" : node.id);
+	act(() => socket.onopen?.());
+	await waitFor(() => expect(count.textContent).toBe("4"));
+	expect(TestSocket.connections).toHaveLength(1);
 	expect(
-		fetcher.mock.calls.filter(
-			([url]) => new URL(url).pathname === "/api/servers",
-		),
-	).toHaveLength(1);
+		transport.mock.calls.filter(([url]) => new URL(url).pathname === "/api/servers"),
+	).toHaveLength(entry === "/" ? 1 : 0);
+	expect(fetcher.mock.calls.filter(([url]) => new URL(url).pathname === healthPath)).toHaveLength(2);
+});
+
+test("in-app detail navigation keeps the site visitor count until its new socket opens", async () => {
+	const transport = createTransport(true, false, false);
+	let visitorCount = 3;
+	const fetcher = vi.fn(async (url: string, init?: RequestInit) =>
+		new URL(url).pathname === healthPath
+			? Response.json({ ok: true, subscribers: visitorCount })
+			: transport(url, init),
+	);
+	vi.stubGlobal("fetch", fetcher);
+	mountVisitorProbe();
+	const count = await screen.findByLabelText("在线访客");
+	await waitFor(() => expect(count.textContent).toBe("3"));
+	act(() => screen.getByRole("button", { name: "详情" }).click());
+	expect(count.textContent).toBe("3");
+	await waitFor(() => expect(TestSocket.connections).toHaveLength(2));
+
+	visitorCount = 7;
+	act(() => TestSocket.connections[1].onopen?.());
+	await waitFor(() => expect(count.textContent).toBe("7"));
+	expect(transport.mock.calls.filter(([url]) => new URL(url).pathname === "/api/servers"))
+		.toHaveLength(1);
+	expect(TestSocket.connections[1].url.searchParams.get("subscribe")).toBe(node.id);
+});
+
+test.each([
+	[{ ok: true, subscribers: 0, agentSockets: 42, sockets: 42 }, 200, "0"],
+	[{ ok: false, subscribers: 0 }, 200, "—"],
+	[{ ok: true, sockets: 42 }, 200, "—"],
+	[{ ok: true, subscribers: -1 }, 200, "—"],
+	[{ error: "Unauthorized" }, 401, "—"],
+	[{ error: "Verification failed" }, 403, "—"],
+])("visitor count validates %j (HTTP %s) without invalidating the dashboard session", async (body, status, expected) => {
+	const transport = createTransport(true, true, true);
+	const fetcher = vi.fn(async (url: string, init?: RequestInit) =>
+		new URL(url).pathname === healthPath
+			? Response.json(body, { status })
+			: transport(url, init),
+	);
+	vi.stubGlobal("fetch", fetcher);
+	localStorage.setItem("jwt_token", "test-jwt");
+	localStorage.setItem("turnstile_verified", "local-test-token");
+	const expired = vi.fn();
+	window.addEventListener("monitor:access-expired", expired);
+	window.addEventListener("monitor:verification-expired", expired);
+	try {
+		mountVisitorProbe(`/server/${node.id}`);
+		await screen.findByText(node.name);
+		const count = screen.getByLabelText("在线访客");
+		await waitFor(() => expect(count.textContent).toBe(expected));
+		const [, request] = fetcher.mock.calls.find(([url]) => new URL(url).pathname === healthPath)!;
+		expect(request?.credentials).toBe("omit");
+		expect(new Headers(request?.headers).has("Authorization")).toBe(false);
+		expect(new Headers(request?.headers).has("X-Turnstile-Verified")).toBe(false);
+		expect(localStorage.getItem("jwt_token")).toBe("test-jwt");
+		expect(localStorage.getItem("turnstile_verified")).toBe("local-test-token");
+		expect(expired).not.toHaveBeenCalled();
+	} finally {
+		window.removeEventListener("monitor:access-expired", expired);
+		window.removeEventListener("monitor:verification-expired", expired);
+	}
+});
+
+test("ignores a late visitor response made before the socket opened", async () => {
+	const transport = createTransport(true, false, false);
+	let finishStale: (value: Response) => void = () => {};
+	const stale = new Promise<Response>((resolve) => { finishStale = resolve; });
+	const requests: AbortSignal[] = [];
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+		if (new URL(url).pathname !== healthPath) return transport(url, init);
+		requests.push(init!.signal!);
+		return requests.length === 1 ? stale : Response.json({ ok: true, subscribers: 4 });
+	});
+	mountVisitorProbe(`/server/${node.id}`);
+	await waitFor(() => expect(TestSocket.connections).toHaveLength(1));
+	expect(requests).toHaveLength(1);
+	act(() => TestSocket.connections[0].onopen?.());
+	const count = screen.getByLabelText("在线访客");
+	await waitFor(() => expect(count.textContent).toBe("4"));
+	expect(requests[0].aborted).toBe(true);
+	await act(async () => finishStale(Response.json({ ok: true, subscribers: 99 })));
+	expect(count.textContent).toBe("4");
+});
+
+test("visitor polling pauses when hidden and resumes at a low frequency", async () => {
+	const transport = createTransport(true, false, false);
+	const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	let reads = 0;
+	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+		new URL(url).pathname === healthPath
+			? Response.json({ ok: true, subscribers: ++reads })
+			: transport(url, init),
+	);
+	mountVisitorProbe();
+	const count = await screen.findByLabelText("在线访客");
+	await waitFor(() => expect(count.textContent).toBe("1"));
+	vi.useFakeTimers();
+	visibility.mockReturnValue(true);
+	act(() => document.dispatchEvent(new Event("visibilitychange")));
+	await act(async () => vi.advanceTimersByTimeAsync(120_000));
+	expect(reads).toBe(1);
+	visibility.mockReturnValue(false);
+	await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+	expect(count.textContent).toBe("2");
+	await act(async () => vi.advanceTimersByTimeAsync(59_999));
+	expect(reads).toBe(2);
+	await act(async () => vi.advanceTimersByTimeAsync(1));
+	expect(count.textContent).toBe("3");
 });
 
 function RecoveryProbe() {

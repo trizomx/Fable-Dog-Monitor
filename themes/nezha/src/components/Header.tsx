@@ -2,12 +2,13 @@ import { ImageMinus } from "lucide-react";
 import { DateTime } from "luxon";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useMatch, useNavigate } from "react-router-dom";
 import { ModeToggle } from "@/components/ThemeSwitcher";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBackground } from "@/hooks/use-background";
 import { useLoginUser } from "@/hooks/use-login-user";
+import { useOnlineVisitors } from "@/hooks/use-online-visitors";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { useSiteConfig } from "@/context/site-config";
 import { adminUrl } from "@/lib/monitor-api";
@@ -63,7 +64,13 @@ function Header({
 
 	const { site_title } = useSiteConfig();
 	const siteName = site_title || document.title;
-	const { siteOnlineCount, connected, reconnect } = useWebSocketContext();
+	const { connected, reconnect } = useWebSocketContext();
+	const detail = !!useMatch("/server/:id");
+	const onlineVisitors = useOnlineVisitors(
+		connected,
+		pathname === "/" || detail,
+	);
+	const visitorLabel = `${t("onlineVisitors")}: ${onlineVisitors ?? "—"}`;
 	const brandingLoading = configurationLoading;
 
 	const config = useRuntimeConfig();
@@ -182,7 +189,10 @@ function Header({
 						variant="outline"
 						size="sm"
 						onClick={connected ? undefined : reconnect}
-						aria-label={connected ? undefined : t("retry")}
+						aria-label={
+							connected ? visitorLabel : `${visitorLabel} · ${t("retry")}`
+						}
+						title={visitorLabel}
 						className={cn(
 							"hover:bg-white dark:hover:bg-black cursor-default rounded-full flex items-center px-[9px] bg-white dark:bg-black",
 							{
@@ -190,17 +200,13 @@ function Header({
 							},
 						)}
 					>
-						{pathname === "/" && siteOnlineCount === null ? (
-							<SkeletonBar className="h-4 w-4" />
-						) : (
-							<NumericText value={siteOnlineCount ?? "—"} />
-						)}
+						<NumericText value={onlineVisitors ?? "—"} />
 						<p className="text-muted-foreground">{t("online")}</p>
 						<span
 							className={cn("h-2 w-2 rounded-full", {
-								"bg-muted-foreground": siteOnlineCount === null,
-								"bg-green-500": siteOnlineCount !== null && siteOnlineCount > 0,
-								"bg-red-500": siteOnlineCount === 0,
+								"bg-muted-foreground": onlineVisitors === null,
+								"bg-green-500": onlineVisitors !== null && onlineVisitors > 0,
+								"bg-red-500": onlineVisitors === 0,
 							})}
 						></span>
 					</Button>
