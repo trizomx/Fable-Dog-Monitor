@@ -6,6 +6,9 @@ import {
 
 // All values are reviewed release constants. Never interpolate the URL, host,
 // headers, or user parameters into the script returned by the request.
+// Keep the entire executable body in one compound command: if the HTTPS
+// response is truncated before it closes, Bash must not execute any of it.
+// The old end marker still supports already-loaded admin pages.
 const script = `#!/bin/bash
 (
 set -euo pipefail

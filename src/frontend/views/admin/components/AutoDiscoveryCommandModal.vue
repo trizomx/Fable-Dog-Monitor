@@ -96,6 +96,11 @@
 
       <template v-if="fableInstall">
         <p class="text-secondary text-sm">{{ trans.fableAgentAutoDiscoveryTip }}</p>
+        <label class="checkbox-item panel-upgrade-install-option">
+          <input v-model="blockPanelUpgrade" type="checkbox">
+          <span>{{ trans.fableBlockPanelUpgrade }}</span>
+        </label>
+        <p class="text-secondary text-sm">{{ trans.fableBlockPanelUpgradeTip }}</p>
         <p v-if="targetOs === FABLE_AGENT_ALPINE_INSTALL_TARGET" class="text-secondary text-sm">
           {{ trans.fableAgentAlpineTip }} <code>{{ FABLE_AGENT_ALPINE_PREREQUISITES }}</code>
         </p>
@@ -163,6 +168,7 @@ const emit = defineEmits([
   'update:gh-proxy'
 ])
 
+const blockPanelUpgrade = defineModel('blockPanelUpgrade', { type: Boolean, default: false })
 const fableInstall = computed(() => isFableAgentInstallTarget(props.targetOs))
 const CUSTOM_GH_PROXY_VALUE = '__custom__'
 const ghProxyOptions = [

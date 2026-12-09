@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { FABLE_AGENT_INSTALL_URL, FABLE_AGENT_RELEASE_VERSION, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../src/shared/fableAgentRelease.js'
+import { FABLE_AGENT_INSTALL_URL, FABLE_AGENT_INSTALL_SCRIPT_VERSION, FABLE_AGENT_RELEASE_VERSION, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../src/shared/fableAgentRelease.js'
 import {
   buildInstallInstanceFlag,
   buildUninstallScopeFlag,
@@ -351,7 +351,7 @@ test('one-line same-origin command rejects partial responses and runs only a ver
   assert.ok(bootstrap.trimEnd().endsWith('# FABLE_DOG_BOOTSTRAP_V1_END'))
   writeFileSync(wrapper, bootstrap)
   writeFileSync(official, readSource('agent/scripts/fable-agent-menu.sh')
-    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', FABLE_AGENT_RELEASE_VERSION).replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', FABLE_AGENT_RELEASE_VERSION))
+    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', FABLE_AGENT_RELEASE_VERSION).replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', FABLE_AGENT_INSTALL_SCRIPT_VERSION))
   function mock(name, content) {
     const path = resolve(fixture, name)
     writeFileSync(path, content)
@@ -372,7 +372,7 @@ case "$url" in
   https://api.test/agent/install)
     case "\${MOCK_DOWNLOAD:-}" in
       error) head -c 25 "$WRAPPER" > "$out"; exit 18;;
-      incomplete) head -n -1 "$WRAPPER" > "$out";;
+      incomplete) head -n -2 "$WRAPPER" > "$out";;
       html) printf '<html>SPA fallback</html>\\n' > "$out";;
       *) cp "$WRAPPER" "$out";;
     esac
@@ -388,6 +388,7 @@ case "$url" in
 esac
 `)
   mock('bash', `#!/bin/sh
+if [ "$1" = -n ]; then exec /bin/bash "$@"; fi
 if grep -qx '# FABLE_DOG_BOOTSTRAP_V1_END' "$1"; then exec /bin/bash "$@"; fi
 shift
 printf '%s\\n' "$@" > "$CAPTURE"
@@ -416,11 +417,16 @@ printf '%s\\n' "$@" > "$CAPTURE"
         '--user-agent=site probe', '--ping-source=192.0.2.1']],
       [buildAutoDiscoveryInstallCommand({ ...base, name: 'localized node' }), ['install', `--url=${HOST}/update`,
         `--secret=${base.secret}`, '--user-agent=site probe', '--name=localized node']],
+      [buildCustomInstallCommand({ ...base, serverId: SERVER_ID, blockPanelUpgrade: true }), ['install',
+        `--url=${HOST}/update`, `--secret=${base.secret}`, `--server-id=${SERVER_ID}`, '--user-agent=site probe', '--panel-upgrade=off']],
+      [buildAutoDiscoveryInstallCommand({ ...base, blockPanelUpgrade: true }), ['install',
+        `--url=${HOST}/update`, `--secret=${base.secret}`, '--user-agent=site probe', '--panel-upgrade=off']],
       [buildUninstallCommand({ ...base, version: 'shell' }), ['uninstall']]
     ]
     for (const [command, expected] of outputs) {
       assert.doesNotMatch(command, /latest|other\.invalid|auto_update|1\.1\.999|[\r\n]|sudo|doas|apk add|https:\/\/github\.com/)
       assert.match(command, /--proto =https/)
+      assert.equal(command.split(HOST).length - 1, 1, 'the panel address appears only once')
       const result = run(command)
       assert.equal(result.status, 0, result.stderr)
       assert.deepEqual(readFileSync(urlLog, 'utf8').trimEnd().split('\n'), [initial, upstream])
@@ -428,7 +434,7 @@ printf '%s\\n' "$@" > "$CAPTURE"
     }
   }
   for (const targetOs of ['linux', 'windows', 'mac', 'unix', 'docker']) {
-    assert.doesNotMatch(buildCustomInstallCommand({ host: HOST, serverId: SERVER_ID, secret: SECRET, targetOs }), /\/agent\/install/)
+    assert.doesNotMatch(buildCustomInstallCommand({ host: HOST, serverId: SERVER_ID, secret: SECRET, targetOs, blockPanelUpgrade: true }), /\/agent\/install|--panel-upgrade/)
   }
 })
 

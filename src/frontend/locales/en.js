@@ -421,6 +421,8 @@ export default {
   uninstallAllInstancesTip: 'When checked, uninstalls every instance on this machine (equivalent to --all) and ignores the instance name.',
   instanceNameInvalid: 'Instance names allow only letters, digits, underscores and hyphens, up to 32 characters; other characters are ignored',
   fableAgentInstallTip: "Run as root (open a root shell with sudo -i or doas -s). Stop any separate upstream probe using this node before installing. Run fable-dog-agent.sh for future management.",
+  fableBlockPanelUpgrade: "Disable updates from the panel",
+  fableBlockPanelUpgradeTip: "New installs allow one-time updates requested in the panel, not scheduled upgrades. When disabled, only the node administrator can enable them again.",
   fableAgentAutoDiscoveryTip: "Run as root (sudo -i or doas -s). Automatic updates are off.",
   fableAgentAlpineTip: "Alpine prerequisites, if not already installed:",
   fableAgentUninstallTip: "Run as root (sudo -i or doas -s). Both 1.1.5c and 1.1.5d are supported; configuration and recorded history are kept. If the manager is installed, fable-dog-agent.sh can uninstall without downloading again.",

@@ -317,6 +317,7 @@
         :rx-correction="rxCorrection"
         :tx-correction="txCorrection"
         :auto-update="autoUpdate"
+        v-model:block-panel-upgrade="blockPanelUpgrade"
         :install-command="getCustomInstallCommand()"
         :copied-cmd="copiedCmd"
         @close="closeCopyModal"
@@ -340,6 +341,7 @@
         :version="autoDiscoveryVersion"
         :auto-update="autoDiscoveryAutoUpdate"
         :gh-proxy="autoDiscoveryGhProxy"
+        v-model:block-panel-upgrade="autoDiscoveryBlockPanelUpgrade"
         :install-command="getAutoDiscoveryInstallCommand()"
         :copied="autoDiscoveryCopied"
         @close="closeAutoDiscoveryModal"
@@ -1195,6 +1197,8 @@ const testNotificationLoading = ref(false)
 
 const settingsPanelRef = ref(null)
 
+const blockPanelUpgrade = ref(false)
+const autoDiscoveryBlockPanelUpgrade = ref(false)
 const showCopyModal = ref(false)
 const copyServerId = ref('')
 const currentServerName = ref('')
@@ -1962,6 +1966,7 @@ const copyCmd = (serverId) => {
   txCorrection.value = server?.tx_correction ?? ''
   autoUpdate.value = server?.auto_update === '1' || server?.auto_update === 1 || server?.auto_update === true
   copiedCmd.value = false
+  blockPanelUpgrade.value = false
   showCopyModal.value = true
 }
 
@@ -1981,6 +1986,7 @@ const getCustomInstallCommand = () => buildCustomInstallCommand({
   instance: installInstance.value,
   pingSource: pingSource.value,
   autoUpdate: autoUpdate.value,
+  blockPanelUpgrade: blockPanelUpgrade.value,
   serverId: copyServerId.value,
   secret: apiSecret.value,
   ua: installUserAgent(),
@@ -1996,6 +2002,7 @@ const getAutoDiscoveryInstallCommand = () => buildAutoDiscoveryInstallCommand({
   instance: autoDiscoveryInstance.value,
   version: autoDiscoveryVersion.value,
   autoUpdate: autoDiscoveryAutoUpdate.value,
+  blockPanelUpgrade: autoDiscoveryBlockPanelUpgrade.value,
   secret: apiSecret.value,
   ua: installUserAgent(),
   trans: trans.value
@@ -2008,6 +2015,7 @@ const openAutoDiscoveryModal = () => {
   }
 
   autoDiscoveryCopied.value = false
+  autoDiscoveryBlockPanelUpgrade.value = false
   showAutoDiscoveryModal.value = true
 }
 

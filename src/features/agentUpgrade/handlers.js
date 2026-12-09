@@ -4,7 +4,7 @@ import { FABLE_AGENT_RELEASE_VERSION, isFableAgentReleaseVersion } from '../../s
 export const AGENT_UPGRADE_PATH = '/update/agent-upgrade'
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const VERSION = /^v?(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})([c-z])$/i
-const OPT_IN_MIN = '1.1.5g'
+const OPT_IN_MIN = '1.1.5h'
 const JOB_LIFETIME = 15 * 60_000
 const CAPABILITY_LIFETIME = 4 * 60_000
 const knownSchemas = new WeakMap()

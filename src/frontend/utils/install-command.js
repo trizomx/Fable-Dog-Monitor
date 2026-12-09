@@ -7,7 +7,7 @@ import {
   buildUninstallScopeFlag
 } from './instance-command.js'
 
-import { FABLE_AGENT_BOOTSTRAP_END, FABLE_AGENT_BOOTSTRAP_PATH, isFableAgentInstallTarget } from '../../shared/fableAgentRelease.js'
+import { FABLE_AGENT_BOOTSTRAP_PATH, isFableAgentInstallTarget } from '../../shared/fableAgentRelease.js'
 
 export const buildGhRawUrl = (proxy, path) => {
   const base = 'https://raw.githubusercontent.com'
@@ -79,19 +79,20 @@ export function buildInstallAsCfsmCommand(command, runStep, trans = {}) {
 
 // Download the pinned script completely before executing it. Unlike a pipe,
 // a failed or truncated download never passes a partial script to the shell.
-export function buildFableAgentCommand(operation, { host = '', serverId = '', secret = '', ua = '', pingSource = '', name = '' } = {}) {
+export function buildFableAgentCommand(operation, { host = '', serverId = '', secret = '', ua = '', pingSource = '', name = '', blockPanelUpgrade = false } = {}) {
   const params = [operation]
   const base = String(host).replace(/\/+$/, '')
   if (operation === 'install') {
-    params.push(`--url=${quotePosixShellArg(`${base}/update`)}`, `--secret=${quotePosixShellArg(secret)}`)
+    params.push('--url="$s/update"', `--secret=${quotePosixShellArg(secret)}`)
     if (serverId) params.push(`--server-id=${quotePosixShellArg(serverId)}`)
     if (ua) params.push(`--user-agent=${quotePosixShellArg(ua)}`)
     if (pingSource) params.push(`--ping-source=${quotePosixShellArg(pingSource)}`)
     if (name) params.push(`--name=${quotePosixShellArg(name)}`)
+    if (blockPanelUpgrade === true) params.push('--panel-upgrade=off')
   }
-  // No redirects and no stream-to-shell: a cut-off response and an HTML
-  // fallback cannot reach Bash. The complete bootstrap pins the release SHA.
-  return `(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSo "$f" --proto =https -m45 --max-filesize 65536 ${quotePosixShellArg(base + FABLE_AGENT_BOOTSTRAP_PATH)} && [ "$(tail -n1 "$f")" = ${quotePosixShellArg(FABLE_AGENT_BOOTSTRAP_END)} ] && bash "$f" ${params.join(' ')})`
+  // The HTTPS bootstrap is one shell compound command. A truncated body
+  // cannot start it, and the bootstrap pins the independent release SHA.
+  return `(s=${quotePosixShellArg(base)}; f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -q -fsSo "$f" --proto =https -m45 --max-filesize 65536 "$s${FABLE_AGENT_BOOTSTRAP_PATH}" && bash -n "$f" && bash "$f" ${params.join(' ')})`
 }
 
 export function buildUninstallCommand({
@@ -139,6 +140,7 @@ export function buildCustomInstallCommand({
   instance = '',
   pingSource = '',
   autoUpdate = false,
+  blockPanelUpgrade = false,
   serverId = '',
   secret = '',
   ua = '',
@@ -149,7 +151,7 @@ export function buildCustomInstallCommand({
   const safeVersion = String(version || '').trim()
   const safePingSource = String(pingSource || '').trim()
   if (isFableAgentInstallTarget(targetOs)) {
-    return buildFableAgentCommand('install', { host, serverId, secret, ua, pingSource: safePingSource })
+    return buildFableAgentCommand('install', { host, serverId, secret, ua, pingSource: safePingSource, blockPanelUpgrade })
   }
   const instanceFlag = buildInstallInstanceFlag(instance)
   const isDedicatedUserInstall = targetOs === 'linux' && installMode === 'cfsm-user'
@@ -211,6 +213,7 @@ export function buildAutoDiscoveryInstallCommand({
   instance = '',
   version = '',
   autoUpdate = false,
+  blockPanelUpgrade = false,
   secret = '',
   ua = '',
   trans = {}
@@ -225,7 +228,7 @@ export function buildAutoDiscoveryInstallCommand({
     .slice(0, 100)
 
   if (isFableAgentInstallTarget(targetOs)) {
-    return buildFableAgentCommand('install', { host, name: serverName, secret, ua })
+    return buildFableAgentCommand('install', { host, name: serverName, secret, ua, blockPanelUpgrade })
   }
 
   if (targetOs === 'windows') {

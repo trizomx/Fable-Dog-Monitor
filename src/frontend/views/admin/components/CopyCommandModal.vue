@@ -98,6 +98,11 @@
       </div>
 
       <p v-if="fableInstall" class="text-secondary text-sm">{{ trans.fableAgentInstallTip }}</p>
+      <label v-if="fableInstall" class="checkbox-item panel-upgrade-install-option">
+        <input v-model="blockPanelUpgrade" type="checkbox">
+        <span>{{ trans.fableBlockPanelUpgrade }}</span>
+      </label>
+      <p v-if="fableInstall" class="text-secondary text-sm">{{ trans.fableBlockPanelUpgradeTip }}</p>
       <p v-if="targetOs === FABLE_AGENT_ALPINE_INSTALL_TARGET" class="text-secondary text-sm">
         {{ trans.fableAgentAlpineTip }} <code>{{ FABLE_AGENT_ALPINE_PREREQUISITES }}</code>
       </p>
@@ -127,7 +132,7 @@
           <span class="config-label">{{ trans.trafficResetDay }}</span>
           <span class="config-value">{{ isBlank(resetDay) ? '-' : resetDay }}</span>
         </div>
-        <div class="config-row">
+        <div v-if="!fableInstall" class="config-row">
           <span class="config-label">{{ trans.autoUpdate }}</span>
           <span class="config-value">
             <span :class="['config-badge', autoUpdate && !fableInstall ? 'is-enabled' : 'is-disabled']">
@@ -233,6 +238,7 @@ const emit = defineEmits([
   'update:ping-source'
 ])
 
+const blockPanelUpgrade = defineModel('blockPanelUpgrade', { type: Boolean, default: false })
 const fableInstall = computed(() => isFableAgentInstallTarget(props.targetOs))
 const CUSTOM_GH_PROXY_VALUE = '__custom__'
 const ghProxyOptions = [

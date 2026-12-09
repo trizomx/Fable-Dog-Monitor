@@ -12,7 +12,7 @@ const A = '3f04f54f-ded2-45bc-a400-d96a983ad995'
 const B = '245296ef-018d-4f34-bc52-868181787faf'
 const UNKNOWN = '1a4f45f4-0000-4000-a000-123456789abc'
 
-async function fixture(t, target = '1.1.5h') {
+async function fixture(t, target = '1.1.5i') {
   const mf = new Miniflare({ modules: true, script: 'export default {fetch(){return new Response()}}', d1Databases: ['DB'] })
   t.after(() => mf.dispose())
   const db = await mf.getD1Database('DB')
@@ -31,7 +31,7 @@ async function fixture(t, target = '1.1.5h') {
   const action = createAgentUpgradeAdminActions(target)
   return {
     db,
-    poll({ id = A, version = '1.1.5g', secret = SECRET, enabled = '1', path = AGENT_UPGRADE_PATH, now = Date.now(), post } = {}) {
+    poll({ id = A, version = '1.1.5h', secret = SECRET, enabled = '1', path = AGENT_UPGRADE_PATH, now = Date.now(), post } = {}) {
       const request = new Request(SITE + path, {
         headers: { ...json, Authorization: 'Bearer ' + secret, 'X-Server-ID': id, 'X-Agent-Version': version, 'X-Agent-Upgrade-Enabled': enabled },
         method: post == null ? 'GET' : 'POST',
@@ -56,6 +56,7 @@ test('Agent update stays limited to admin, opted-in Fable nodes and a fixed rele
   assert.equal((await f.poll({ id: UNKNOWN })).status, 404)
   assert.equal((await f.poll({ secret: 'wrong' })).status, 401)
   assert.equal((await f.poll({ version: '1.1.5f' })).status, 403)
+  assert.equal((await f.poll({ version: '1.1.5g' })).status, 403, 'older Agent must not accept a paired panel job')
   assert.equal((await f.poll({ version: '1.1.6c' })).status, 403)
   assert.equal((await f.poll({ enabled: '0' })).status, 403)
   assert.equal((await f.poll({ path: AGENT_UPGRADE_PATH + '?url=https://invalid.invalid' })).status, 400)
@@ -67,13 +68,13 @@ test('Agent update stays limited to admin, opted-in Fable nodes and a fixed rele
   const ready = await (await f.admin('agentUpgradeStatus')).json()
   assert.equal(ready.ready, true)
   assert.equal(ready.can_queue, true)
-  assert.equal(ready.current_version, '1.1.5g')
+  assert.equal(ready.current_version, '1.1.5h')
   const outcomes = await Promise.all([f.admin('agentUpgradeQueue'), f.admin('agentUpgradeQueue', A, { Origin: 'https://other.example', Authorization: 'Bearer ' + f.jwt })])
   assert.deepEqual(outcomes.map(o=>o.status), [200,200])
   const a = await outcomes[0].json()
   const b = await outcomes[1].json()
   assert.equal(a.job.id, b.job.id)
-  assert.equal(a.job.target_version, '1.1.5h')
+  assert.equal(a.job.target_version, '1.1.5i')
   assert.equal(a.job.state, 'queued')
   assert.deepEqual(await (await f.poll({id:B})).json(), { schema:1, job:null })
 })
@@ -83,24 +84,24 @@ test('updates need a startup receipt at the target version after the Agent claim
   await f.poll()
   const { job } = await (await f.admin('agentUpgradeQueue')).json()
   const post = (state, opts) => f.poll({ ...opts, post: { id: job.id, state } })
-  assert.equal((await post('succeeded', { version: '1.1.5h' })).status, 409)
+  assert.equal((await post('succeeded', { version: '1.1.5i' })).status, 409)
   assert.equal((await post('running', { id: B })).status, 404)
   assert.equal((await f.poll({ post: 'x'.repeat(513) })).status, 400)
   assert.deepEqual(await (await post('running')).json(), { schema:1, accepted:true })
   assert.deepEqual(await (await post('running')).json(), { schema:1, accepted:true })
   assert.equal((await post('succeeded')).status, 409)
-  assert.equal((await post('succeeded', { version:'1.1.5i' })).status, 409)
-  assert.equal((await post('succeeded', { version:'1.1.5h', now: job.expires_at + 1 })).status, 409)
+  assert.equal((await post('succeeded', { version:'1.1.5j' })).status, 409)
+  assert.equal((await post('succeeded', { version:'1.1.5i', now: job.expires_at + 1 })).status, 409)
   assert.equal((await (await f.poll()).json()).job.state, 'running')
   assert.equal((await (await f.poll({ now: job.expires_at + 1 })).json()).job, null)
-  assert.deepEqual(await (await post('succeeded', { version:'1.1.5h' })).json(), { schema:1, accepted:true })
+  assert.deepEqual(await (await post('succeeded', { version:'1.1.5i' })).json(), { schema:1, accepted:true })
   assert.equal((await post('failed')).status, 409)
   const state = await (await f.admin('agentUpgradeStatus')).json()
   assert.equal(state.job.state, 'succeeded')
-  assert.equal(state.current_version, '1.1.5h')
+  assert.equal(state.current_version, '1.1.5i')
   assert.equal(state.can_queue, false)
   assert.equal((await f.admin('agentUpgradeQueue')).status, 409)
-  assert.equal((await (await f.poll({ version:'1.1.5h' })).json()).job, null)
+  assert.equal((await (await f.poll({ version:'1.1.5i' })).json()).job, null)
 })
 
 test('failed tasks are visible, retry with a new job ID, and deletion removes the job', async t => {

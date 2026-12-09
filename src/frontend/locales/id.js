@@ -422,6 +422,8 @@ export default {
   uninstallAllInstancesTip: 'Jika dicentang, semua instansi di mesin ini akan dihapus (setara dengan --all) dan nama instansi diabaikan.',
   instanceNameInvalid: 'Nama instansi hanya boleh berisi huruf, angka, garis bawah, dan tanda hubung, maksimal 32 karakter; karakter lain diabaikan',
   fableAgentInstallTip: "Jalankan sebagai root (sudo -i atau doas -s). Hentikan agen upstream terpisah dengan node ini sebelum memasang. Untuk pengelolaan selanjutnya, jalankan fable-dog-agent.sh.",
+  fableBlockPanelUpgrade: "Nonaktifkan pembaruan dari panel",
+  fableBlockPanelUpgradeTip: "Instalasi baru mengizinkan pembaruan manual dari panel, bukan pembaruan terjadwal. Hanya administrator node yang dapat mengaktifkannya kembali.",
   fableAgentAutoDiscoveryTip: "Jalankan sebagai root (sudo -i atau doas -s). Pembaruan otomatis dinonaktifkan.",
   fableAgentAlpineTip: "Jika dependensi Alpine belum dipasang, jalankan dulu:",
   fableAgentUninstallTip: "Jalankan sebagai root (sudo -i atau doas -s). Mendukung 1.1.5c dan 1.1.5d serta menyimpan konfigurasi dan riwayat. Jika sudah terpasang, gunakan kembali pengelola tanpa mengunduh lagi.",

@@ -422,6 +422,8 @@ export default {
   uninstallAllInstancesTip: 'Si se marca, desinstala todas las instancias de esta máquina (equivalente a --all) e ignora el nombre de instancia.',
   instanceNameInvalid: 'Los nombres de instancia solo permiten letras, dígitos, guiones bajos y guiones, hasta 32 caracteres; se ignoran los demás caracteres',
   fableAgentInstallTip: "Ejecuta como root (sudo -i o doas -s). Si ya hay otro agente original para este nodo, detenlo antes de instalar. Usa fable-dog-agent.sh para administrar después.",
+  fableBlockPanelUpgrade: "Desactivar las actualizaciones desde el panel",
+  fableBlockPanelUpgradeTip: "Las instalaciones nuevas permiten actualizaciones manuales desde el panel, pero no programadas. Solo el administrador del nodo puede volver a activarlas.",
   fableAgentAutoDiscoveryTip: "Ejecuta como root (sudo -i o doas -s). No hay actualizaciones automáticas.",
   fableAgentAlpineTip: "En Alpine, instala primero las dependencias si faltan:",
   fableAgentUninstallTip: "Ejecuta como root (sudo -i o doas -s). Admite 1.1.5c y 1.1.5d y conserva la configuración y el historial. Si ya tienes el gestor, puedes desinstalar sin descargarlo de nuevo.",

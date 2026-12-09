@@ -422,6 +422,8 @@ export default {
   uninstallAllInstancesTip: 'Si cette case est cochée, toutes les instances de cette machine sont désinstallées (équivalent à --all) et le nom de l’instance est ignoré.',
   instanceNameInvalid: 'Les noms d’instance n’autorisent que les lettres, les chiffres, les tirets bas et les tirets, jusqu’à 32 caractères ; les autres caractères sont ignorés',
   fableAgentInstallTip: "Exécutez en tant que root (sudo -i ou doas -s). Arrêtez d’abord tout autre agent amont utilisant ce nœud. Utilisez fable-dog-agent.sh pour les prochaines opérations.",
+  fableBlockPanelUpgrade: "Désactiver les mises à jour depuis le panneau",
+  fableBlockPanelUpgradeTip: "Les nouvelles installations autorisent les mises à jour manuelles depuis le panneau, sans planification. Seul l’administrateur du nœud peut les réactiver.",
   fableAgentAutoDiscoveryTip: "Exécutez en tant que root (sudo -i ou doas -s). Les mises à jour automatiques sont désactivées.",
   fableAgentAlpineTip: "Sur Alpine, installez d’abord les dépendances si nécessaire :",
   fableAgentUninstallTip: "Exécutez en tant que root (sudo -i ou doas -s). Compatible avec 1.1.5c et 1.1.5d ; la configuration et l’historique sont conservés. Si le gestionnaire est déjà installé, vous pouvez le réutiliser sans téléchargement.",

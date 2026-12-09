@@ -421,6 +421,8 @@ export default {
   uninstallAllInstancesTip: '勾选后卸载本机所有实例（等价于 --all），此时忽略实例名。',
   instanceNameInvalid: '实例名仅支持字母、数字、下划线和短横线，最多 32 个字符，其他字符会被忽略',
   fableAgentInstallTip: "请在 root 终端执行，可先运行 sudo -i 或 doas -s。若同一节点另装了原版探针，请先停用它。后续直接运行 fable-dog-agent.sh 管理。",
+  fableBlockPanelUpgrade: "禁止面板更新",
+  fableBlockPanelUpgradeTip: "新装默认允许管理员手动触发一次更新，不会定时升级。勾选后仅节点本机能重新授权。",
   fableAgentAutoDiscoveryTip: "请在 root 终端执行，可先运行 sudo -i 或 doas -s。不会自动更新。",
   fableAgentAlpineTip: "Alpine 未安装依赖时，请先运行：",
   fableAgentUninstallTip: "请在 root 终端执行，可先运行 sudo -i 或 doas -s。支持卸载 1.1.5c 和 1.1.5d，保留配置与历史。已有管理脚本可直接运行 fable-dog-agent.sh 卸载；旧版也可用下面的命令。",

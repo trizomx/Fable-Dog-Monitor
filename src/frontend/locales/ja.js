@@ -422,6 +422,8 @@ export default {
   uninstallAllInstancesTip: 'チェックするとこのマシンのすべてのインスタンスをアンインストールし（--all と同等）、インスタンス名は無視されます。',
   instanceNameInvalid: 'インスタンス名に使用できるのは英字、数字、アンダースコア、ハイフンのみで、最大 32 文字です。他の文字は無視されます',
   fableAgentInstallTip: "root で実行してください（sudo -i または doas -s）。同じノードの別の上流エージェントがあれば先に停止してください。 次回から fable-dog-agent.sh を実行して管理できます。",
+  fableBlockPanelUpgrade: "管理画面からの更新を禁止",
+  fableBlockPanelUpgradeTip: "新規インストールでは管理画面からの手動更新を許可します。定期更新は行いません。禁止した場合、再許可はノード上でのみ行えます。",
   fableAgentAutoDiscoveryTip: "root で実行してください（sudo -i または doas -s）。自動更新はありません。",
   fableAgentAlpineTip: "Alpine で依存パッケージが未インストールの場合：",
   fableAgentUninstallTip: "root で実行してください（sudo -i または doas -s）。1.1.5c と 1.1.5d に対応し、設定と履歴は保持されます。 管理スクリプトがあれば、再ダウンロードせずに削除できます。",
