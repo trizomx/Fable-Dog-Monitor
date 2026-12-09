@@ -1,3 +1,4 @@
+import { normalizeRuleChannelIds } from '../shared/notification-channels.js';
 import {
   DEFAULT_SITE_TITLE,
   JWT_SECRET_MIN_LENGTH,
@@ -13,7 +14,8 @@ import {
 
 export const APPEARANCE_FIELDS = ['site_title', 'custom_bg', 'custom_bg_mobile', 'favicon', 'custom_head', 'custom_script', 'csp_static', 'csp_api', 'display_mode', 'preferred_theme', 'default_language', 'theme_options'];
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'expire_notification_timezone', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'notification_delivery', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
+const LEGACY_SITE_FIELDS = SITE_FIELDS.filter(field => !['notification_delivery', 'expire_notification_timezone'].includes(field));
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -36,6 +38,7 @@ export const SETTINGS_EXCLUDED_FIELDS = [
   'ua',
   'app_password',
   'resource_alert_rules',
+  'notification_delivery', // Channel credentials and destinations are deployment-specific.
   'csp_static',
   'csp_api',
   'servers_optimized'
@@ -144,6 +147,7 @@ const defaults = {
   notification_webhook_headers: '',
   notification_webhook_body: DEFAULT_NOTIFICATION_WEBHOOK_BODY,
   notification_template: DEFAULT_NOTIFICATION_TEMPLATE,
+  notification_delivery: null,
   turnstile_enabled: 'false',
   turnstile_login_enabled: 'false',
   turnstile_site_key: '',
@@ -479,6 +483,7 @@ export function normalizeResourceAlertRule(rule, index = 0) {
     rule.intervalMinutes ?? rule.windowMinutes ?? rule.interval ?? rule.minutes
   );
 
+  const notificationChannelIds = normalizeRuleChannelIds(rule.notificationChannelIds);
   return {
     id: normalizeResourceAlertRuleId(rule.id, index),
     name: normalizeResourceAlertRuleName(rule.name, metric, index),
@@ -486,7 +491,8 @@ export function normalizeResourceAlertRule(rule, index = 0) {
     threshold: normalizeResourceAlertThreshold(rule.threshold, metric),
     servers: normalizeResourceAlertServers(rule.servers ?? rule.serverIds),
     intervalMinutes,
-    mode: normalizeResourceAlertMode(rule.mode)
+    mode: normalizeResourceAlertMode(rule.mode),
+    ...(notificationChannelIds !== undefined ? { notificationChannelIds } : {})
   };
 }
 
@@ -773,8 +779,8 @@ export async function loadSiteSettings(db, options = {}) {
       }
     }
 
-    if (hasMissingFields(siteOptions, SITE_FIELDS)) {
-      copyFields(result, await loadLegacySettings(db, SITE_FIELDS), SITE_FIELDS);
+    if (hasMissingFields(siteOptions, LEGACY_SITE_FIELDS)) {
+      copyFields(result, await loadLegacySettings(db, LEGACY_SITE_FIELDS), LEGACY_SITE_FIELDS);
     }
     copyFields(result, siteOptions, SITE_FIELDS);
 
@@ -796,7 +802,9 @@ export async function loadSiteSettings(db, options = {}) {
     result.notification_webhook_headers = normalizeNotificationWebhookHeaders(result.notification_webhook_headers);
     result.notification_webhook_body = normalizeNotificationWebhookBody(result.notification_webhook_body);
     result.notification_template = normalizeNotificationTemplate(result.notification_template);
+    if (result.notification_delivery === '') result.notification_delivery = null;
     result.notification_timezone = normalizeNotificationTimezone(result.notification_timezone);
+    result.expire_notification_timezone = normalizeNotificationTimezone(result.expire_notification_timezone || result.notification_timezone);
     result.notification_language = normalizeNotificationLanguage(result.notification_language);
     result.expire_notification_time = normalizeExpireNotificationTime(result.expire_notification_time);
     result.traffic_alert_threshold = normalizeTrafficAlertThreshold(result.traffic_alert_threshold);
@@ -941,7 +949,7 @@ export async function loadSettings(db) {
   return { ...defaults, ...siteSettings, ...appearanceOptions };
 }
 
-export async function saveSiteOptions(db, updates) {
+export async function saveSiteOptions(db, updates, attempt = 0) {
   const siteRow = await db.prepare(
     "SELECT value FROM settings WHERE key = 'site_options'"
   ).first();
@@ -949,11 +957,13 @@ export async function saveSiteOptions(db, updates) {
   const existingSiteOptions = siteRow && siteRow.value
     ? tryParseJSON(siteRow.value) || {}
     : {};
-  const legacySiteOptions = hasMissingFields(existingSiteOptions, SITE_FIELDS)
-    ? await loadLegacySettings(db, SITE_FIELDS)
+  const legacySiteOptions = hasMissingFields(existingSiteOptions, LEGACY_SITE_FIELDS)
+    ? await loadLegacySettings(db, LEGACY_SITE_FIELDS)
     : {};
   
-  const merged = { ...legacySiteOptions, ...existingSiteOptions, ...updates };
+  const previous = { ...legacySiteOptions, ...existingSiteOptions };
+  const changes = typeof updates === 'function' ? updates(previous) : updates;
+  const merged = { ...previous, ...changes };
   const siteOptions = {};
   for (const field of SITE_FIELDS) {
     if (field in merged) siteOptions[field] = merged[field];
@@ -974,16 +984,22 @@ export async function saveSiteOptions(db, updates) {
   siteOptions.notification_webhook_body = normalizeNotificationWebhookBody(siteOptions.notification_webhook_body);
   siteOptions.notification_template = normalizeNotificationTemplate(siteOptions.notification_template);
   siteOptions.notification_timezone = normalizeNotificationTimezone(siteOptions.notification_timezone);
+  if (siteOptions.expire_notification_timezone) siteOptions.expire_notification_timezone = normalizeNotificationTimezone(siteOptions.expire_notification_timezone);
   siteOptions.notification_language = normalizeNotificationLanguage(siteOptions.notification_language);
   siteOptions.expire_notification_time = normalizeExpireNotificationTime(siteOptions.expire_notification_time);
   siteOptions.traffic_alert_threshold = normalizeTrafficAlertThreshold(siteOptions.traffic_alert_threshold);
   siteOptions.ua = sanitizeUserAgent(siteOptions.ua);
   siteOptions.app_password = normalizeAppPassword(siteOptions.app_password);
   
-  await db.prepare(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  ).bind('site_options', JSON.stringify(siteOptions)).run();
-  
+  // The callback-based card writer recalculates its patch if another settings write won.
+  const result = await db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value IS ?'
+  ).bind('site_options', JSON.stringify(siteOptions), siteRow?.value ?? null).run();
+  if (result?.meta?.changes === 0) {
+    if (attempt >= 3) throw new Error('settingsWriteConflict');
+    return saveSiteOptions(db, updates, attempt + 1);
+  }
+
   clearSiteSettingsCache();
   return siteOptions;
 }

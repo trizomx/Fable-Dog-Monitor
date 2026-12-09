@@ -1,6 +1,8 @@
 <template>
   <div id="tab-database" class="tab-content" :class="{ active: activeTab === 'database' }">
     <div class="settings-section">
+      <div class="section-title"><span>▸</span> {{ trans.databaseMaintenance }}</div>
+
       <div class="database-actions">
         <div class="form-group">
           <button @click="$emit('open-db-modal', 'upgrade')" class="btn btn-primary btn-lg" :disabled="dbLoading">{{ trans.upgradeDatabase }}</button>

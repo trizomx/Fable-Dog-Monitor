@@ -1,6 +1,6 @@
 import { saveMetricsHistory } from '../database/schema.js';
 import { getServerDetail, clearServerDetailCache, patchServerDetailCache } from '../utils/cache.js';
-import { evaluateTrafficAlert } from '../services/notification.js';
+import { evaluateTrafficAlert, hasNotificationTarget } from '../services/notification.js';
 import {
   DISK_IO_FIELD_TO_COLUMN,
   DISK_IO_METRIC_FIELDS,
@@ -10,7 +10,7 @@ import {
 } from '../utils/metrics.js';
 import { createErrorResponse, createUnauthorizedResponse, createBadRequestResponse } from '../utils/errors.js';
 import { ensureServerOptimization } from '../database/indexOptimization.js';
-import { getResourceAlertConfig, getWssReportScheduleState, isWssReportConfigured, loadSiteSettings, normalizeBooleanSetting } from '../utils/settings.js';
+import { getResourceAlertConfig, getWssReportScheduleState, isWssReportConfigured, loadSiteSettings } from '../utils/settings.js';
 import { cacheLatestReportUpdate } from '../utils/latestReportCache.js';
 import {
   hasRecentFrontendRealtimeActivity,
@@ -386,20 +386,13 @@ async function getCachedFrontendSubscriberCount(env) {
   return count;
 }
 
-function hasResourceAlertNotificationTarget(settings = {}) {
-  if (normalizeBooleanSetting(settings.notification_webhook_enabled) === 'true') {
-    return String(settings.notification_webhook_url || '').trim().length > 0;
-  }
-  return String(settings.tg_bot_token || '').trim().length > 0;
-}
-
 async function getRealtimeBatchIntent(env) {
   if (!env?.METRICS_BROADCASTER) return null;
 
   let resourceAlertEnabled = false;
   try {
     const settings = await loadSiteSettings(env.DB);
-    resourceAlertEnabled = hasResourceAlertNotificationTarget(settings) && getResourceAlertConfig(settings).enabled;
+    resourceAlertEnabled = hasNotificationTarget(settings, 'resource') && getResourceAlertConfig(settings).enabled;
   } catch (e) {
     console.warn('[broadcast] failed to load realtime gate settings:', e?.message || e);
   }
@@ -435,7 +428,7 @@ async function getBatchFlushDelayMs(env, now = Date.now()) {
 
   try {
     const settings = await loadSiteSettings(env.DB);
-    if (hasResourceAlertNotificationTarget(settings) && getResourceAlertConfig(settings).enabled) {
+    if (hasNotificationTarget(settings, 'resource') && getResourceAlertConfig(settings).enabled) {
       return UPDATE_RESOURCE_ALERT_BATCH_WINDOW_MS;
     }
   } catch (e) {

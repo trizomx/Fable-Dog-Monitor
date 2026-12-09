@@ -1854,6 +1854,41 @@ body.light #admin-content {
     }
 }
 
+/* Like Nezha's notification page, keep the two choices together above the
+   existing forms. Scope sizing here so Settings retains its original layout. */
+#admin-content .nz-notification-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    max-width: 58rem;
+    margin-bottom: 18px;
+}
+
+#admin-content .nz-notification-toolbar .nz-settings-subnav {
+    flex: 1 1 auto;
+    max-width: 32rem;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+#admin-content .nz-notification-toolbar > .btn {
+    flex: none;
+}
+
+#admin-content .nz-notification-page .settings-grid,
+#admin-content .nz-notification-page .settings-save-bar {
+    max-width: 58rem;
+}
+
+#admin-content .nz-notification-page .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+#admin-content .nz-notification-page .resource-alert-header {
+    margin-top: 16px;
+}
+
 /* Database actions: keep buttons at their natural size instead of stretching. */
 #admin-content .database-actions {
     display: flex;
@@ -2325,4 +2360,85 @@ html.admin-theme-fade::view-transition-old(root) {
 
 @media (prefers-reduced-motion: reduce) {
     html.admin-theme-fade::view-transition-old(root) { animation-duration: 0s; }
+}
+
+#admin-content .nz-notify-heading, #admin-content .nz-notify-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+#admin-content .nz-notify-heading { margin-bottom: 1rem; }
+#admin-content .nz-notify-heading .section-title { margin: 0; }
+#admin-content .nz-notify-card {
+  border: 1px solid var(--nz-border, var(--border-color));
+  border-radius: .65rem;
+  padding: .75rem;
+  margin-bottom: .65rem;
+}
+#admin-content .nz-notify-item {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+  padding: .25rem;
+}
+#admin-content .nz-notify-card > .nz-notify-list-row.nz-notify-item {
+  width: 100%;
+  justify-content: flex-start;
+}
+#admin-content .nz-notify-item > strong, #admin-content .nz-notify-badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#admin-content .nz-notify-item > strong { flex: 0 1 auto; }
+#admin-content .nz-notify-badge, #admin-content .nz-notify-empty {
+  color: var(--nz-muted-fg, var(--text-secondary));
+  font-size: .82rem;
+}
+#admin-content .nz-notify-card-body { margin-top: .75rem; min-width: 0; }
+#admin-content .nz-notify-preferences { margin-top: .75rem; }
+#admin-content .nz-notify-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: .55rem;
+  margin-top: .8rem;
+}
+#admin-content .nz-notify-actions-end { justify-content: flex-end; }
+#admin-content .nz-notify-targets {
+  min-width: 0;
+  padding: .5rem .75rem;
+  margin: 0 0 .85rem;
+  border: 1px solid var(--nz-border, var(--border-color));
+  border-radius: .5rem;
+}
+#admin-content .nz-notify-target {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin: .25rem .85rem .25rem 0;
+  word-break: break-word;
+}
+#admin-content .nz-notify-add { position: relative; }
+#admin-content .nz-notify-add summary { list-style: none; }
+#admin-content .nz-notify-add summary::-webkit-details-marker { display: none; }
+#admin-content .nz-notify-add-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + .35rem);
+  z-index: 4;
+  display: grid;
+  gap: .3rem;
+  padding: .4rem;
+  min-width: max-content;
+  border: 1px solid var(--nz-border, var(--border-color));
+  border-radius: .5rem;
+  background: var(--nz-card, var(--bg-primary));
 }

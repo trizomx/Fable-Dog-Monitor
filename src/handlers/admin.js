@@ -1,15 +1,16 @@
+import { normalizeNotificationDelivery, notificationDeliveryDraft, withNotificationChannel, NOTIFICATION_CATEGORIES } from '../shared/notification-channels.js';
 import { agentUpgradeAdminActions } from '../features/agentUpgrade/handlers.js';
 import { monitorAdminActions } from '../features/monitoring/handlers.js';
 import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, clearServersListCache } from '../utils/cache.js';
-import { clearAppearanceSettingsCache, isValidThemeOptions, isWssReportConfigured, isWssReportEnabled, normalizeBooleanSetting, normalizeDefaultLanguage, normalizeDisplayMode, normalizeExpireNotificationTime, normalizeExpireReminder, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, normalizeNotificationLanguage, normalizeNotificationTemplate, normalizeNotificationTimezone, normalizeNotificationWebhookBody, normalizeNotificationWebhookFormat, normalizeNotificationWebhookHeaders, normalizeNotificationWebhookMethod, normalizePreferredTheme, normalizeResourceAlertRules, normalizeTgNotify, normalizeWssReportHours, saveSiteOptions, saveAppearanceOptions, saveThemeOptions, validateAppPassword, validateUserAgent, SITE_FIELDS, APPEARANCE_FIELDS, IMPORTABLE_SITE_FIELDS, IMPORTABLE_APPEARANCE_FIELDS, loadSiteSettings, loadAppearanceOptions } from '../utils/settings.js';
+import { clearAppearanceSettingsCache, isValidThemeOptions, isWssReportConfigured, isWssReportEnabled, normalizeBooleanSetting, normalizeDefaultLanguage, normalizeDisplayMode, normalizeExpireNotificationTime, normalizeExpireReminder, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, normalizeNotificationLanguage, normalizeNotificationTemplate, normalizeNotificationTimezone, normalizeNotificationWebhookBody, normalizeNotificationWebhookFormat, normalizeNotificationWebhookHeaders, normalizeNotificationWebhookMethod, normalizePreferredTheme, normalizeResourceAlertRules, normalizeResourceAlertRule, RESOURCE_ALERT_RULES_MAX, normalizeTgNotify, normalizeWssReportHours, saveSiteOptions, saveAppearanceOptions, saveThemeOptions, validateAppPassword, validateUserAgent, SITE_FIELDS, APPEARANCE_FIELDS, IMPORTABLE_SITE_FIELDS, IMPORTABLE_APPEARANCE_FIELDS, loadSiteSettings, loadAppearanceOptions } from '../utils/settings.js';
 import { mergeMetricsIntoServer } from '../utils/metrics.js';
 import { normalizePctOrNull } from '../utils/traffic.js';
 import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
 import { AppError, createSuccessResponse, createBadRequestResponse, createUnauthorizedResponse, createErrorResponse } from '../utils/errors.js';
 import { addServerColumns } from '../database/updateDatabase.js';
-import { clearResourceAlertState, isSmtpNotificationTarget, sendNotification } from '../services/notification.js';
+import { clearResourceAlertState, isSmtpNotificationTarget, isValidSmtpNotificationToken, sendNotification } from '../services/notification.js';
 import { getNotificationMessages } from '../services/notificationMessages.js';
 import { HISTORY_PARTITION_PICK_SQL, insertServerWithPartition } from '../database/indexOptimization.js';
 import { isValidTrafficCorrection, normalizeConnectionMode, normalizePingMode, normalizeWssReportInterval, validateAgentConfigInput, validatePingNode, validateNetworkInterfaces } from '../utils/agentConfig.js';
@@ -714,6 +715,17 @@ async function handleD1UsageAction({ data, sys }) {
 }
 
 async function handleSendTestNotificationAction({ data }) {
+  const isChannelTest = Object.hasOwn(data, 'notification_channel');
+  if (isChannelTest) {
+    const config = normalizeNotificationDelivery({ channels: [data.notification_channel], routes: {} });
+    if (!config || (config.channels[0].type === 'smtp' && !isValidSmtpNotificationToken(config.channels[0].tg_bot_token))) {
+      return createBadRequestResponse('invalidNotificationChannel');
+    }
+    if (config.channels[0].notification_timezone !== undefined && !validateNotificationCardTimezone(config.channels[0].notification_timezone)) {
+      return createBadRequestResponse('invalidNotificationTimezone');
+    }
+    data = withNotificationChannel(data, config.channels[0]);
+  }
   const {
     tg_bot_token,
     tg_chat_id,
@@ -762,13 +774,98 @@ async function handleSendTestNotificationAction({ data }) {
       message: messages.testMessage
     });
     if(result) {
+      if (isChannelTest) return createBadRequestResponse('testNotificationFailed');
       console.warn('Test notification failed:', result);
       // 附带具体失败原因，前端 i18n 未命中时会原样展示（不含密码等敏感信息）
       return createBadRequestResponse(`testNotificationFailed: ${result}`);
     }
     return createSuccessResponse({ success: true, message: 'testNotificationSent' });
   } catch (e) {
-    return createBadRequestResponse(`testNotificationFailed: ${e?.message || e}`);
+    return createBadRequestResponse(isChannelTest ? 'testNotificationFailed' : `testNotificationFailed: ${e?.message || e}`);
+  }
+}
+
+function validateNotificationCardTimezone(value) {
+  try {
+    if (typeof value !== 'string' || !value.trim() || value.length > 64) return false;
+    new Intl.DateTimeFormat('en', { timeZone: value.trim() }).format(0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function handleSaveNotificationCard({ env, data }) {
+  const { kind, category, channel, id, rule, ids, value, hour, timezone } = data;
+  const invalid = () => { throw new Error('invalidNotificationChannel'); };
+  if (!['channel', 'delete-channel', 'category', 'resource-rule', 'delete-resource-rule'].includes(kind)) {
+    return createBadRequestResponse('invalidNotificationChannel');
+  }
+  try {
+    await saveSiteOptions(env.DB, previous => {
+      const delivery = notificationDeliveryDraft(previous, normalizeNotificationLanguage(previous.notification_language) === 'zh' ? '原有渠道' : 'Default channel');
+      const resources = normalizeResourceAlertRules(previous.resource_alert_rules);
+      const updates = {};
+      if (kind === 'channel') {
+        const normalized = normalizeNotificationDelivery({ channels: [channel], routes: {} })?.channels[0];
+        if (!normalized || (normalized.type === 'smtp' && !isValidSmtpNotificationToken(normalized.tg_bot_token))) invalid();
+        if (normalized.notification_timezone !== undefined && !validateNotificationCardTimezone(normalized.notification_timezone)) {
+          throw new Error('invalidNotificationTimezone');
+        }
+        normalized.notification_timezone = normalizeNotificationTimezone(normalized.notification_timezone ?? previous.notification_timezone);
+        normalized.notification_language = normalizeNotificationLanguage(normalized.notification_language ?? previous.notification_language);
+        normalized.notification_template = normalizeNotificationTemplate(normalized.notification_template ?? previous.notification_template);
+        const index = delivery.channels.findIndex(item => item.id === normalized.id);
+        if (index >= 0) delivery.channels[index] = normalized;
+        else delivery.channels.push(normalized);
+      } else if (kind === 'delete-channel') {
+        if (typeof id !== 'string') invalid();
+        delivery.channels = delivery.channels.filter(item => item.id !== id);
+        for (const key of Object.keys(delivery.routes)) delivery.routes[key] = delivery.routes[key].filter(item => item !== id);
+        for (const item of resources) {
+          if (item.notificationChannelIds) item.notificationChannelIds = item.notificationChannelIds.filter(target => target !== id);
+        }
+        updates.resource_alert_rules = resources;
+      } else if (kind === 'category') {
+        if (!NOTIFICATION_CATEGORIES.includes(category) || !Array.isArray(ids)) invalid();
+        delivery.routes[category] = ids;
+        if (category === 'offline') updates.tg_notify = normalizeTgNotify(value);
+        if (category === 'traffic') updates.traffic_alert_threshold = value;
+        if (category === 'expiry') {
+          if (!validateNotificationCardTimezone(timezone)) throw new Error('invalidNotificationTimezone');
+          updates.expire_reminder = normalizeExpireReminder(value);
+          updates.expire_notification_time = normalizeExpireNotificationTime(hour);
+          updates.expire_notification_timezone = normalizeNotificationTimezone(timezone);
+        }
+      } else if (kind === 'resource-rule') {
+        const normalized = normalizeResourceAlertRule(rule);
+        if (!normalized || !rule?.id) invalid();
+        const index = resources.findIndex(item => item.id === normalized.id);
+        if (index >= 0) resources[index] = normalized;
+        else {
+          if (resources.length >= RESOURCE_ALERT_RULES_MAX) invalid();
+          resources.push(normalized);
+        }
+        updates.resource_alert_rules = resources;
+      } else if (kind === 'delete-resource-rule') {
+        if (typeof id !== 'string') invalid();
+        updates.resource_alert_rules = resources.filter(item => item.id !== id);
+      }
+
+      const next = normalizeNotificationDelivery(delivery);
+      if (!next) invalid();
+      const savedIds = new Set(next.channels.map(item => item.id));
+      if ((updates.resource_alert_rules || resources).some(item => item.notificationChannelIds?.some(id => !savedIds.has(id)))) invalid();
+      updates.notification_delivery = next;
+      return updates;
+    });
+    return createSuccessResponse({ success: true, message: 'saveSuccess' });
+  } catch (error) {
+    if (['invalidNotificationChannel', 'invalidNotificationTimezone', 'settingsWriteConflict'].includes(error?.message)) {
+      return createBadRequestResponse(error.message);
+    }
+    console.error('[Notification] Failed to save a notification card:', error?.name);
+    return createBadRequestResponse('operationFailed');
   }
 }
 
@@ -790,6 +887,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   save_theme_options: handleSaveThemeOptionsAction,
   list: handleListAction,
   d1_usage: handleD1UsageAction,
+  save_notification_card: handleSaveNotificationCard,
   send_test_notification: handleSendTestNotificationAction
 };
 
@@ -924,7 +1022,17 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         ? normalizeResourceAlertRules(settings.resource_alert_rules)
         : currentResourceAlertRules;
       const resourceAlertEnabled = normalizedResourceAlertRules.length > 0;
-      if (tgNotify !== '0' || expireReminder !== '0' || resourceAlertEnabled) {
+      const deliverySupplied = Object.hasOwn(settings, 'notification_delivery');
+      const delivery = deliverySupplied ? normalizeNotificationDelivery(settings.notification_delivery) : null;
+      if (deliverySupplied && (!delivery || delivery.channels.some(channel =>
+        channel.type === 'smtp' && !isValidSmtpNotificationToken(channel.tg_bot_token)))) {
+        return createBadRequestResponse('invalidNotificationChannel');
+      }
+      const channelIds = new Set((delivery || sys?.notification_delivery)?.channels?.map(channel => channel.id) || []);
+      if (normalizedResourceAlertRules.some(rule => rule.notificationChannelIds?.some(id => !channelIds.has(id)))) {
+        return createBadRequestResponse('invalidNotificationChannel');
+      }
+      if (!deliverySupplied && sys?.notification_delivery == null && (tgNotify !== '0' || expireReminder !== '0' || resourceAlertEnabled)) {
         const webhookEnabled = settings.notification_webhook_enabled !== undefined
           ? normalizeBooleanSetting(settings.notification_webhook_enabled) === 'true'
           : normalizeBooleanSetting(sys?.notification_webhook_enabled) === 'true';
@@ -1054,6 +1162,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeNotificationWebhookHeaders(settings[field]);
           } else if (field === 'notification_webhook_body') {
             siteOptions[field] = normalizeNotificationWebhookBody(settings[field]);
+          } else if (field === 'notification_delivery') {
+            siteOptions[field] = delivery;
           } else if (field === 'notification_template') {
             siteOptions[field] = normalizeNotificationTemplate(settings[field]);
           } else if (field === 'theme_url') {

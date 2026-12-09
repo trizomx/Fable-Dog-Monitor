@@ -1,11 +1,20 @@
 <template>
-  <div id="tab-settings" class="tab-content" :class="{ active: activeTab === 'settings' }">
-    <div class="nz-settings-subnav" role="group" :aria-label="trans.settings">
+  <div id="tab-settings" class="tab-content" :class="{ active: activeTab === 'settings' || isNotificationsView, 'nz-notification-page': isNotificationsView }">
+    <div v-if="isNotificationsView" class="nz-notification-toolbar">
+      <div class="nz-settings-subnav" role="group" :aria-label="trans.notifications">
+        <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'delivery'" :class="{ active: notificationSubTab === 'delivery' }" @click="notificationSubTab = 'delivery'">{{ trans.notifications }}</button>
+        <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'rules'" :class="{ active: notificationSubTab === 'rules' }" @click="notificationSubTab = 'rules'">{{ trans.notificationAlertRules }}</button>
+      </div>
+    </div>
+    <div v-else class="nz-settings-subnav" role="group" :aria-label="trans.settings">
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'general'" :class="{ active: settingsSubTab === 'general' }" @click="settingsSubTab = 'general'">{{ trans.basicInfo }}</button>
-      <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'notifications'" :class="{ active: settingsSubTab === 'notifications' }" @click="settingsSubTab = 'notifications'">{{ trans.notifications }}</button>
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'security'" :class="{ active: settingsSubTab === 'security' }" @click="settingsSubTab = 'security'">{{ trans.securitySettings }}</button>
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'advanced'" :class="{ active: settingsSubTab === 'advanced' }" @click="settingsSubTab = 'advanced'">{{ trans.advancedSettings }}</button>
     </div>
+
+    <datalist id="fable-notification-timezones">
+      <option v-for="timezone in commonNotificationTimezones" :key="timezone" :value="timezone" />
+    </datalist>
 
     <div class="settings-grid">
       <div class="settings-section" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
@@ -270,16 +279,97 @@
         </div>
       </div>
 
-      <div class="settings-section" v-show="settingsSubTab === 'notifications'">
-        <div class="section-title"><span>▸</span> {{ trans.notifications }}</div>
-        <div class="form-row">
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.offlineAlert }}</label>
-            <select v-model="settings.tg_notify" class="form-select">
-              <option v-for="option in offlineNotifyOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
+      <section class="settings-section" v-show="settingsSubTab === 'delivery'" aria-labelledby="notification-delivery-title">
+        <div class="nz-notify-heading">
+          <h2 id="notification-delivery-title" class="section-title">{{ trans.notificationChannel }}</h2>
+          <button type="button" class="btn btn-primary btn-sm" :disabled="channels.length >= MAX_NOTIFICATION_CHANNELS" @click="addChannel">+ {{ trans.notificationAddChannel }}</button>
+        </div>
+        <p v-if="!channels.length" class="nz-notify-empty">{{ trans.notificationNoChannels }}</p>
+        <div v-for="channel in channels" :key="channel.id" class="nz-notify-card">
+          <div class="nz-notify-list-row">
+            <button type="button" class="nz-notify-item" :aria-expanded="selectedChannelId === channel.id" @click="selectedChannelId = selectedChannelId === channel.id ? '' : channel.id">
+              <span class="nz-notify-caret" aria-hidden="true">{{ selectedChannelId === channel.id ? '▾' : '▸' }}</span>
+              <strong>{{ channel.name || trans.notificationChannel }}</strong>
+              <span class="nz-notify-badge">{{ channelTypeNames[channel.type] }}</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="testNotificationLoading" @click="testChannel(channel)">{{ trans.sendTestNotification }}</button>
           </div>
+          <div v-show="selectedChannelId === channel.id" class="nz-notify-card-body">
+            <div class="form-row">
+              <label class="form-group flex-1">
+                <span class="form-label">{{ trans.notificationChannelName }}</span>
+                <input v-model.trim="channel.name" class="form-input" maxlength="64">
+              </label>
+              <label class="form-group flex-1">
+                <span class="form-label">{{ trans.notificationChannelType }}</span>
+                <select :value="channel.type" class="form-select" @change="changeChannelType(channel, $event.target.value)">
+                  <option v-for="type in NOTIFICATION_CHANNEL_TYPES" :key="type" :value="type">{{ channelTypeNames[type] }}</option>
+                </select>
+              </label>
+            </div>
+            <NotificationChannelFields :key="channel.type" :ref="el => setChannelInput(channel.id, el)" :trans="trans" :channel="channel" />
+            <div class="form-row nz-notify-preferences">
+              <label class="form-group flex-1">
+                <span class="form-label">{{ trans.notificationTimezone }}</span>
+                <input v-model.trim="channel.notification_timezone" class="form-input" list="fable-notification-timezones" placeholder="Asia/Shanghai" maxlength="64">
+              </label>
+              <label class="form-group flex-1">
+                <span class="form-label">{{ trans.notificationLanguage }}</span>
+                <select v-model="channel.notification_language" class="form-select">
+                  <option v-for="language in notificationLanguages" :key="language.code" :value="language.code">{{ language.nativeLabel }}</option>
+                </select>
+              </label>
+            </div>
+            <label class="form-group">
+              <span class="form-label">{{ trans.notificationTemplate }}</span>
+              <textarea v-model="channel.notification_template" class="form-textarea" rows="4" maxlength="4000"></textarea>
+            </label>
+            <div class="nz-notify-actions">
+              <button type="button" class="btn btn-red btn-sm" :disabled="notificationSaving" @click="removeChannel(channel.id)">{{ trans.delete }}</button>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="notificationSaving" @click="saveChannel(channel)">{{ trans.saveConfig }}</button>
+            </div>
+          </div>
+        </div>
+      </section>
 
+      <section class="settings-section" v-show="settingsSubTab === 'rules'" aria-labelledby="notification-rules-title">
+        <div class="nz-notify-heading">
+          <h2 id="notification-rules-title" class="section-title">{{ trans.notificationAlertRules }}</h2>
+          <details v-if="availableAlertTypes.length" ref="addAlertMenu" class="nz-notify-add">
+            <summary class="btn btn-primary btn-sm">+ {{ trans.notificationAddAlert }}</summary>
+            <div class="nz-notify-add-menu">
+              <button v-for="category in availableAlertTypes" :key="category" type="button" class="btn btn-secondary btn-sm" @click="addAlert(category)">{{ alertTypeNames[category] }}</button>
+            </div>
+          </details>
+        </div>
+        <p v-if="!visibleAlertTypes.length" class="nz-notify-empty">{{ trans.notificationNoAlerts }}</p>
+        <div v-for="category in visibleAlertTypes" :key="category" class="nz-notify-card">
+          <button type="button" class="nz-notify-item nz-notify-list-row" :aria-expanded="selectedAlert === category" @click="selectedAlert = selectedAlert === category ? '' : category">
+            <span class="nz-notify-caret" aria-hidden="true">{{ selectedAlert === category ? '▾' : '▸' }}</span>
+            <strong>{{ alertTypeNames[category] }}</strong>
+            <span class="nz-notify-badge">{{ channelSummary(category) }}</span>
+          </button>
+          <div v-show="selectedAlert === category" class="nz-notify-card-body">
+            <fieldset class="nz-notify-targets">
+              <legend>{{ trans.notificationSendTo }}</legend>
+              <div v-if="!savedChannels.length" class="text-muted text-sm">{{ trans.notificationNoChannels }}</div>
+              <label v-for="channel in savedChannels" :key="channel.id" class="nz-notify-target">
+                <input type="checkbox" :value="channel.id" :checked="settings.notificationDraft.routes[category]?.includes(channel.id)" @change="setAlertChannel(category, channel.id, $event.target.checked)" />
+                {{ channel.name || trans.notificationChannel }}
+              </label>
+              <p v-if="!settings.notificationDraft.routes[category]?.length" class="text-muted text-sm">{{ trans.notificationNoRecipients }}</p>
+            </fieldset>
+
+            <div v-if="category === 'offline'" class="form-row">
+              <div class="form-group flex-1">
+                <label class="form-label">{{ trans.offlineAlert }}</label>
+                <select v-model="settings.tg_notify" class="form-select">
+                  <option v-for="option in offlineNotifyOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </div>
+
+            </div>
+            <div v-else-if="category === 'expiry'" class="form-row">
           <div class="form-group flex-1">
             <label class="form-label">{{ trans.expireReminder }}</label>
             <select v-model="selectedExpireReminder" class="form-select">
@@ -298,327 +388,146 @@
               :placeholder="trans.expireReminderCustomPlaceholder || 'Days before expiration'"
             >
           </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.notificationChannel || 'Notification Channel' }}</label>
-            <select v-model="notificationChannel" class="form-select">
-              <option value="builtin">{{ trans.builtinNotification || 'Built-in' }}</option>
-              <option value="smtp">{{ trans.smtpNotification || 'SMTP Email' }}</option>
-              <option value="webhook">{{ trans.customWebhook || 'Custom Webhook' }}</option>
-            </select>
-          </div>
-        </div>
-
-        <div v-if="notificationChannel === 'builtin'" class="form-row">
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.telegramToken }}</label>
-            <div class="password-input-wrapper">
-              <input type="text" name="tg_bot_token" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.tg_bot_token" :class="['form-input', { 'secret-input-masked': !passwordVisible.tgBotToken }]" placeholder="Bot Token or Webhook URL">
-              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.tgBotToken" :label="trans.telegramToken" @toggle="$emit('toggle-password', 'tgBotToken')" />
-            </div>
-          </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.chatId }}</label>
-            <div class="password-input-wrapper">
-              <input type="text" name="tg_chat_id" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.tg_chat_id" :class="['form-input', { 'secret-input-masked': !passwordVisible.tgChatId }]" placeholder="Optional Chat ID">
-              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.tgChatId" :label="trans.chatId" @toggle="$emit('toggle-password', 'tgChatId')" />
-            </div>
-          </div>
-        </div>
-
-        <div v-else-if="notificationChannel === 'smtp'" class="resource-alert-rule">
-          <div class="resource-alert-rule-title">
-            <span>{{ trans.smtpNotification || 'SMTP Email' }}</span>
-            <HelpTooltip :text="trans.smtpTip || 'Sends plain-text email via cloudflare:sockets (25 port is blocked by Cloudflare Workers). QQ / 163 require an SMTP authorization code, not the login password.'" />
-          </div>
-
-          <div class="form-row">
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.smtpHost || 'SMTP Host' }}</label>
-              <input type="text" name="smtp_host" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model.trim="smtpConfig.host" @blur="validateSmtpField('host')" class="form-input" placeholder="smtp.example.com">
-              <p v-if="smtpErrors.host" class="text-danger text-sm">{{ smtpErrors.host }}</p>
-            </div>
-
-            <div class="form-group flex-1">
-              <label class="form-label">
-                {{ trans.smtpPort || 'Port' }}
-                <HelpTooltip :text="trans.smtpPortTip || 'Cloudflare Workers blocks port 25. Use 465 (implicit TLS) or 587 (STARTTLS).'" />
-              </label>
-              <input type="number" name="smtp_port" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model.trim="smtpConfig.port" @blur="validateSmtpField('port')" class="form-input" list="smtp-port-presets" placeholder="465">
-              <datalist id="smtp-port-presets">
-                <option v-for="port in smtpPortPresets" :key="port" :value="port"></option>
-              </datalist>
-              <p v-if="smtpErrors.port" class="text-danger text-sm">{{ smtpErrors.port }}</p>
-            </div>
-
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.smtpSecure || 'Encryption' }}</label>
-              <select v-model="smtpConfig.secure" @change="validateSmtpField('port')" class="form-select">
-                <option value="auto">{{ trans.smtpSecureAuto || 'Auto (by port)' }}</option>
-                <option value="tls">{{ trans.smtpSecureTls || 'Implicit TLS (465)' }}</option>
-                <option value="starttls">STARTTLS (587)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.smtpUser || 'Username' }}</label>
-              <input type="text" name="smtp_user" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model.trim="smtpConfig.username" @blur="validateSmtpField('username')" class="form-input" placeholder="you@example.com">
-              <p v-if="smtpErrors.username" class="text-danger text-sm">{{ smtpErrors.username }}</p>
-            </div>
-
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.smtpPassword || 'Password' }}</label>
-              <div class="password-input-wrapper">
-                <input type="text" name="smtp_password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="smtpConfig.password" @blur="validateSmtpField('password')" :class="['form-input', { 'secret-input-masked': !passwordVisible.smtpPassword }]" placeholder="SMTP password / app password">
-                <PasswordToggleButton class="password-toggle" :visible="passwordVisible.smtpPassword" :label="trans.smtpPassword || trans.password" @toggle="$emit('toggle-password', 'smtpPassword')" />
-              </div>
-              <p v-if="smtpErrors.password" class="text-danger text-sm">{{ smtpErrors.password }}</p>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.smtpFrom || 'From' }}</label>
-              <input type="text" name="smtp_from" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model.trim="smtpConfig.from" @blur="validateSmtpField('from')" class="form-input" placeholder="optional, defaults to username">
-              <p v-if="smtpErrors.from" class="text-danger text-sm">{{ smtpErrors.from }}</p>
-            </div>
-
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.smtpTo || 'Recipients' }}</label>
-              <input type="text" name="smtp_to" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model.trim="smtpConfig.to" @blur="validateSmtpField('to')" class="form-input" placeholder="a@example.com,b@example.com">
-              <p v-if="smtpErrors.to" class="text-danger text-sm">{{ smtpErrors.to }}</p>
-            </div>
-          </div>
-        </div>
-
-        <div v-else class="resource-alert-rule">
-          <div class="resource-alert-rule-title">
-            <span>{{ trans.customWebhook || 'Custom Webhook' }}</span>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.webhookUrl || 'Webhook URL' }}</label>
-              <div class="password-input-wrapper">
-                <input
-                  type="text"
-                  name="notification_webhook_url"
-                  autocomplete="off"
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-bwignore="true"
-                  data-form-type="other"
-                  v-model="settings.notification_webhook_url"
-                  :class="['form-input', { 'secret-input-masked': !passwordVisible.notificationWebhookUrl }]"
-                  placeholder="https://example.com/webhook"
-                >
-                <PasswordToggleButton class="password-toggle" :visible="passwordVisible.notificationWebhookUrl" :label="trans.webhookUrl" @toggle="$emit('toggle-password', 'notificationWebhookUrl')" />
-              </div>
-            </div>
-
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.webhookMethod || 'Method' }}</label>
-              <select v-model="settings.notification_webhook_method" class="form-select">
-                <option value="POST">POST</option>
-                <option value="GET">GET</option>
-              </select>
-            </div>
-
-            <div v-if="settings.notification_webhook_method !== 'GET'" class="form-group flex-1">
-              <label class="form-label">{{ trans.webhookFormat || 'Body Format' }}</label>
-              <select v-model="settings.notification_webhook_format" class="form-select">
-                <option value="json">JSON</option>
-                <option value="form">x-www-form-urlencoded</option>
-                <option value="text">Text</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group flex-1">
-              <label class="form-label">{{ trans.webhookHeaders || 'Headers' }}</label>
-              <textarea
-                v-model="settings.notification_webhook_headers"
-                class="form-textarea"
-                rows="4"
-                placeholder='{"Authorization":"Bearer your-token"}'
-              ></textarea>
-            </div>
-
-            <div class="form-group flex-1">
-              <label class="form-label">
-                {{ settings.notification_webhook_method === 'GET' ? (trans.webhookParams || 'Query Params') : (trans.webhookBody || 'Body') }}
-              </label>
-              <textarea
-                v-model="settings.notification_webhook_body"
-                class="form-textarea"
-                rows="6"
-                placeholder='{"title":"{{emoji}} {{event}}","content":"{{notification}}"}'
-              ></textarea>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group flex-1">
-            <label class="form-label">
-              {{ trans.notificationTimezone || 'Notification Timezone' }}
-              <HelpTooltip :text="trans.notificationTimezoneTip || 'Used only for notification output times and expiration reminder schedule.'" />
-            </label>
-            <select v-model="selectedNotificationTimezone" class="form-select">
-              <option v-for="timezone in commonNotificationTimezones" :key="timezone" :value="timezone">{{ timezone }}</option>
-              <option :value="CUSTOM_NOTIFICATION_TIMEZONE_VALUE">{{ trans.custom || 'Custom' }}</option>
-            </select>
-            <input
-              v-if="showCustomNotificationTimezone"
-              type="text"
-              v-model.trim="settings.notification_timezone"
-              class="form-input mt-2"
-              placeholder="Asia/Shanghai"
-            >
-          </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">
-              {{ trans.notificationLanguage }}
-              <HelpTooltip :text="trans.notificationLanguageTip" />
-            </label>
-            <select v-model="settings.notification_language" class="form-select">
-              <option v-for="language in notificationLanguages" :key="language.code" :value="language.code">{{ language.nativeLabel }}</option>
-            </select>
-          </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">
-              {{ trans.expireNotificationTime || 'Expiration Notification Time' }}
-              <HelpTooltip :text="trans.expireNotificationTimeTip || 'Check expiration and send reminders daily at this hour in the notification timezone. Use 0-23.'" />
-            </label>
-            <select v-model="settings.expire_notification_time" class="form-select">
-              <option v-for="hour in expireNotificationHourOptions" :key="hour" :value="hour">{{ hour }}</option>
-            </select>
-          </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">
-              {{ trans.trafficAlertThreshold }} (%)
-              <HelpTooltip :text="trans.trafficAlertThresholdTip" />
-            </label>
-            <input type="number" v-model.number="settings.traffic_alert_threshold" class="form-input" min="0" max="100" step="1" placeholder="0">
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.notificationTemplate || 'Notification Template' }}</label>
-            <textarea
-              v-model="settings.notification_template"
-              class="form-textarea"
-              rows="5"
-              placeholder="{{emoji}}【CF Server Monitor】{{event}}\n\n{{message}}\n\n{{time}}"
-            ></textarea>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group flex-1">
-            <button type="button" @click="$emit('send-test-notification')" class="btn btn-primary" :disabled="testNotificationLoading">{{ trans.sendTestNotification }}</button>
-          </div>
-        </div>
-
-        <div class="resource-alert-header">
-          <button
-            type="button"
-            class="resource-alert-toggle"
-            :aria-expanded="resourceAlertExpanded"
-            @click="toggleResourceAlertExpanded"
-          >
-            <span class="resource-alert-caret" :class="{ expanded: resourceAlertExpanded }">▸</span>
-            <span class="section-subtitle">{{ trans.resourceAlert }}</span>
-            <span class="resource-alert-count">[{{ resourceAlertRules.length }}]</span>
-            <span class="resource-alert-toggle-text">{{ resourceAlertToggleText }}</span>
-          </button>
-          <HelpTooltip :text="trans.resourceAlertTip" />
-          <button type="button" class="btn btn-primary btn-sm" @click="addResourceAlertRule">+ {{ trans.resourceAlertAddRule }}</button>
-        </div>
-
-        <div v-if="resourceAlertExpanded" class="resource-alert-body">
-          <div v-if="resourceAlertRules.length === 0" class="resource-alert-empty text-muted text-sm">
-            {{ trans.resourceAlertEmpty }}
-          </div>
-
-          <div v-for="(rule, index) in resourceAlertRules" :key="rule.id || index" class="resource-alert-rule">
-            <div class="resource-alert-rule-title">
-              <span>{{ trans.resourceAlertRule }} #{{ index + 1 }}</span>
-              <button type="button" class="btn btn-red btn-sm" @click="removeResourceAlertRule(index)">{{ trans.delete }}</button>
-            </div>
-
-            <div class="form-row">
               <div class="form-group flex-1">
-                <label class="form-label">{{ trans.resourceAlertRuleName }}</label>
-                <input
-                  :ref="el => setResourceAlertRuleNameInput(rule.id, el)"
-                  type="text"
-                  v-model="rule.name"
-                  class="form-input"
-                  :placeholder="trans.resourceAlertRuleNamePlaceholder"
-                >
-              </div>
-
-              <div class="form-group flex-1">
-                <label class="form-label">{{ trans.resourceAlertMetric }}</label>
-                <select :value="rule.metric" class="form-select" @change="onResourceAlertMetricChange(rule, $event)">
-                  <option v-for="option in resourceAlertMetricOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                <label class="form-label">
+                  {{ trans.expireNotificationTime || 'Expiration Notification Time' }}
+                  <HelpTooltip :text="trans.expireNotificationTimeTip || 'Check expiration and send reminders daily at this hour in the notification timezone. Use 0-23.'" />
+                </label>
+                <select v-model="settings.expire_notification_time" class="form-select">
+                  <option v-for="hour in expireNotificationHourOptions" :key="hour" :value="hour">{{ hour }}</option>
                 </select>
               </div>
+              <label class="form-group flex-1">
+                <span class="form-label">{{ trans.notificationTimezone }}</span>
+                <input v-model.trim="settings.expire_notification_timezone" class="form-input" list="fable-notification-timezones" placeholder="Asia/Shanghai" maxlength="64">
+              </label>
 
+            </div>
+            <div v-else-if="category === 'traffic'" class="form-row">
               <div class="form-group flex-1">
-                <label class="form-label">{{ trans.resourceAlertThreshold }}</label>
-                <input type="number" min="0" :max="resourceAlertThresholdMax(rule.metric)" step="1" v-model="rule.threshold" class="form-input" :placeholder="resourceAlertThresholdPlaceholder(rule.metric)">
+                <label class="form-label">
+                  {{ trans.trafficAlertThreshold }} (%)
+                  <HelpTooltip :text="trans.trafficAlertThresholdTip" />
+                </label>
+                <input type="number" v-model.number="settings.traffic_alert_threshold" class="form-input" min="0" max="100" step="1" placeholder="0">
               </div>
             </div>
+            <div v-else>
+              <div class="resource-alert-header">
+                <button
+                  type="button"
+                  class="resource-alert-toggle"
+                  :aria-expanded="resourceAlertExpanded"
+                  @click="toggleResourceAlertExpanded"
+                >
+                  <span class="resource-alert-caret" :class="{ expanded: resourceAlertExpanded }">▸</span>
+                  <span class="section-subtitle">{{ trans.resourceAlert }}</span>
+                  <span class="resource-alert-count">[{{ resourceAlertRules.length }}]</span>
+                  <span class="resource-alert-toggle-text">{{ resourceAlertToggleText }}</span>
+                </button>
+                <HelpTooltip :text="trans.resourceAlertTip" />
+                <button type="button" class="btn btn-primary btn-sm" @click="addResourceAlertRule">+ {{ trans.resourceAlertAddRule }}</button>
+              </div>
 
-            <div class="form-row">
-              <div class="form-group flex-1">
-                <label class="form-label">{{ trans.resourceAlertServers }}</label>
-                <details class="resource-alert-server-dropdown">
-                  <summary class="form-select resource-alert-server-summary">
-                    {{ resourceAlertServerSelectLabel(rule) }}
-                  </summary>
-                  <div class="resource-alert-server-menu">
-                    <label v-for="server in resourceAlertServerOptions" :key="server.id" class="resource-alert-server-option">
-                      <input
-                        type="checkbox"
-                        :checked="resourceAlertRuleHasServer(rule, server.id)"
-                        :disabled="isLastResourceAlertRuleServer(rule, server.id)"
-                        @change="toggleResourceAlertRuleServer(rule, server.id, $event.target.checked)"
-                      >
-                      <span>{{ server.name }}</span>
-                    </label>
+              <div v-if="resourceAlertExpanded" class="resource-alert-body">
+                <div v-if="resourceAlertRules.length === 0" class="resource-alert-empty text-muted text-sm">
+                  {{ trans.resourceAlertEmpty }}
+                </div>
+
+                <div v-for="(rule, index) in resourceAlertRules" :key="rule.id || index" class="resource-alert-rule">
+                  <div class="resource-alert-rule-title">
+                    <span>{{ trans.resourceAlertRule }} #{{ index + 1 }}</span>
                   </div>
-                </details>
-              </div>
 
-              <div class="form-group flex-1">
-                <label class="form-label">{{ trans.resourceAlertInterval }}</label>
-                <select v-model="rule.intervalMinutes" class="form-select">
-                  <option v-for="option in resourceAlertIntervalOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-              </div>
+                  <fieldset class="nz-notify-targets">
+                    <legend>{{ trans.notificationSendTo }}</legend>
+                    <label class="nz-notify-target">
+                      <input type="checkbox" :checked="rule.notificationChannelIds === undefined" @change="setResourceRouting(rule, $event.target.checked)" />
+                      {{ trans.notificationUseCategoryChannels }}
+                    </label>
+                    <div v-if="rule.notificationChannelIds !== undefined">
+                      <label v-for="channel in savedChannels" :key="channel.id" class="nz-notify-target">
+                        <input type="checkbox" :value="channel.id" v-model="rule.notificationChannelIds" />
+                        {{ channel.name || trans.notificationChannel }}
+                      </label>
+                      <p v-if="!rule.notificationChannelIds.length" class="text-muted text-sm">{{ trans.notificationNoRecipients }}</p>
+                    </div>
+                  </fieldset>
 
-              <div class="form-group flex-1">
-                <label class="form-label">{{ trans.resourceAlertMode }}</label>
-                <select v-model="rule.mode" class="form-select">
-                  <option value="average">{{ trans.resourceAlertModeAverage }}</option>
-                  <option value="continuous">{{ trans.resourceAlertModeContinuous }}</option>
-                </select>
+                  <div class="form-row">
+                    <div class="form-group flex-1">
+                      <label class="form-label">{{ trans.resourceAlertRuleName }}</label>
+                      <input
+                        :ref="el => setResourceAlertRuleNameInput(rule.id, el)"
+                        type="text"
+                        v-model="rule.name"
+                        class="form-input"
+                        :placeholder="trans.resourceAlertRuleNamePlaceholder"
+                      >
+                    </div>
+
+                    <div class="form-group flex-1">
+                      <label class="form-label">{{ trans.resourceAlertMetric }}</label>
+                      <select :value="rule.metric" class="form-select" @change="onResourceAlertMetricChange(rule, $event)">
+                        <option v-for="option in resourceAlertMetricOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                      </select>
+                    </div>
+
+                    <div class="form-group flex-1">
+                      <label class="form-label">{{ trans.resourceAlertThreshold }}</label>
+                      <input type="number" min="0" :max="resourceAlertThresholdMax(rule.metric)" step="1" v-model="rule.threshold" class="form-input" :placeholder="resourceAlertThresholdPlaceholder(rule.metric)">
+                    </div>
+                  </div>
+
+                  <div class="form-row">
+                    <div class="form-group flex-1">
+                      <label class="form-label">{{ trans.resourceAlertServers }}</label>
+                      <details class="resource-alert-server-dropdown">
+                        <summary class="form-select resource-alert-server-summary">
+                          {{ resourceAlertServerSelectLabel(rule) }}
+                        </summary>
+                        <div class="resource-alert-server-menu">
+                          <label v-for="server in resourceAlertServerOptions" :key="server.id" class="resource-alert-server-option">
+                            <input
+                              type="checkbox"
+                              :checked="resourceAlertRuleHasServer(rule, server.id)"
+                              :disabled="isLastResourceAlertRuleServer(rule, server.id)"
+                              @change="toggleResourceAlertRuleServer(rule, server.id, $event.target.checked)"
+                            >
+                            <span>{{ server.name }}</span>
+                          </label>
+                        </div>
+                      </details>
+                    </div>
+
+                    <div class="form-group flex-1">
+                      <label class="form-label">{{ trans.resourceAlertInterval }}</label>
+                      <select v-model="rule.intervalMinutes" class="form-select">
+                        <option v-for="option in resourceAlertIntervalOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                      </select>
+                    </div>
+
+                    <div class="form-group flex-1">
+                      <label class="form-label">{{ trans.resourceAlertMode }}</label>
+                      <select v-model="rule.mode" class="form-select">
+                        <option value="average">{{ trans.resourceAlertModeAverage }}</option>
+                        <option value="continuous">{{ trans.resourceAlertModeContinuous }}</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="nz-notify-actions">
+                    <button type="button" class="btn btn-red btn-sm" :disabled="notificationSaving" @click="removeResourceAlertRule(index)">{{ trans.delete }}</button>
+                    <button type="button" class="btn btn-primary btn-sm" :disabled="notificationSaving" @click="saveResourceRule(rule)">{{ trans.saveConfig }}</button>
+                  </div>
+                </div>
               </div>
+            </div>
+            <div class="nz-notify-actions nz-notify-actions-end">
+              <button type="button" class="btn btn-primary btn-sm" :disabled="notificationSaving" @click="saveAlertCategory(category)">{{ trans.saveConfig }}</button>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       <div class="settings-section" v-show="settingsSubTab === 'security'">
         <div class="section-title"><span>▸</span> {{ trans.securitySettings }}</div>
@@ -826,7 +735,7 @@
 
     </div>
 
-    <div class="settings-save-bar">
+    <div v-if="!isNotificationsView" class="settings-save-bar">
       <span class="settings-save-hint">{{ trans.saveHint }}</span>
       <button @click="$emit('save-settings')" class="btn btn-primary btn-lg" :disabled="saving || userAgentInvalid || appPasswordInvalid">{{ saving ? trans.saving : trans.saveConfig }}</button>
     </div>
@@ -837,6 +746,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import PasskeyManager from './PasskeyManager.vue'
+import NotificationChannelFields from './NotificationChannelFields.vue'
+import {
+  blankNotificationChannel, MAX_NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES,
+  NOTIFICATION_CHANNEL_TYPES, normalizeNotificationDelivery, notificationChannelPreferences
+} from '../../../../shared/notification-channels.js'
 import PasswordToggleButton from './PasswordToggleButton.vue'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY } from '../../../utils/constants.js'
 import { LANGUAGES, LANGUAGE_MAP } from '../../../locales'
@@ -865,16 +779,145 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
   changeAdminPassword: { type: Boolean, default: false },
   testNotificationLoading: { type: Boolean, default: false },
+  notificationSaving: { type: Boolean, default: false },
   d1UsageLoading: { type: Boolean, default: false }
 })
 
-const settingsSubTab = ref('general')
+// Keep drafts shared across Settings and Notifications.
+const isNotificationsView = computed(() => props.activeTab === 'notifications')
+const generalSubTab = ref('general')
+const notificationSubTab = ref('delivery')
+const settingsSubTab = computed({
+  get: () => isNotificationsView.value ? notificationSubTab.value : generalSubTab.value,
+  set: (value) => { generalSubTab.value = value }
+})
 
 const emit = defineEmits([
   'toggle-password', 'toggle-admin-password-change',
   'save-settings', 'upload-bg', 'upload-bg-mobile', 'upload-favicon',
-  'send-test-notification', 'query-d1-usage',
+  'send-test-notification', 'save-notification-card', 'query-d1-usage',
 ])
+
+const channels = computed(() => props.settings.notificationDraft?.channels || [])
+const savedChannels = computed(() => channels.value.filter(channel => props.settings.notificationSavedChannelIds.includes(channel.id)))
+const channelTypeNames = computed(() => ({
+  builtin: props.trans.builtinNotification, smtp: props.trans.smtpNotification, webhook: props.trans.customWebhook
+}))
+const alertTypeNames = computed(() => ({
+  offline: props.trans.offlineAlert, expiry: props.trans.expireReminder,
+  traffic: props.trans.trafficAlertThreshold, resource: props.trans.resourceAlert
+}))
+const selectedChannelId = ref('')
+const selectedAlert = ref('')
+const addAlertMenu = ref(null)
+const channelInputs = new Map()
+const setChannelInput = (id, el) => el ? channelInputs.set(id, el) : channelInputs.delete(id)
+watch(() => props.settings.notificationDraft, () => {
+  selectedChannelId.value = ''
+  selectedAlert.value = ''
+})
+const visibleAlertTypes = computed(() => {
+  if (!props.settings.notificationDraft) return []
+  const settings = props.settings
+  const enabled = {
+    offline: Number(settings.tg_notify) > 0, expiry: Number(settings.expire_reminder) > 0,
+    traffic: Number(settings.traffic_alert_threshold) > 0, resource: Boolean(settings.resource_alert_rules?.length)
+  }
+  return NOTIFICATION_CATEGORIES.filter(category => enabled[category] ||
+    Object.hasOwn(settings.notificationDraft.routes, category))
+})
+const availableAlertTypes = computed(() => NOTIFICATION_CATEGORIES.filter(category => category === 'resource' || !visibleAlertTypes.value.includes(category)))
+const channelSummary = category => {
+  const ids = props.settings.notificationDraft.routes[category] || []
+  return channels.value.filter(channel => ids.includes(channel.id)).map(channel => channel.name).join('、') ||
+    props.trans.notificationNoRecipientsShort
+}
+function setAlertChannel(category, id, enabled) {
+  const ids = new Set(props.settings.notificationDraft.routes[category] || [])
+  if (enabled) ids.add(id)
+  else ids.delete(id)
+  props.settings.notificationDraft.routes[category] = [...ids]
+}
+function addAlert(category) {
+  props.settings.notificationDraft.routes[category] ??= []
+  if (category === 'offline' && Number(props.settings.tg_notify) === 0) props.settings.tg_notify = '5'
+  if (category === 'expiry' && Number(props.settings.expire_reminder) === 0) props.settings.expire_reminder = '7'
+  if (category === 'traffic' && Number(props.settings.traffic_alert_threshold) === 0) props.settings.traffic_alert_threshold = 80
+  if (category === 'resource') addResourceAlertRule()
+  selectedAlert.value = category
+  if (addAlertMenu.value) addAlertMenu.value.open = false
+}
+function addChannel() {
+  if (channels.value.length >= MAX_NOTIFICATION_CHANNELS) return
+  const id = globalThis.crypto?.randomUUID?.() || `channel-${Date.now()}-${channels.value.length}`
+  const names = new Set(channels.value.map(channel => channel.name))
+  let index = 1
+  while (names.has(`${props.trans.notificationChannel} ${index}`)) index++
+  channels.value.push({
+    ...blankNotificationChannel(id, `${props.trans.notificationChannel} ${index}`),
+    ...notificationChannelPreferences(props.settings)
+  })
+  selectedChannelId.value = id
+}
+function changeChannelType(channel, type) {
+  if (type === channel.type) return
+  if (channel.type === 'smtp' || type === 'smtp') channel.tg_bot_token = ''
+  channel.type = type
+}
+function setResourceRouting(rule, inherit) {
+  if (inherit) delete rule.notificationChannelIds
+  else rule.notificationChannelIds = [...(props.settings.notificationDraft.routes.resource || [])]
+}
+function removeChannel(id) {
+  if (props.settings.notificationSavedChannelIds.includes(id)) {
+    emit('save-notification-card', { kind: 'delete-channel', id }, () => {
+      props.settings.notificationSavedChannelIds = props.settings.notificationSavedChannelIds.filter(item => item !== id)
+      discardChannel(id)
+    })
+  } else discardChannel(id)
+}
+
+function discardChannel(id) {
+  const draft = props.settings.notificationDraft
+  draft.channels.splice(draft.channels.findIndex(channel => channel.id === id), 1)
+  for (const category of Object.keys(draft.routes)) draft.routes[category] = draft.routes[category].filter(item => item !== id)
+  for (const rule of props.settings.resource_alert_rules || []) {
+    if (Array.isArray(rule.notificationChannelIds)) rule.notificationChannelIds = rule.notificationChannelIds.filter(item => item !== id)
+  }
+  if (selectedChannelId.value === id) selectedChannelId.value = ''
+}
+function saveChannel(channel) {
+  if (channelInputs.get(channel.id)?.validate() === false) return
+  const valid = normalizeNotificationDelivery({ channels: [channel], routes: {} })?.channels[0]
+  emit('save-notification-card', { kind: 'channel', channel: valid }, () => {
+    if (!props.settings.notificationSavedChannelIds.includes(channel.id)) props.settings.notificationSavedChannelIds.push(channel.id)
+  })
+}
+
+function saveAlertCategory(category) {
+  const payload = { kind: 'category', category, ids: [...(props.settings.notificationDraft.routes[category] || [])] }
+  if (category === 'offline') payload.value = props.settings.tg_notify
+  if (category === 'traffic') payload.value = props.settings.traffic_alert_threshold
+  if (category === 'expiry') {
+    payload.value = props.settings.expire_reminder
+    payload.hour = props.settings.expire_notification_time
+    payload.timezone = props.settings.expire_notification_timezone
+  }
+  emit('save-notification-card', payload)
+}
+
+function saveResourceRule(rule) {
+  emit('save-notification-card', { kind: 'resource-rule', rule }, () => {
+    if (!props.settings.notificationSavedResourceIds.includes(rule.id)) props.settings.notificationSavedResourceIds.push(rule.id)
+  })
+}
+
+function testChannel(channel) {
+  selectedChannelId.value = channel.id
+  if (channelInputs.get(channel.id)?.validate() === false) return
+  // Parent owns request lifecycle and translations for validation/feedback.
+  emit('send-test-notification', normalizeNotificationDelivery({ channels: [channel], routes: {} })?.channels[0] || null)
+}
 
 const isLocalHostname = (value) => {
   try {
@@ -912,10 +955,7 @@ const commonNotificationTimezones = [
 ]
 const EXPIRE_REMINDER_DAYS_MAX = 365
 const CUSTOM_EXPIRE_REMINDER_VALUE = '__custom__'
-const CUSTOM_NOTIFICATION_TIMEZONE_VALUE = '__custom__'
 const manualCustomExpireReminder = ref(false)
-const manualCustomNotificationTimezone = ref(false)
-const isCommonNotificationTimezone = (value) => commonNotificationTimezones.includes(String(value || '').trim())
 
 const isPresetExpireReminder = (value) => {
   const reminder = String(value ?? '').trim()
@@ -960,34 +1000,7 @@ watch(
   }
 )
 
-const selectedNotificationTimezone = computed({
-  get: () => {
-    const currentTimezone = String(props.settings.notification_timezone || '').trim()
-    if (manualCustomNotificationTimezone.value || (currentTimezone && !isCommonNotificationTimezone(currentTimezone))) {
-      return CUSTOM_NOTIFICATION_TIMEZONE_VALUE
-    }
-    return currentTimezone || 'UTC'
-  },
-  set: (value) => {
-    if (value === CUSTOM_NOTIFICATION_TIMEZONE_VALUE) {
-      manualCustomNotificationTimezone.value = true
-      return
-    }
-    manualCustomNotificationTimezone.value = false
-    props.settings.notification_timezone = value
-  }
-})
 
-const showCustomNotificationTimezone = computed(() => selectedNotificationTimezone.value === CUSTOM_NOTIFICATION_TIMEZONE_VALUE)
-
-watch(
-  () => props.settings.notification_timezone,
-  (value) => {
-    if (!String(value || '').trim() || isCommonNotificationTimezone(value)) {
-      manualCustomNotificationTimezone.value = false
-    }
-  }
-)
 
 const expireNotificationHourOptions = Array.from({ length: 24 }, (_, hour) => String(hour))
 
@@ -1080,198 +1093,6 @@ const formatWssHourRange = hour => {
 
 // SMTP 通知复用后端 tg_bot_token 字段，采用前缀协议存储（方案 A）：
 // smtp://<user>:<pass>@<host>:<port>?from=<from>&to=<a,b>&secure=<auto|tls|starttls>
-const SMTP_PORT_PRESETS = ['465', '587']
-const smtpPortPresets = SMTP_PORT_PRESETS
-const defaultSmtpConfig = () => ({
-  host: '',
-  port: '465',
-  username: '',
-  password: '',
-  from: '',
-  to: '',
-  secure: 'auto'
-})
-const smtpConfig = reactive(defaultSmtpConfig())
-const smtpChannelActive = ref(false)
-// SMTP 序列化结果是否已覆写共享的 tg_bot_token 字段；
-// 在 SMTP 配置成形（host/用户名/密码齐全）之前不覆写，避免清空 Telegram/飞书等已有渠道配置
-const smtpTokenApplied = ref(false)
-const smtpErrors = reactive({ host: '', username: '', password: '', port: '', from: '', to: '' })
-const SMTP_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-const isSmtpToken = token => String(token || '').trim().toLowerCase().indexOf('smtp:') === 0
-
-const safeDecode = value => {
-  try {
-    return decodeURIComponent(value)
-  } catch (_) {
-    return value
-  }
-}
-
-const buildSmtpToken = cfg => {
-  const host = String(cfg.host || '').trim()
-  if (!host) return ''
-  const userinfo = `${encodeURIComponent(cfg.username || '')}:${encodeURIComponent(cfg.password || '')}`
-  const params = new URLSearchParams()
-  if (String(cfg.from || '').trim()) params.set('from', String(cfg.from).trim())
-  if (String(cfg.to || '').trim()) params.set('to', String(cfg.to).trim())
-  if (cfg.secure && cfg.secure !== 'auto') params.set('secure', cfg.secure)
-  const query = params.toString()
-  const port = String(cfg.port || '').trim()
-  return `smtp://${userinfo}@${host}${port ? `:${port}` : ''}${query ? `?${query}` : ''}`
-}
-
-const parseSmtpToken = token => {
-  try {
-    const url = new URL(String(token).trim())
-    return {
-      host: url.hostname || '',
-      port: url.port || '',
-      username: safeDecode(url.username || ''),
-      password: safeDecode(url.password || ''),
-      from: url.searchParams.get('from') || '',
-      to: url.searchParams.get('to') || '',
-      secure: url.searchParams.get('secure') || 'auto'
-    }
-  } catch (_) {
-    return defaultSmtpConfig()
-  }
-}
-
-const applySmtpToken = token => {
-  Object.assign(smtpConfig, parseSmtpToken(token))
-}
-
-// 将 SMTP 表单序列化写入共享的 tg_bot_token；配置未成形时保留原有渠道值
-const syncSmtpToken = () => {
-  const token = buildSmtpToken(smtpConfig)
-  if (!smtpTokenApplied.value) {
-    if (!token || !smtpConfig.username || !smtpConfig.password) return
-    smtpTokenApplied.value = true
-  }
-  props.settings.tg_bot_token = token
-}
-
-const smtpRequiredMessage = () => props.trans.smtpFieldRequired || 'This field is required'
-
-const validateSmtpField = (field) => {
-  if (field === 'host' || field === 'username' || field === 'password') {
-    const valid = Boolean(String(smtpConfig[field] || '').trim())
-    smtpErrors[field] = valid ? '' : smtpRequiredMessage()
-    return valid
-  }
-  if (field === 'port') {
-    const port = Number(String(smtpConfig.port || '').trim())
-    if (!Number.isInteger(port) || port <= 0 || port > 65535 || port === 25) {
-      smtpErrors.port = props.trans.smtpPortInvalid || 'Invalid port (1-65535, port 25 is blocked by Cloudflare Workers)'
-      return false
-    }
-    // auto 模式下仅 465/587 可保证加密连接，其他端口必须显式选择加密方式，避免凭据明文传输
-    if (smtpConfig.secure === 'auto' && port !== 465 && port !== 587) {
-      smtpErrors.port = props.trans.smtpSecureRequired || 'Ports other than 465/587 require an explicit encryption method'
-      return false
-    }
-    smtpErrors.port = ''
-    return true
-  }
-  if (field === 'from') {
-    const value = String(smtpConfig.from || '').trim()
-    // 发件人可留空（默认使用用户名），填写时必须是合法邮箱地址
-    if (!value) {
-      smtpErrors.from = ''
-      return true
-    }
-    if (!SMTP_EMAIL_PATTERN.test(value)) {
-      smtpErrors.from = props.trans.smtpInvalidEmail || 'Enter a valid email address, e.g. user@example.com'
-      return false
-    }
-    smtpErrors.from = ''
-    return true
-  }
-  if (field === 'to') {
-    const list = String(smtpConfig.to || '')
-      .split(',')
-      .map(address => address.trim())
-      .filter(Boolean)
-    if (list.length === 0) {
-      smtpErrors.to = props.trans.smtpToRequired || 'At least one recipient email is required'
-      return false
-    }
-    if (list.some(address => !SMTP_EMAIL_PATTERN.test(address))) {
-      smtpErrors.to = props.trans.smtpInvalidEmail || 'Enter a valid email address, e.g. user@example.com'
-      return false
-    }
-    smtpErrors.to = ''
-    return true
-  }
-  return true
-}
-
-// 当前渠道为 SMTP 时校验全部必填项；供保存与测试通知前调用
-const validateSmtpFields = () => {
-  if (notificationChannel.value !== 'smtp') {
-    Object.keys(smtpErrors).forEach(key => { smtpErrors[key] = '' })
-    return true
-  }
-  return ['host', 'username', 'password', 'port', 'from', 'to']
-    .map(field => validateSmtpField(field))
-    .every(Boolean)
-}
-
-const notificationChannel = computed({
-  get: () => {
-    if (props.settings.notification_webhook_enabled) return 'webhook'
-    if (smtpChannelActive.value || isSmtpToken(props.settings.tg_bot_token)) return 'smtp'
-    return 'builtin'
-  },
-  set: (value) => {
-    if (value === 'webhook') {
-      smtpChannelActive.value = false
-      props.settings.notification_webhook_enabled = true
-      return
-    }
-    props.settings.notification_webhook_enabled = false
-    if (value === 'smtp') {
-      if (isSmtpToken(props.settings.tg_bot_token)) {
-        applySmtpToken(props.settings.tg_bot_token)
-        smtpTokenApplied.value = true
-      } else {
-        Object.assign(smtpConfig, defaultSmtpConfig())
-        smtpTokenApplied.value = false
-      }
-      smtpChannelActive.value = true
-      syncSmtpToken()
-      return
-    }
-    // builtin：仅当共享字段确实被 SMTP 覆写时才清理，保留尚未被覆盖的原渠道配置
-    if (isSmtpToken(props.settings.tg_bot_token)) {
-      props.settings.tg_bot_token = ''
-      props.settings.tg_chat_id = ''
-    }
-    smtpChannelActive.value = false
-    smtpTokenApplied.value = false
-  }
-})
-
-// smtpConfig 变化实时序列化到 tg_bot_token（仅 SMTP 渠道激活且配置成形后）
-watch(smtpConfig, () => {
-  if (smtpChannelActive.value) {
-    syncSmtpToken()
-  }
-}, { deep: true })
-
-// 外部（如设置加载）写入 smtp token 时反向解析到表单
-watch(() => props.settings.tg_bot_token, (token) => {
-  if (isSmtpToken(token)) {
-    smtpChannelActive.value = true
-    smtpTokenApplied.value = true
-    if (buildSmtpToken(smtpConfig) !== String(token).trim()) {
-      applySmtpToken(token)
-    }
-  }
-}, { immediate: true })
-
 const ensureResourceAlertRules = () => {
   if (!Array.isArray(props.settings.resource_alert_rules)) {
     props.settings.resource_alert_rules = []
@@ -1448,7 +1269,16 @@ const addResourceAlertRule = () => {
 }
 
 const removeResourceAlertRule = (index) => {
-  ensureResourceAlertRules().splice(index, 1)
+  const rules = ensureResourceAlertRules()
+  const id = rules[index]?.id
+  if (!id) return
+  const remove = () => {
+    const currentIndex = rules.findIndex(rule => rule.id === id)
+    if (currentIndex >= 0) rules.splice(currentIndex, 1)
+    props.settings.notificationSavedResourceIds = props.settings.notificationSavedResourceIds.filter(item => item !== id)
+  }
+  if (props.settings.notificationSavedResourceIds.includes(id)) emit('save-notification-card', { kind: 'delete-resource-rule', id }, remove)
+  else remove()
 }
 
 // 与服务端 settings.js / agent config.go 保持一致：只允许在请求头、config.conf、
@@ -1510,5 +1340,5 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', closeResourceAlertServerDropdowns)
 })
 
-defineExpose({ validateCspField, cspErrors, validateSmtpFields, smtpErrors })
+defineExpose({ validateCspField, cspErrors })
 </script>

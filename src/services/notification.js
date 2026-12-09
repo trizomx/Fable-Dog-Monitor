@@ -1,3 +1,4 @@
+import { normalizeNotificationDelivery, withNotificationChannel } from '../shared/notification-channels.js';
 import { getLatestTimestampsForAllServers } from '../database/schema.js';
 import { clearServersListCache, getAllServers } from '../utils/cache.js';
 import {
@@ -86,7 +87,7 @@ function formatLastReportTime(timestamp, settings = {}) {
 }
 
 function isExpireNotificationTimeDue(settings = {}, timestamp = Date.now()) {
-  const parts = getZonedDateParts(timestamp, settings.notification_timezone);
+  const parts = getZonedDateParts(timestamp, settings.expire_notification_timezone || settings.notification_timezone);
   if (!parts) return false;
   return Number(parts.hour) === Number(normalizeExpireNotificationTime(settings.expire_notification_time));
 }
@@ -338,6 +339,8 @@ function appendResourceAlertNotificationChunks(payloads, entries, options) {
     payloads.push({
       msg: nodeList,
       context: {
+        category: options.category,
+        ...(options.channelId ? { channelId: options.channelId } : {}),
         event: options.event,
         emoji: options.emoji,
         clients: chunkClients,
@@ -364,24 +367,29 @@ function appendResourceAlertNotificationChunks(payloads, entries, options) {
 }
 
 export function buildResourceAlertNotificationPayloads(alertNodes, recoveredNodes, settings = {}) {
-  const messages = getNotificationMessages(settings);
   const payloads = [];
-  appendResourceAlertNotificationChunks(
-    payloads,
-    buildGroupedResourceAlertEntries(alertNodes, 'triggerValue', messages),
-    {
-      event: messages.events.resourceAlert,
-      emoji: '❌'
+  function append(nodes, valueKey, eventKey, emoji) {
+    const messages = getNotificationMessages(settings);
+    const options = { category: 'resource', event: messages.events[eventKey], emoji };
+    if (settings.notification_delivery == null || settings.notification_delivery === '') {
+      appendResourceAlertNotificationChunks(payloads, buildGroupedResourceAlertEntries(nodes, valueKey, messages), options);
+      return;
     }
-  );
-  appendResourceAlertNotificationChunks(
-    payloads,
-    buildGroupedResourceAlertEntries(recoveredNodes, 'current', messages),
-    {
-      event: messages.events.resourceRecovered,
-      emoji: '✅'
+    const config = normalizeNotificationDelivery(settings.notification_delivery);
+    if (!config) return;
+    const grouped = new Map(config.channels.map(channel => [channel.id, []]));
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      const ids = node.rule?.notificationChannelIds ?? config.routes.resource ?? [];
+      for (const id of ids) grouped.get(id)?.push(node);
     }
-  );
+    for (const channel of config.channels) {
+      const localized = getNotificationMessages(withNotificationChannel(settings, channel));
+      const entries = buildGroupedResourceAlertEntries(grouped.get(channel.id), valueKey, localized);
+      appendResourceAlertNotificationChunks(payloads, entries, { ...options, event: localized.events[eventKey], channelId: channel.id });
+    }
+  }
+  append(alertNodes, 'triggerValue', 'resourceAlert', '❌');
+  append(recoveredNodes, 'current', 'resourceRecovered', '✅');
   return payloads;
 }
 
@@ -792,7 +800,13 @@ export function isSmtpNotificationTarget(token) {
   return String(token || '').trim().toLowerCase().indexOf('smtp:') === 0;
 }
 
-function hasNotificationTarget(settings) {
+export function hasNotificationTarget(settings, category) {
+  if (settings?.notification_delivery != null && settings.notification_delivery !== '') {
+    const route = settings.notification_delivery?.routes?.[category];
+    return (Array.isArray(route) && route.length > 0) ||
+      (category === 'resource' && Array.isArray(settings.resource_alert_rules) &&
+        settings.resource_alert_rules.some(rule => rule.notificationChannelIds?.length > 0));
+  }
   if (normalizeBooleanSetting(settings?.notification_webhook_enabled) === 'true') {
     return String(settings?.notification_webhook_url || '').trim().length > 0;
   }
@@ -829,7 +843,7 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
     const pctServer = normalizePctOrNull(server.traffic_alert_percent);
     const effectivePct = pctServer === null ? globalPct : pctServer;
     if (effectivePct <= 0) return;                 // 阈值关闭 / 该服务器显式关闭
-    if (!hasNotificationTarget(settings)) return;  // 未配置通知渠道：不发也不写
+    if (!hasNotificationTarget(settings, 'traffic')) return;  // 未配置通知渠道：不发也不写
 
     const used = Math.round(getTrafficUsageBytes(
       metrics.net_rx_monthly,
@@ -860,20 +874,13 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
 
     // 先发后写
     const serverName = server.name || server.id;
-    const messages = getNotificationMessages(settings);
-    const usage = messages.trafficUsed({
-      usedGb: (used / GB).toFixed(1),
-      limitGb: limit,
-      percent: percent.toFixed(1),
-      threshold: effectivePct
-    });
-    const msg = `${serverName}  ${usage}`;
-    const err = await sendNotification(settings, msg, {
-      event: messages.events.trafficAlert,
-      emoji: '📈',
-      clients: [serverName],
-      count: 1,
-      message: msg
+    const err = await sendRenderedNotification(settings, 'traffic', channelSettings => {
+      const messages = getNotificationMessages(channelSettings);
+      const usage = messages.trafficUsed({
+        usedGb: (used / GB).toFixed(1), limitGb: limit, percent: percent.toFixed(1), threshold: effectivePct
+      });
+      const msg = `${serverName}  ${usage}`;
+      return { msg, context: { event: messages.events.trafficAlert, emoji: '📈', clients: [serverName], count: 1 } };
     });
     if (err) return; // 失败：不写，下次上报重试
 
@@ -998,7 +1005,52 @@ async function sendSmtpNotification(settings, context, formattedMsg) {
   }
 }
 
-export async function sendNotification(settings, msg, notificationContext = {}) {
+function sendRenderedNotification(settings, category, render) {
+  return sendNotification(settings, '', { category }, render);
+}
+
+export async function sendNotification(settings, msg, notificationContext = {}, render) {
+  const sendTo = channelSettings => {
+    if (!render) return sendSingleNotification(channelSettings, msg, notificationContext);
+    const localized = render(channelSettings);
+    return sendSingleNotification(channelSettings, localized.msg, { ...notificationContext, ...localized.context });
+  };
+  if (settings?.notification_delivery != null && settings.notification_delivery !== '' && notificationContext.category) {
+    const config = normalizeNotificationDelivery(settings.notification_delivery);
+    const ids = new Set(notificationContext.category === 'resource' && notificationContext.channelId
+      ? [notificationContext.channelId] : config?.routes[notificationContext.category] || []);
+    const targets = config?.channels.filter(channel => ids.has(channel.id)) || [];
+    // One failing provider cannot prevent delivery to other providers. Do not log endpoint credentials.
+    let failed = 0;
+    // Leave room for other sockets under the Workers per-invocation connection limit.
+    for (let offset = 0; offset < targets.length; offset += 3) {
+      const results = await Promise.allSettled(targets.slice(offset, offset + 3).map(channel =>
+        sendTo(withNotificationChannel(settings, channel))));
+      failed += results.filter(result => result.status === 'rejected' || result.value).length;
+    }
+    if (failed) {
+      console.warn('[Notification] Channel delivery failures:', notificationContext.category, failed, targets.length);
+      if (failed === targets.length || notificationContext.category !== 'traffic') {
+        return `Notification delivery failed for ${failed}/${targets.length} channels`;
+      }
+      // Traffic alerts run on every report. Each provider already retried independently;
+      // acknowledge partial success so working channels aren't spammed on every report.
+    }
+    return;
+  }
+  return sendTo(settings);
+}
+
+export function isValidSmtpNotificationToken(token) {
+  try {
+    parseSmtpNotificationConfig(token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function sendSingleNotification(settings, msg, notificationContext = {}) {
   const context = buildNotificationContext(settings || {}, msg, notificationContext);
   const formattedMsg = formatNotificationMessage(settings || {}, msg, context);
   context.notification = formattedMsg;
@@ -1193,7 +1245,7 @@ export async function checkOfflineNodes(db, options = {}) {
   const siteSettings = options.siteSettings ?? await loadSiteSettings(db);
   const tgNotifyMinutes = getTgNotifyMinutes(siteSettings.tg_notify);
 
-  if (tgNotifyMinutes === 0 || !hasNotificationTarget(siteSettings)) return;
+  if (tgNotifyMinutes === 0 || !hasNotificationTarget(siteSettings, 'offline')) return;
 
   try {
     const servers = (await getAllServers(db)).filter(server => server.offline_notify_disabled !== '1');
@@ -1251,31 +1303,20 @@ export async function checkOfflineNodes(db, options = {}) {
       ).bind(JSON.stringify(alertState)).run();
     }
 
-    const messages = getNotificationMessages(siteSettings);
     if (offlineNodes.length > 0) {
-      const nodeList = offlineNodes
-        .map(n => `${n.name}  ${messages.lastReport(formatLastReportTime(n.lastReportTime, siteSettings))}`)
-        .join('\n');
-      const msg = nodeList;
-      await sendNotification(siteSettings, msg, {
-        event: messages.events.offline,
-        emoji: '❌',
-        clients: offlineNodes.map(n => n.name),
-        count: offlineNodes.length,
-        message: nodeList
+      await sendRenderedNotification(siteSettings, 'offline', channelSettings => {
+        const messages = getNotificationMessages(channelSettings);
+        const msg = offlineNodes.map(n => `${n.name}  ${messages.lastReport(formatLastReportTime(n.lastReportTime, channelSettings))}`).join('\n');
+        return { msg, context: { event: messages.events.offline, emoji: '❌', clients: offlineNodes.map(n => n.name), count: offlineNodes.length } };
       });
     }
 
     if (recoveredNodes.length > 0) {
-      const nodeList = recoveredNodes.map(n => n.name).join('\n');
-      const msg = nodeList;
-      await sendNotification(siteSettings, msg, {
-        event: messages.events.recovered,
-        emoji: '✅',
-        clients: recoveredNodes.map(n => n.name),
-        count: recoveredNodes.length,
-        message: nodeList
-      });
+      await sendRenderedNotification(siteSettings, 'offline', channelSettings => ({
+        msg: recoveredNodes.map(n => n.name).join('\n'),
+        context: { event: getNotificationMessages(channelSettings).events.recovered, emoji: '✅',
+          clients: recoveredNodes.map(n => n.name), count: recoveredNodes.length }
+      }));
     }
   } catch (e) {
     console.error('离线检测失败:', e);
@@ -1290,7 +1331,7 @@ export async function checkResourceAlerts(env, options = {}) {
   // 每 2 分钟强制刷新一次设置，其余分钟复用缓存（TTL 120s），降低每分钟的 CPU 开销
   const forceRefresh = minute % 2 === 0;
   const siteSettings = options.siteSettings ?? await loadSiteSettings(db, { forceRefresh });
-  if (!hasNotificationTarget(siteSettings)) return;
+  if (!hasNotificationTarget(siteSettings, 'resource')) return;
 
   const resourceConfig = getResourceAlertConfig(siteSettings);
 
@@ -1481,9 +1522,9 @@ export async function checkExpiringServers(db, options = {}) {
     const allServers = await getAllServers(db);
     const expiringServers = [];
     const reminderDays = getExpireReminderDays(siteSettings.expire_reminder);
-    const shouldNotify = reminderDays > 0 && hasNotificationTarget(siteSettings);
+    const shouldNotify = reminderDays > 0 && hasNotificationTarget(siteSettings, 'expiry');
     const renewedServers = [];
-    const currentDateSerial = getZonedDateSerial(now, siteSettings.notification_timezone);
+    const currentDateSerial = getZonedDateSerial(now, siteSettings.expire_notification_timezone || siteSettings.notification_timezone);
 
     for (const s of allServers) {
       if (!s.expire_date) continue;
@@ -1518,43 +1559,29 @@ export async function checkExpiringServers(db, options = {}) {
       }
     }
 
-    const messages = getNotificationMessages(siteSettings);
     if (renewedServers.length > 0) {
       clearServersListCache();
 
-      // 续费成功提醒：与「到期提醒」开关解耦，只要配置了通知渠道就发送
-      if (hasNotificationTarget(siteSettings)) {
-        const renewalList = renewedServers.map(s => `${s.name}  ${messages.renewedUntil(s.expire_date)}`).join('\n');
-        debug(`[Cron] 发送自动续费成功通知: ${renewalList}`);
-        try {
-          await sendNotification(siteSettings, renewalList, {
-            event: messages.events.renewed,
-            emoji: '✅',
-            clients: renewedServers.map(s => s.name),
-            count: renewedServers.length,
-            message: renewalList
-          });
-        } catch (e) {
-          console.error('自动续费成功通知发送失败:', e);
-        }
+      // The renewal message uses the expiry rule's destinations, even if advance reminders are disabled.
+      if (hasNotificationTarget(siteSettings, 'expiry')) {
+        await sendRenderedNotification(siteSettings, 'expiry', channelSettings => {
+          const messages = getNotificationMessages(channelSettings);
+          return {
+            msg: renewedServers.map(s => `${s.name}  ${messages.renewedUntil(s.expire_date)}`).join('\n'),
+            context: { event: messages.events.renewed, emoji: '✅', clients: renewedServers.map(s => s.name), count: renewedServers.length }
+          };
+        });
       }
     }
 
     if (expiringServers.length > 0) {
-      const serverList = expiringServers.map(s => `${s.name}  ${messages.daysLeft(s.days)}  ${s.expire_date}`).join('\n');
-      const msg = serverList;
-      debug(`[Cron] 发送到期提醒通知: ${msg}`);
-      try {
-        await sendNotification(siteSettings, msg, {
-          event: messages.events.expiring,
-          emoji: '⚠️',
-          clients: expiringServers.map(s => s.name),
-          count: expiringServers.length,
-          message: serverList
-        });
-      } catch (e) {
-        console.error('服务器到期提醒通知发送失败:', e);
-      }
+      await sendRenderedNotification(siteSettings, 'expiry', channelSettings => {
+        const messages = getNotificationMessages(channelSettings);
+        return {
+          msg: expiringServers.map(s => `${s.name}  ${messages.daysLeft(s.days)}  ${s.expire_date}`).join('\n'),
+          context: { event: messages.events.expiring, emoji: '⚠️', clients: expiringServers.map(s => s.name), count: expiringServers.length }
+        };
+      });
     }
     return true;
   } catch (e) {

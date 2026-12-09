@@ -77,6 +77,7 @@
           <nav class="nz-admin-nav" aria-label="Admin navigation">
             <button class="nz-nav-tab" :class="{ active: activeTab === 'servers' }" @click="activeTab = 'servers'">{{ trans.servers }}</button>
             <button class="nz-nav-tab" :aria-pressed="activeTab === 'monitoring'" :class="{ active: activeTab === 'monitoring' }" @click="activeTab = 'monitoring'">{{ monitoringTitle }}</button>
+            <button class="nz-nav-tab" :aria-pressed="activeTab === 'notifications'" :class="{ active: activeTab === 'notifications' }" @click="activeTab = 'notifications'">{{ trans.notifications }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'settings' }" @click="activeTab = 'settings'">{{ trans.settings }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'database' }" @click="activeTab = 'database'">{{ trans.dbManagement }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'themeStore' }" @click="activeTab = 'themeStore'">{{ trans.themeStore }}</button>
@@ -95,7 +96,7 @@
           </div>
         </div>
 
-        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins' && activeTab !== 'monitoring'" class="nz-page-head">
+        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins' && activeTab !== 'monitoring' && activeTab !== 'notifications'" class="nz-page-head">
           <div>
             <h1>{{ activeTabTitle }}</h1>
             <p v-if="isMultipleMode">{{ selectedApiBase }}</p>
@@ -168,6 +169,7 @@
             :saving="saving"
             :change-admin-password="changeAdminPassword"
             :test-notification-loading="testNotificationLoading"
+            :notification-saving="notificationSaving"
             :d1-usage-loading="d1UsageLoading"
             @toggle-password="togglePassword"
             @toggle-admin-password-change="toggleAdminPasswordChange"
@@ -176,6 +178,7 @@
             @upload-bg-mobile="uploadBgMobile"
             @upload-favicon="uploadFavicon"
             @send-test-notification="sendTestNotification"
+            @save-notification-card="saveNotificationCard"
             @query-d1-usage="queryD1Usage"
           />
 
@@ -553,7 +556,7 @@
       <AdminToastStack
         :toasts="adminToasts"
         :trans="trans"
-        :raised="activeTab === 'settings'"
+        :raised="activeTab === 'settings' || activeTab === 'notifications'"
         @dismiss="toastQueue.dismiss"
         @pause-change="toastQueue.setPaused"
       />
@@ -577,6 +580,7 @@ import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
 import AgentUpgradeDialog from './components/AgentUpgradeDialog.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import { notificationDeliveryDraft, normalizeRuleChannelIds } from '../../../shared/notification-channels.js'
 import MonitoringPanel from './components/MonitoringPanel.vue'
 import MonitorSpinner from '../../components/MonitorSpinner.vue'
 import { monitorLabels } from './monitoring.js'
@@ -671,7 +675,6 @@ const normalizeTgNotifySetting = (value) => {
   return String(Math.max(minutes, 5))
 }
 
-const isTgNotifyEnabled = (value) => normalizeTgNotifySetting(value) !== '0'
 
 const EXPIRE_REMINDER_DAYS_MAX = 365
 const normalizeExpireReminderSetting = (value) => {
@@ -686,7 +689,6 @@ const normalizeExpireReminderSetting = (value) => {
   return '0'
 }
 
-const isExpireReminderEnabled = (value) => normalizeExpireReminderSetting(value) !== '0'
 
 const isValidNotificationTimezone = (value) => {
   const timezone = String(value || '').trim()
@@ -812,6 +814,7 @@ const normalizeResourceAlertRulesSetting = (value) => {
   }
   return rules.map((rule, index) => {
     const metric = normalizeResourceAlertMetricSetting(rule?.metric)
+    const notificationChannelIds = normalizeRuleChannelIds(rule?.notificationChannelIds)
     return {
       id: String(rule?.id || `rule_${index + 1}`).replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 64) || `rule_${index + 1}`,
       name: String(rule?.name || '').trim().slice(0, 80) || `Resource Alert ${index + 1}`,
@@ -819,14 +822,13 @@ const normalizeResourceAlertRulesSetting = (value) => {
       threshold: normalizeResourceAlertThresholdSetting(rule?.threshold, metric),
       servers: normalizeResourceAlertServersSetting(rule?.servers || rule?.serverIds),
       intervalMinutes: normalizeResourceAlertIntervalSetting(rule?.intervalMinutes || rule?.windowMinutes),
-      mode: normalizeResourceAlertModeSetting(rule?.mode)
+      mode: normalizeResourceAlertModeSetting(rule?.mode),
+      ...(notificationChannelIds !== undefined ? { notificationChannelIds } : {})
     }
   }).slice(0, 20)
 }
 
-const isResourceAlertEnabled = (rules) => normalizeResourceAlertRulesSetting(rules).length > 0
 
-const isNotificationWebhookEnabled = () => settings.value.notification_webhook_enabled === true
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -939,6 +941,7 @@ const activeTabTitle = computed(() => {
   const labels = {
     servers: trans.value.servers,
     monitoring: monitoringTitle.value,
+    notifications: trans.value.notifications,
     settings: trans.value.settings,
     database: trans.value.dbManagement,
     themeStore: trans.value.themeStore,
@@ -986,6 +989,10 @@ const settings = ref({
   expire_reminder: '0',
   resource_alert_rules: [],
   traffic_alert_threshold: 0,
+  notificationDraft: { channels: [], routes: {} },
+  notificationSavedChannelIds: [],
+  notificationSavedResourceIds: [],
+  expire_notification_timezone: 'UTC',
   tg_bot_token: '',
   tg_chat_id: '',
   notification_timezone: 'UTC',
@@ -1194,6 +1201,7 @@ const showAutoUpdateWarning = ref(false)
 const autoUpdatePendingEnable = ref(false)
 
 const testNotificationLoading = ref(false)
+const notificationSaving = ref(false)
 
 const settingsPanelRef = ref(null)
 
@@ -1539,6 +1547,7 @@ const loadSettings = async () => {
     if (!result.error) {
       const data = result.data
       const settingsData = data.settings || {}
+      const notificationDraft = notificationDeliveryDraft(settingsData, trans.value.notificationLegacyChannel)
       settings.value = {
         site_title: settingsData.site_title || '',
         custom_bg: settingsData.custom_bg || '',
@@ -1564,6 +1573,10 @@ const loadSettings = async () => {
         expire_reminder: normalizeExpireReminderSetting(settingsData.expire_reminder),
         resource_alert_rules: normalizeResourceAlertRulesSetting(settingsData.resource_alert_rules),
         traffic_alert_threshold: Number(settingsData.traffic_alert_threshold) || 0,
+        notificationDraft,
+        notificationSavedChannelIds: notificationDraft.channels.map(channel => channel.id),
+        notificationSavedResourceIds: normalizeResourceAlertRulesSetting(settingsData.resource_alert_rules).map(rule => rule.id),
+        expire_notification_timezone: normalizeNotificationTimezoneSetting(settingsData.expire_notification_timezone || settingsData.notification_timezone),
         tg_bot_token: settingsData.tg_bot_token || '',
         tg_chat_id: settingsData.tg_chat_id || '',
         notification_timezone: normalizeNotificationTimezoneSetting(settingsData.notification_timezone),
@@ -1629,6 +1642,7 @@ watch(
 )
 
 const saveSettings = async () => {
+  if (notificationSaving.value) return
   if (saving.value) return
 
   const jwtSecret = settings.value.jwt_secret
@@ -1650,21 +1664,6 @@ const saveSettings = async () => {
   const frontendWsTimeoutMinutes = Number(settings.value.frontend_ws_timeout_minutes)
   if (!Number.isInteger(frontendWsTimeoutMinutes) || frontendWsTimeoutMinutes < 0 || frontendWsTimeoutMinutes > FRONTEND_WS_TIMEOUT_MINUTES_MAX) {
     notifyWarning(trans.value.invalidFrontendWsTimeoutMinutes)
-    return
-  }
-
-  if (!isValidNotificationTimezone(settings.value.notification_timezone)) {
-    notifyWarning(trans.value.invalidNotificationTimezone || 'Notification timezone must be a valid IANA timezone, for example Asia/Shanghai')
-    return
-  }
-
-  if (normalizeExpireNotificationTimeSetting(settings.value.expire_notification_time) !== String(settings.value.expire_notification_time)) {
-    notifyWarning(trans.value.invalidExpireNotificationTime || 'Expiration notification time must be an integer from 0 to 23')
-    return
-  }
-
-  if (normalizeExpireReminderSetting(settings.value.expire_reminder) !== String(settings.value.expire_reminder)) {
-    notifyWarning(trans.value.invalidExpireReminder || `Expiration reminder must be an integer from 0 to ${EXPIRE_REMINDER_DAYS_MAX} days`)
     return
   }
 
@@ -1697,18 +1696,6 @@ const saveSettings = async () => {
     }
   }
 
-  if (isTgNotifyEnabled(settings.value.tg_notify) || isExpireReminderEnabled(settings.value.expire_reminder) || isResourceAlertEnabled(settings.value.resource_alert_rules)) {
-    if (isNotificationWebhookEnabled()) {
-      if (!settings.value.notification_webhook_url || settings.value.notification_webhook_url.trim().length === 0) {
-        notifyWarning(trans.value.notificationWebhookUrlRequired || 'Webhook URL is required')
-        return
-      }
-    } else if (!settings.value.tg_bot_token || settings.value.tg_bot_token.trim().length === 0) {
-      notifyWarning(trans.value.tgBotTokenRequired)
-      return
-    }
-  }
-
   const pingNodeValidation = getPingNodeValidation(settings.value)
   if (!pingNodeValidation.valid) {
     notifyWarning(buildPingNodeError(pingNodeValidation.field))
@@ -1727,10 +1714,7 @@ const saveSettings = async () => {
     if (!cspStaticValid || !cspApiValid) {
       return
     }
-    if (!settingsPanelRef.value.validateSmtpFields()) {
-      notifyWarning(trans.value.smtpConfigInvalid || 'SMTP configuration is incomplete, please check the SMTP settings')
-      return
-    }
+
   }
 
   saving.value = true
@@ -1760,22 +1744,6 @@ const saveSettings = async () => {
       wss_report_hours: normalizeWssReportHoursSetting(settings.value.wss_report_hours),
       frontend_ws_timeout_minutes: String(frontendWsTimeoutMinutes),
       long_history_points: normalizeLongHistoryPointsSetting(settings.value.long_history_points),
-      tg_notify: normalizeTgNotifySetting(settings.value.tg_notify),
-      expire_reminder: normalizeExpireReminderSetting(settings.value.expire_reminder),
-      resource_alert_rules: normalizeResourceAlertRulesSetting(settings.value.resource_alert_rules),
-      traffic_alert_threshold: String(Math.max(0, Math.min(100, Number(settings.value.traffic_alert_threshold) || 0))),
-      tg_bot_token: settings.value.tg_bot_token,
-      tg_chat_id: settings.value.tg_chat_id,
-      notification_timezone: normalizeNotificationTimezoneSetting(settings.value.notification_timezone),
-      notification_language: normalizeNotificationLanguageSetting(settings.value.notification_language),
-      expire_notification_time: normalizeExpireNotificationTimeSetting(settings.value.expire_notification_time),
-      notification_webhook_enabled: settings.value.notification_webhook_enabled ? 'true' : 'false',
-      notification_webhook_url: settings.value.notification_webhook_url,
-      notification_webhook_method: settings.value.notification_webhook_method === 'GET' ? 'GET' : 'POST',
-      notification_webhook_format: ['json', 'form', 'text'].includes(settings.value.notification_webhook_format) ? settings.value.notification_webhook_format : 'json',
-      notification_webhook_headers: settings.value.notification_webhook_headers,
-      notification_webhook_body: settings.value.notification_webhook_body,
-      notification_template: settings.value.notification_template,
       turnstile_enabled: settings.value.turnstile_enabled ? 'true' : 'false',
       turnstile_login_enabled: settings.value.turnstile_login_enabled ? 'true' : 'false',
       turnstile_site_key: settings.value.turnstile_site_key,
@@ -2564,27 +2532,52 @@ const queryD1Usage = async () => {
   }
 }
 
-const sendTestNotification = async () => {
+const saveNotificationCard = async (payload, onSaved) => {
+  if (notificationSaving.value || saving.value) return
+  if (payload.kind === 'channel' && !payload.channel) {
+    notifyWarning(trans.value.invalidNotificationChannel)
+    return
+  }
+  const timezone = payload.kind === 'channel' ? payload.channel.notification_timezone : payload.timezone
+  if (timezone !== undefined && !isValidNotificationTimezone(timezone)) {
+    notifyWarning(trans.value.invalidNotificationTimezone)
+    return
+  }
+  if (payload.category === 'expiry' && normalizeExpireReminderSetting(payload.value) !== String(payload.value)) {
+    notifyWarning(trans.value.invalidExpireReminder)
+    return
+  }
+  const index = selectedApiIndex.value
+  notificationSaving.value = true
+  try {
+    const result = await adminApiForSite({ ...payload, action: 'save_notification_card' })
+    if (index !== selectedApiIndex.value) return
+    if (!result.error && result.data?.success) {
+      onSaved?.()
+      notifySuccess(trans.value.saveSuccess)
+    } else notifyError(getMessage(result.error) || trans.value.operationFailed)
+  } catch (error) {
+    notifyError(getMessage(error.message) || trans.value.operationFailed)
+  } finally {
+    notificationSaving.value = false
+  }
+}
+
+const sendTestNotification = async (channel) => {
   if (testNotificationLoading.value) return
-  if (settingsPanelRef.value && !settingsPanelRef.value.validateSmtpFields()) {
+  if (!channel) {
+    notifyWarning(trans.value.invalidNotificationChannel)
+    return
+  }
+  if (channel.notification_timezone !== undefined && !isValidNotificationTimezone(channel.notification_timezone)) {
+    notifyWarning(trans.value.invalidNotificationTimezone)
     return
   }
   testNotificationLoading.value = true
   try {
     const result = await adminApiForSite({
       action: 'send_test_notification',
-      tg_bot_token: settings.value.tg_bot_token,
-      tg_chat_id: settings.value.tg_chat_id,
-      notification_webhook_enabled: settings.value.notification_webhook_enabled ? 'true' : 'false',
-      notification_webhook_url: settings.value.notification_webhook_url,
-      notification_webhook_method: settings.value.notification_webhook_method,
-      notification_webhook_format: settings.value.notification_webhook_format,
-      notification_webhook_headers: settings.value.notification_webhook_headers,
-      notification_webhook_body: settings.value.notification_webhook_body,
-      notification_template: settings.value.notification_template,
-      notification_timezone: normalizeNotificationTimezoneSetting(settings.value.notification_timezone),
-      notification_language: normalizeNotificationLanguageSetting(settings.value.notification_language),
-      expire_notification_time: normalizeExpireNotificationTimeSetting(settings.value.expire_notification_time)
+      notification_channel: channel
     })
     if (!result.error) {
       notifySuccess(getMessage(result.data?.message) || trans.value.testNotificationSent)

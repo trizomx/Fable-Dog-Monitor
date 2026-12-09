@@ -313,6 +313,23 @@ test('offline queries exclude disabled nodes and preserve trigger/recovery dedup
   assert.equal(messages.length, 2);
 });
 
+test('one offline event renders language, template, and report timestamps separately for each channel', async t => {
+  const messages = setup(t);
+  const channels = [
+    { id: 'en', name: 'English', type: 'builtin', tg_bot_token: 'fixture-en', tg_chat_id: 'en',
+      notification_language: 'en', notification_timezone: 'UTC', notification_template: 'EN {{event}} | {{message}} | {{time}}' },
+    { id: 'zh', name: 'Chinese', type: 'builtin', tg_bot_token: 'fixture-zh', tg_chat_id: 'zh',
+      notification_language: 'zh', notification_timezone: 'Asia/Shanghai', notification_template: 'CN {{event}} | {{message}} | {{time}}' }
+  ];
+  const settings = makeSettings({ notification_delivery: { channels, routes: { offline: ['en', 'zh'] } } });
+  const db = makeDb(settings);
+  db.timestamps.set('server-1', NOW - 12 * MINUTE);
+  await checkOfflineNodes(db, { siteSettings: settings });
+  assert.equal(messages.length, 2);
+  assert.match(messages.find(message => message.chat_id === 'en').text, /EN .*Last report: 2026\/10\/22 11:50:00.*12:02:00/);
+  assert.match(messages.find(message => message.chat_id === 'zh').text, /CN .*最后上报: 2026\/10\/22 19:50:00.*20:02:00/);
+});
+
 test('offline check does no history/state work when every node is disabled and skips D1 failures', async t => {
   const messages = setup(t);
   const settings = makeSettings();
