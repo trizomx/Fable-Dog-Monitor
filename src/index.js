@@ -1,3 +1,4 @@
+import { handleOfflineHistory } from './handlers/offlineHistory.js';
 import { initDatabase, pruneHistory, getMetricsHistory, clearHistory } from './database/schema.js';
 import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
 import { getPublicSiteNotices } from './plugins/store/index.js';
@@ -283,6 +284,7 @@ export default {
     }
 
     const routes = [
+      { method: 'POST', path: '/update/history', handler: () => handleOfflineHistory(request, env) },
       { method: 'POST', path: '/update', handler: () => handleUpdate(request, env, ctx) },
       { method: 'GET', path: '/update', handler: () => handleUpdateWebSocketUpgrade(request, env) },
       { method: 'GET', path: '/__do/health', handler: async () => {

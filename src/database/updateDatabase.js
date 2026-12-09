@@ -73,6 +73,7 @@ export async function addServerColumns(db) {
       report_interval: "INTEGER DEFAULT 60",
       wss_report_interval: "INTEGER DEFAULT 2",
       connection_mode: "TEXT DEFAULT 'auto'",
+      offline_history: "INTEGER DEFAULT 0",
       ping_mode: "TEXT DEFAULT 'tcp'",
       auto_update: "TEXT DEFAULT '0'",
       custom_ct: "TEXT DEFAULT ''",

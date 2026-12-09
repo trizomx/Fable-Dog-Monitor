@@ -254,6 +254,13 @@
           </div>
         </div>
 
+        <div class="form-group">
+          <label class="checkbox-item no-margin">
+            <input type="checkbox" v-model="editForm.offline_history">
+            <b>{{ trans.offlineHistoryEnabled || 'Offline history replay' }}</b>
+          </label>
+        </div>
+
         <div v-if="hasNodeNotificationOptions" class="form-group">
           <div class="checkbox-item no-margin">
             <input type="checkbox" v-model="editForm.offline_notify_disabled">

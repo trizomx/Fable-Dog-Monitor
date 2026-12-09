@@ -24,6 +24,7 @@ import {
   AGENT_CONFIG_SCHEMA_VERSION,
   DEFAULT_WSS_REPORT_INTERVAL,
   describeAgentConfig,
+  supportsOfflineHistory,
   normalizeWssReportInterval,
   normalizeAgentConfigSchemaVersion,
   serializeCorrection
@@ -825,13 +826,13 @@ export class MetricsBroadcaster {
     };
   }
 
-  async _loadAgentConfigDescriptor(serverId, forceRefresh = false, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION) {
+  async _loadAgentConfigDescriptor(serverId, forceRefresh = false, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false) {
     const [serverDetail, settings] = await Promise.all([
       this._getAgentServerDetail(serverId, forceRefresh),
       loadSiteSettings(this.env.DB, { forceRefresh })
     ]);
     if (!serverDetail) return null;
-    return describeAgentConfig(serverDetail, settings, schemaVersion);
+    return describeAgentConfig(serverDetail, settings, schemaVersion, offlineCapable);
   }
 
   _buildAgentConfigFrame(descriptor) {
@@ -858,7 +859,7 @@ export class MetricsBroadcaster {
 
     const clientMd5 = normalizeConfigMd5(context.agentConfig.md5);
     try {
-      const descriptor = await this._loadAgentConfigDescriptor(context.serverId, false, schemaVersion);
+      const descriptor = await this._loadAgentConfigDescriptor(context.serverId, false, schemaVersion, supportsOfflineHistory(context.agentVersion ?? context.attachment?.agentVersion));
       if (!descriptor) return null;
 
       const { configBody, configPayload, hasCorrection } = this._buildAgentConfigFrame(descriptor);
@@ -891,11 +892,12 @@ export class MetricsBroadcaster {
     let delivered = 0;
     let matched = 0;
 
-    const descriptorForSchema = (schema) => {
+    const descriptorForSchema = (schema, agentVersion) => {
       const schemaVersion = normalizeAgentConfigSchemaVersion(schema);
       if (!schemaVersion) return null;
       if (descriptors instanceof Map) {
-        return descriptors.get(schemaVersion) || null;
+        const capable = supportsOfflineHistory(agentVersion);
+        return (capable ? descriptors.get(`offline:${schemaVersion}`) : null) || descriptors.get(schemaVersion) || null;
       }
       return schemaVersion === AGENT_CONFIG_SCHEMA_VERSION ? descriptors : null;
     };
@@ -911,7 +913,7 @@ export class MetricsBroadcaster {
       }
       matched += 1;
 
-      const descriptor = descriptorForSchema(attachment.configSchema);
+      const descriptor = descriptorForSchema(attachment.configSchema, attachment.agentVersion);
       if (!descriptor) continue;
 
       const { configBody, configPayload, hasCorrection } = this._buildAgentConfigFrame(descriptor);
@@ -1066,6 +1068,14 @@ export class MetricsBroadcaster {
     for (let schemaVersion = AGENT_CONFIG_LEGACY_SCHEMA_VERSION; schemaVersion < AGENT_CONFIG_SCHEMA_VERSION; schemaVersion++) {
       const legacyDescriptor = await this._loadAgentConfigDescriptor(serverId, false, schemaVersion);
       if (legacyDescriptor) descriptors.set(schemaVersion, legacyDescriptor);
+    }
+
+    if (this._getAgentReportWebSockets().some(ws => {
+      const attachment = ws.deserializeAttachment() || {};
+      return attachment.serverId === serverId && supportsOfflineHistory(attachment.agentVersion);
+    })) {
+      const offlineDescriptor = await this._loadAgentConfigDescriptor(serverId, false, AGENT_CONFIG_SCHEMA_VERSION, true);
+      if (offlineDescriptor) descriptors.set(`offline:${AGENT_CONFIG_SCHEMA_VERSION}`, offlineDescriptor);
     }
 
     const result = this._pushAgentConfigFrame(serverId, descriptors);

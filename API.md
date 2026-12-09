@@ -907,6 +907,16 @@ Content-Type: application/json
 
 ***
 
+### 离线历史补报（可选）
+
+支持此功能的 Agent 使用独立的 `POST /update/history`，原 `/update` 协议不变。请求携带现有探针密钥、已存在的服务器 UUID 和 1–30 个原始毫秒时间戳样本：
+
+```json
+{"version":1,"secret":"<your-agent-secret>","id":"<existing-server-uuid>","samples":[{"ts":1737638400123,"metrics":{"cpu":14.2,"ram_used":256}}]}
+```
+
+成功返回 `{"version":1,"accepted":[1737638400123]}`，只确认已经持久化且内容相同的样本。每台节点按原时间戳去重，内容冲突不覆盖、不确认。超过 24 小时的旧样本返回 422，其余写入失败不确认。此入口不创建服务器、不广播实时指标、不更新最后上报时间、不触发告警；历史图仅用补报填补已有实时历史的空档。
+
 ### 2.5 `GET /api/ws` - WebSocket 实时推送
 
 **Request**

@@ -198,6 +198,7 @@
 </template>
 
 <script setup>
+import { isFableAgentReleaseVersion, normalizeAgentReleaseVersion } from '../../../../shared/fableAgentRelease.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getFlagRegionCode, formatBytes } from '../../../utils/api'
 import { getPublicAssetUrl } from '../../../utils/config'
@@ -494,11 +495,11 @@ const formatServerPrice = (server) => {
   return `${currency}${trimDisplayPrice(price)}/${cycleLabel}`
 }
 const isServerAutoRenewal = (server) => isEnabledFlag(server.auto_renewal)
-const normalizeVersion = (version) => String(version || '').trim()
 const getAgentVersionClass = (version) => {
-  const latest = normalizeVersion(props.latestAgentVersion)
+  if (isFableAgentReleaseVersion(version)) return 'text-green'
+  const latest = normalizeAgentReleaseVersion(props.latestAgentVersion)
   if (!latest) return ''
-  return normalizeVersion(version) === latest ? 'text-green' : 'text-red'
+  return normalizeAgentReleaseVersion(version) === latest ? 'text-green' : 'text-red'
 }
 const getServerQuery = () => props.selectedApiIndex ? `?apiIndex=${props.selectedApiIndex}` : ''
 // 详情页是公开页面，走域名根路径入口 /#/server/:id

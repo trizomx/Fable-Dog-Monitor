@@ -1,3 +1,4 @@
+import { mergeOfflineHistory, pruneOfflineHistory } from './offlineHistory.js';
 import { getAllServers, getLatestMetricsCache, setLatestMetricsCache, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration, clearAllCaches } from '../utils/cache.js';
 import { saveSiteOptions, debug, normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../utils/settings.js';
 import { attachDiskMetricsObject, flattenDiskMetrics, isDisabledProbeMetric, normalizeProbeMetricRow } from '../utils/metrics.js';
@@ -94,6 +95,7 @@ export async function initDatabase(db) {
           report_interval INTEGER DEFAULT 60,
           wss_report_interval INTEGER DEFAULT 2,
           connection_mode TEXT DEFAULT 'auto',
+          offline_history INTEGER DEFAULT 0,
           ping_mode TEXT DEFAULT 'tcp',
           auto_update TEXT DEFAULT '0',
           custom_ct TEXT DEFAULT '',
@@ -136,6 +138,7 @@ export async function clearHistory(db) {
     debug('✅ 已删除 metrics_history 表');
 
     await db.prepare(`DROP TABLE IF EXISTS metrics_history_old`).run();
+    await db.prepare('DROP TABLE IF EXISTS agent_offline_history').run();
     debug('✅ 已删除 metrics_history_old 表');
     
     dbInitialized = false;
@@ -316,7 +319,10 @@ export async function getMetricsHistory(
     `).bind(...bindValues).all();
   }
 
-  const result = rawResult.results.map(row => attachDiskMetricsObject(normalizeProbeMetricRow({
+  const historyRows = await mergeOfflineHistory(
+    db, serverId, queryStart, sparseQueryEnd, intervalMs, rawResult.results, columnList
+  );
+  const result = historyRows.map(row => attachDiskMetricsObject(normalizeProbeMetricRow({
     ...row,
     timestamp: Number(row.timestamp)
   })));
@@ -564,6 +570,7 @@ export async function pruneHistory(db, now = Date.now()) {
     });
     await db.batch(statements);
   }
+  await pruneOfflineHistory(db, now - MAX_HISTORY_HOURS * 3_600_000);
 }
 
 export async function saveMetricsHistory(db, serverId, historyPartitionId, metrics, regionCode = '', timestamp = null, agentVersion = '') {

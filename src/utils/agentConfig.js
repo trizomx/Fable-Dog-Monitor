@@ -1,3 +1,4 @@
+import { isFableAgentReleaseVersion } from '../shared/fableAgentRelease.js';
 import { md5Hash } from './common.js';
 import { isWssReportConfigured, sanitizeUserAgent } from './settings.js';
 
@@ -265,7 +266,13 @@ export function normalizeTrafficCorrection(value) {
   return isValidTrafficCorrection(value) ? Number(value) : 0;
 }
 
-export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION) {
+// The version header already exists on both real-time transports. A fork build
+// can advertise this config capability without changing the report or schema.
+export function supportsOfflineHistory(version) {
+  return isFableAgentReleaseVersion(version) || /(?:\+|\.)fablehistory1(?:$|\.)/.test(String(version || ''));
+}
+
+export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false) {
   const version = normalizeSchemaVersion(schemaVersion);
   const collectInterval = storedInteger(server?.collect_interval, ALLOWED_COLLECT_INTERVALS, 0);
   let reportInterval = storedInteger(server?.report_interval, ALLOWED_REPORT_INTERVALS, 60);
@@ -338,6 +345,10 @@ export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_
     config.ping_mode = normalizePingMode(server?.ping_mode) || PING_MODE_TCP;
   }
 
+  if (offlineCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
+    config.offline_history = server?.offline_history === 1 || server?.offline_history === '1' ? 1 : 0;
+  }
+
   return config;
 }
 
@@ -366,6 +377,10 @@ export function serializeAgentConfig(config) {
   if (Object.prototype.hasOwnProperty.call(config, 'ping_mode')) {
     serialized += `&ping_mode=${config.ping_mode}`;
   }
+  if (Object.hasOwn(config, 'offline_history')) {
+    serialized += `&offline_history=${config.offline_history}`;
+  }
+
   return serialized;
 }
 
@@ -375,8 +390,8 @@ export function serializeCorrection(correction) {
     `&tx_correction=${correction.tx_correction}`;
 }
 
-export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION) {
-  const config = buildAgentConfig(server, settings, schemaVersion);
+export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false) {
+  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable);
   const serialized = serializeAgentConfig(config);
   const md5 = await md5Hash(serialized);
 

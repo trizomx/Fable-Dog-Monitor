@@ -576,6 +576,7 @@ import {
   buildCustomInstallCommand,
   buildUninstallCommand
 } from '../../utils/install-command.js'
+import { FABLE_AGENT_INSTALL_TARGET, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../../../shared/fableAgentRelease.js'
 import { normalizeLanguagePreference, normalizeNotificationLanguagePreference, t, useTranslation } from '../../utils/i18n'
 import { PING_NODE_FIELDS, validatePingNode } from '../../utils/pingNode.js'
 import { normalizeDisplayMode, resolveDisplayMode } from '../../utils/displayMode.js'
@@ -1124,6 +1125,7 @@ const createBatchEditDefaults = () => ({
   tx_correction: '',
   auto_update: false,
   is_hidden: false,
+  offline_history: false,
   offline_notify_disabled: false
 })
 
@@ -1169,7 +1171,7 @@ const settingsPanelRef = ref(null)
 const showCopyModal = ref(false)
 const copyServerId = ref('')
 const currentServerName = ref('')
-const targetOs = ref('linux')
+const targetOs = ref(FABLE_AGENT_INSTALL_TARGET)
 const installMode = ref('current-user')
 const installGhProxy = ref('')
 const installVersion = ref('')
@@ -1196,7 +1198,7 @@ const txCorrection = ref('')
 const autoUpdate = ref(false)
 const copiedCmd = ref(false)
 const showAutoDiscoveryModal = ref(false)
-const autoDiscoveryTargetOs = ref('linux')
+const autoDiscoveryTargetOs = ref(FABLE_AGENT_INSTALL_TARGET)
 const autoDiscoveryInstallMode = ref('current-user')
 const autoDiscoveryName = ref('')
 const autoDiscoveryInstance = ref('')
@@ -1849,11 +1851,6 @@ const addServer = async () => {
   }
 }
 
-const getInstallCommand = (serverId) => {
-  const HOST = selectedApiBase.value
-  return `curl -sL ${HOST}/install.sh | bash -s install -id=${serverId} -secret='${apiSecret.value}' -url=${HOST}/update`
-}
-
 const resolveServerPingNode = (server, field) => {
   const value = server?.[field]
   const explicitEmpty = value === 0 || value === '0'
@@ -1878,7 +1875,7 @@ const copyCmd = (serverId) => {
   const server = servers.value.find(s => s.id === serverId)
   copyServerId.value = serverId
   currentServerName.value = server?.name || ''
-  targetOs.value = 'linux'
+  targetOs.value = fableAgentInstallTargetForOS(server?.os)
   installMode.value = 'current-user'
   installGhProxy.value = ''
   installVersion.value = ''
@@ -2062,6 +2059,7 @@ const createEditFormFromServer = (server) => ({
     tx_correction: server.tx_correction ?? '',
     auto_update: server.auto_update === '1' || server.auto_update === 1 || server.auto_update === true,
     is_hidden: server.is_hidden === '1',
+    offline_history: String(server.offline_history || 0) === '1',
     offline_notify_disabled: server.offline_notify_disabled === '1'
 })
 
@@ -2213,6 +2211,7 @@ const saveEdit = async () => {
     tx_correction: editForm.value.tx_correction,
     auto_update: editForm.value.auto_update ? '1' : '0',
     is_hidden: editForm.value.is_hidden ? '1' : '0',
+    offline_history: editForm.value.offline_history ? 1 : 0,
     offline_notify_disabled: editForm.value.offline_notify_disabled ? '1' : '0'
   }
 
@@ -2235,7 +2234,7 @@ const openDeleteModal = (id) => {
   deleteServerId.value = id
   const server = servers.value.find(s => s.id === id)
   currentServerName.value = server?.name || ''
-  deleteTargetOs.value = 'linux'
+  deleteTargetOs.value = isFableAgentReleaseVersion(server?.agent_version) ? fableAgentInstallTargetForOS(server?.os) : 'linux'
   deleteVersion.value = 'go'
   deleteInstallMode.value = 'current-user'
   deleteGhProxy.value = ''

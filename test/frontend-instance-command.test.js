@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { fableAgentInstallTargetForOS } from '../src/shared/fableAgentRelease.js'
 import {
   buildInstallInstanceFlag,
   buildUninstallScopeFlag,
@@ -323,4 +326,71 @@ test('uninstall-all hides the instance warning while the input is disabled', () 
     /v-if="instanceHasInvalidChars && !deleteAllInstances"/,
     'warning should not show while uninstall-all disables the instance input'
   )
+})
+
+test('Linux Fable uses a fixed GitHub release, passes site config safely, and leaves upstream platforms untouched', (t) => {
+  const fixture = mkdtempSync(resolve(tmpdir(), 'fable-install-cmd-'))
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const capture = resolve(fixture, 'args')
+  const urlLog = resolve(fixture, 'url')
+  function mock(name, content) {
+    const path = resolve(fixture, name)
+    writeFileSync(path, content)
+    chmodSync(path, 0o755)
+  }
+  mock('curl', `#!/bin/bash
+set -eu
+for item; do case "$item" in https://*) printf '%s' "$item" > "$URL_LOG";; esac; done
+printf '%s\\n' '#!/bin/bash' 'printf "%s\\n" "$@" > "$CAPTURE"' > "\${!#}"
+test -z "\${MOCK_FAILED_DOWNLOAD:-}"
+`)
+  mock('id', '#!/bin/sh\necho 0\n')
+  const env = { ...process.env, PATH: `${fixture}:${process.env.PATH}`, CAPTURE: capture, URL_LOG: urlLog }
+  const base = { targetOs: 'fable-linux', host: HOST + '/', secret: "x'; literal $(echo no)", ua: 'site probe', version: '1.1.999', autoUpdate: true, ghProxy: 'https://other.invalid' }
+  const install = buildCustomInstallCommand({ ...base, serverId: SERVER_ID, pingSource: ' 192.0.2.1 ' })
+  const pinned = 'https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5c/install-fable-agent.sh'
+  const fail = spawnSync('/bin/sh', ['-c', install], { env: { ...env, MOCK_FAILED_DOWNLOAD: '1' }, encoding: 'utf8' })
+  assert.notEqual(fail.status, 0)
+  assert.throws(() => readFileSync(capture), { code: 'ENOENT' }, 'failed download must not run the partial installer')
+  const outputs = [
+    [install, ['install', `--url=${HOST}/update`, `--secret=${base.secret}`, `--server-id=${SERVER_ID}`, '--user-agent=site probe', '--ping-source=192.0.2.1']],
+    [buildAutoDiscoveryInstallCommand({ ...base, name: 'localized node' }), ['install', `--url=${HOST}/update`, `--secret=${base.secret}`, '--user-agent=site probe', '--name=localized node']],
+    [buildUninstallCommand({ targetOs: 'fable-linux', version: 'shell' }), ['uninstall']]
+  ]
+  for (const [command, expected] of outputs) {
+    assert.match(command, /releases\/download\/agent-v1\.1\.5c/)
+    assert.doesNotMatch(command, /latest|other\.invalid|auto_update|1\.1\.999/)
+    const run = spawnSync('/bin/sh', ['-c', command], { env, encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(readFileSync(urlLog, 'utf8'), pinned)
+    assert.deepEqual(readFileSync(capture, 'utf8').trimEnd().split('\n'), expected)
+  }
+  for (const targetOs of ['linux', 'windows', 'mac', 'unix', 'docker']) {
+    assert.doesNotMatch(buildCustomInstallCommand({ host: HOST, serverId: SERVER_ID, secret: SECRET, targetOs }), /releases\/download\/agent-v/)
+  }
+  const readModal = (name) => readSource(`src/frontend/views/admin/components/${name}.vue`)
+  for (const name of ['CopyCommandModal', 'AutoDiscoveryCommandModal', 'DeleteServerModal']) {
+    assert.match(readModal(name), /:value="FABLE_AGENT_INSTALL_TARGET"/)
+    assert.match(readModal(name), /:value="FABLE_AGENT_ALPINE_INSTALL_TARGET"/)
+    assert.match(readModal(name), /Linux \(systemd\) · Upstream/)
+  }
+  const admin = readSource('src/frontend/views/admin/index.vue')
+  assert.match(admin, /targetOs\.value = fableAgentInstallTargetForOS\(server\?\.os\)/)
+  assert.match(admin, /autoDiscoveryTargetOs = ref\(FABLE_AGENT_INSTALL_TARGET\)/)
+  assert.match(admin, /isFableAgentReleaseVersion\(server\?\.agent_version\)/)
+})
+
+test('Alpine picks its OpenRC entry point and reuses the same pinned Linux assets', () => {
+  assert.equal(fableAgentInstallTargetForOS('Alpine Linux v3.25'), 'fable-alpine')
+  assert.equal(fableAgentInstallTargetForOS('Debian GNU/Linux 12'), 'fable-linux')
+  assert.equal(fableAgentInstallTargetForOS(''), 'fable-linux')
+  assert.equal(fableAgentInstallTargetForOS('notalpine'), 'fable-linux')
+  const targetOs = 'fable-alpine'
+  const base = { targetOs, host: HOST, serverId: SERVER_ID, secret: SECRET }
+  for (const cmd of [buildCustomInstallCommand(base), buildAutoDiscoveryInstallCommand(base), buildUninstallCommand(base)]) {
+    assert.match(cmd, /apk add --no-cache bash ca-certificates curl coreutils flock/)
+    assert.match(cmd, /\/sbin\/openrc-run/)
+    assert.match(cmd, /releases\/download\/agent-v1\.1\.5c\/install-fable-agent\.sh/)
+    assert.doesNotMatch(cmd, /raw\.githubusercontent/)
+  }
 })

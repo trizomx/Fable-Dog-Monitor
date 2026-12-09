@@ -10,15 +10,17 @@
         <div class="form-group flex-1">
           <label class="form-label">{{ trans.targetOs }}</label>
           <select :value="targetOs" class="form-select" @change="$emit('update:target-os', $event.target.value)">
-            <option value="linux">Linux (systemd)</option>
-            <option value="unix">OpenWrt/Alpine/Synology DSM/FreeBSD</option>
+            <option :value="FABLE_AGENT_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Linux (systemd, amd64/arm64)</option>
+            <option :value="FABLE_AGENT_ALPINE_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Alpine (OpenRC, amd64/arm64)</option>
+            <option value="linux">Linux (systemd) · Upstream</option>
+            <option value="unix">OpenWrt/Alpine/Synology DSM/FreeBSD · Upstream</option>
             <option value="mac">macOS</option>
             <option value="windows">Windows</option>
             <option value="docker">Docker</option>
           </select>
         </div>
 
-        <div class="form-group flex-1">
+        <div v-if="!fableInstall" class="form-group flex-1">
           <label class="form-label">
             Agent {{ trans.version }}
             <HelpTooltip :text="targetOs === 'docker' ? trans.dockerVersionTip : trans.installVersionTip" />
@@ -45,7 +47,7 @@
       </div>
 
       <div v-if="targetOs !== 'docker'" class="form-row">
-        <div class="form-group flex-1">
+        <div v-if="!fableInstall" class="form-group flex-1">
           <label class="form-label">
             {{ trans.ghProxy }}
             <HelpTooltip :text="trans.ghProxyTip" />
@@ -64,7 +66,7 @@
           >
         </div>
 
-        <div class="form-group flex-1">
+        <div v-if="!fableInstall" class="form-group flex-1">
           <label class="form-label">
             {{ trans.installInstance }}
             <HelpTooltip :text="trans.installInstanceTip" />
@@ -95,6 +97,8 @@
         </div>
       </div>
 
+      <p v-if="fableInstall" class="text-secondary text-sm">{{ trans.fableAgentInstallTip }}</p>
+
       <div class="config-list">
         <div class="config-row">
           <span class="config-label">{{ trans.collectInterval }}</span>
@@ -123,8 +127,8 @@
         <div class="config-row">
           <span class="config-label">{{ trans.autoUpdate }}</span>
           <span class="config-value">
-            <span :class="['config-badge', autoUpdate ? 'is-enabled' : 'is-disabled']">
-              {{ autoUpdate ? trans.enabled : trans.disabled }}
+            <span :class="['config-badge', autoUpdate && !fableInstall ? 'is-enabled' : 'is-disabled']">
+              {{ autoUpdate && !fableInstall ? trans.enabled : trans.disabled }}
             </span>
           </span>
         </div>
@@ -179,6 +183,7 @@
 </template>
 
 <script setup>
+import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_INSTALL_TARGET, FABLE_AGENT_RELEASE_VERSION, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
 import { computed, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { hasInvalidInstanceChars } from '../../../utils/instance-command.js'
@@ -225,6 +230,7 @@ const emit = defineEmits([
   'update:ping-source'
 ])
 
+const fableInstall = computed(() => isFableAgentInstallTarget(props.targetOs))
 const CUSTOM_GH_PROXY_VALUE = '__custom__'
 const ghProxyOptions = [
   { value: '', label: props.trans.ghProxyPlaceholder || 'Direct' },

@@ -23,14 +23,16 @@
         <div class="form-group flex-1 mb-3">
           <label class="form-label">{{ trans.targetOs }}</label>
           <select :value="deleteTargetOs" class="form-select" @change="$emit('update:delete-target-os', $event.target.value)">
-            <option value="linux">Linux (systemd)</option>
-            <option value="unix">OpenWrt/Alpine/Synology DSM/FreeBSD</option>
+            <option :value="FABLE_AGENT_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Linux (systemd, amd64/arm64)</option>
+            <option :value="FABLE_AGENT_ALPINE_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Alpine (OpenRC, amd64/arm64)</option>
+            <option value="linux">Linux (systemd) · Upstream</option>
+            <option value="unix">OpenWrt/Alpine/Synology DSM/FreeBSD · Upstream</option>
             <option value="mac">macOS</option>
             <option value="windows">Windows</option>
           </select>
         </div>
 
-        <div class="form-group flex-1 mb-3">
+        <div v-if="!fableInstall" class="form-group flex-1 mb-3">
           <label class="form-label">{{ trans.agentVersionSelect }}</label>
           <select :value="deleteVersion" class="form-select" @change="$emit('update:delete-version', $event.target.value)">
             <option value="go">{{ trans.agentVersionGo }}</option>
@@ -39,7 +41,7 @@
         </div>
       </div>
 
-      <div v-if="deleteVersion === 'go'" class="form-row">
+      <div v-if="!fableInstall && deleteVersion === 'go'" class="form-row">
         <div v-if="deleteTargetOs === 'linux' && deleteVersion === 'go'" class="form-group flex-1 mb-3">
           <label class="form-label">
             {{ trans.uninstallMode }}
@@ -70,7 +72,7 @@
         </div>
       </div>
 
-      <div v-if="deleteVersion === 'go'" class="form-row">
+      <div v-if="!fableInstall && deleteVersion === 'go'" class="form-row">
         <div class="form-group flex-1 mb-3">
           <label class="form-label">
             {{ trans.installInstance }}
@@ -106,7 +108,7 @@
       <div class="cmd-input-wrapper mb-3" :class="{ copied: uninstallCopied }">
         <span class="cmd-prompt">{{ deleteTargetOs === 'windows' ? 'PS' : '$' }}</span>
         <textarea
-          v-if="deleteTargetOs === 'linux' && deleteVersion === 'go' && deleteInstallMode === 'cfsm-user'"
+          v-if="fableInstall || (deleteTargetOs === 'linux' && deleteVersion === 'go' && deleteInstallMode === 'cfsm-user')"
           readonly
           :value="uninstallCommand"
           class="cmd-input flex-1"
@@ -125,6 +127,7 @@
 </template>
 
 <script setup>
+import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_INSTALL_TARGET, FABLE_AGENT_RELEASE_VERSION, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
 import { computed, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { hasInvalidInstanceChars } from '../../../utils/instance-command.js'
@@ -156,6 +159,7 @@ const emit = defineEmits([
   'update:delete-all-instances'
 ])
 
+const fableInstall = computed(() => isFableAgentInstallTarget(props.deleteTargetOs))
 const CUSTOM_GH_PROXY_VALUE = '__custom__'
 const ghProxyOptions = [
   { value: '', label: props.trans.ghProxyPlaceholder || 'Direct' },

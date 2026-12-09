@@ -22,6 +22,7 @@ import {
   AGENT_CONFIG_SCHEMA_HEADER,
   AGENT_UA_HEADER,
   describeAgentConfig,
+  supportsOfflineHistory,
   isValidTrafficCorrection,
   normalizeAgentConfigSchemaVersion,
   serializeCorrection
@@ -780,7 +781,7 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
       const settings = await loadSiteSettings(env.DB);
       if (authState) authState.ua = settings.ua;
       const wssStateHeaders = buildAgentWssStateHeaders(settings);
-      const descriptor = await describeAgentConfig(serverDetail, settings, clientConfigSchema);
+      const descriptor = await describeAgentConfig(serverDetail, settings, clientConfigSchema, supportsOfflineHistory(agentVersion));
       const clientConfigMd5 = (request.headers.get(AGENT_CONFIG_MD5_HEADER) || '').trim().toLowerCase();
       const hasCorrection = descriptor.correction !== null;
       const md5Changed = clientConfigMd5 !== descriptor.md5;
