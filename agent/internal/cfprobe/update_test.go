@@ -337,7 +337,14 @@ func testGitHubRelease(tag string, prerelease, draft bool, publishedAt time.Time
 }
 
 func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
-	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "v1.1.6"}
+	current, err := os.ReadFile(filepath.Join("..", "..", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag := strings.TrimSpace(string(current)); agentProductName(tag) != "Fable Dog Agent" {
+		t.Fatalf("published version %q must retain the Fable product and update lane", tag)
+	}
+	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "1.1.5h", "1.1.5i", "1.1.5j", "v1.1.6"}
 	var previous updateVersion
 	for i, raw := range versions {
 		version, err := parseUpdateVersion(raw)

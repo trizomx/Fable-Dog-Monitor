@@ -30,9 +30,9 @@ jobs:
         with:
           go-version-file: agent/go.mod
           cache-dependency-path: agent/go.sum
-      - name: Test compatibility, latency monitoring, and replay
+      - name: Test compatibility, replay, and endpoint migration
         working-directory: agent
-        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade'
+        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade|EndpointMigration'
       - name: Build and verify release assets
         id: assets
         run: |
