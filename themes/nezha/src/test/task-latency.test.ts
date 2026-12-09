@@ -190,3 +190,19 @@ test("single-chart yellow area and tooltip use the same ICMP or TCP samples", ()
 		if (!estimate) expect(loss).toEqual([0, 35, null]);
 	}
 });
+
+test("the theme keeps all daily 30-second samples and identifies legacy hourly points", () => {
+	const points = Array.from({ length: 2880 }, (_, i) => ({
+		bucket_start: 1796859600000 + 30000 * i,
+		avg_latency_ms: 12,
+		...(i === 0 ? { resolution_seconds: 3600 } : {}),
+	}));
+	const { chartData } = buildMonitorSeries(appendTaskLatency([], {
+		id: "test", hours: 24, bucket_seconds: 30,
+		series: [{ task_id: "a", name: "Sample", kind: "icmp", points }],
+	}, "test", "Test Node"));
+	const rows = withSingleChartLoss(chartData.Sample, singleChartPacketLoss(chartData.Sample).loss);
+	expect(rows).toHaveLength(2880);
+	expect(rows[0].sample_resolution).toBe(3600);
+	expect(rows[1].sample_resolution).toBeUndefined();
+});

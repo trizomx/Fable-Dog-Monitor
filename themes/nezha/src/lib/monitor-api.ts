@@ -240,6 +240,7 @@ export type TaskLatencyResponse = {
 			bucket_start: number;
 			avg_latency_ms: number | null;
 			packet_loss_pct?: number | null;
+			resolution_seconds?: number;
 		}[];
 	}[];
 };

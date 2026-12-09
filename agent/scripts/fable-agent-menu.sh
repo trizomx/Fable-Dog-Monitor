@@ -109,8 +109,11 @@ is_present(){ [[ -e "$1" || -L "$1" ]]; }
 legacy_present(){
   is_present "$legacy_file" || return 1
   recognize_service_file "$legacy_file" "$LEGACY_BINARY" || die '发现无法识别的同名旧服务；没有更改任何内容。'
-  [[ -f "$LEGACY_BINARY" && ! -L "$LEGACY_BINARY" ]] || die '旧版 1.1.5c 文件不存在或不是普通文件；已取消。'
   [[ -s "$CONFIG" ]] || die '旧版 1.1.5c 缺少配置；没有更改任何内容。'
+  validate_legacy_binary
+}
+validate_legacy_binary(){
+  [[ -f "$LEGACY_BINARY" && ! -L "$LEGACY_BINARY" ]] || die '旧版 1.1.5c 文件不存在或不是普通文件；已取消。'
   local expected actual
   case "$(uname -m)" in
     x86_64) expected=0d47b0a9d185d8f3edd067ca705e2ac4c5de2307b280c5c7b30273e46ef80169;;
@@ -704,9 +707,60 @@ uninstall(){
   rm -f -- "$PANEL_OPT_IN" "$PANEL_RESULT" "$STATE/panel-upgrade-job.json"
   echo "Agent 已卸载。管理脚本、节点配置和 SQLite 历史仍保留（数据目录：$STATE）。"
 }
+validate_purge_state(){
+  if is_present "$STATE"; then
+    [[ -d "$STATE" && ! -L "$STATE" && "$(realpath -e -- "$STATE")" == "$STATE" ]] ||
+      die '数据目录不是标准路径或是符号链接，拒绝彻底删除。'
+    # This also detects bind mounts on the same filesystem, which rm alone cannot distinguish.
+    awk -v path="$STATE" '$5 == path || index($5, path "/") == 1 { found = 1 } END { exit found ? 1 : 0 }' /proc/self/mountinfo ||
+      die '数据目录存在挂载点或无法检查，拒绝彻底删除。'
+  fi
+}
+purge_installation(){
+  local confirm ver file
+  local -a script_leftovers=()
+  [[ -t 0 ]] || die '彻底删除必须在本机交互终端中确认。'
+  printf '%s\n' '将永久删除本机 Fable Dog Agent、管理脚本、节点配置和 SQLite 等本地数据。面板记录及已上报历史不受影响。'
+  printf '输入 DELETE 确认彻底删除：'
+  if ! IFS= read -r confirm || [[ "$confirm" != DELETE ]]; then
+    echo '已取消彻底删除。'
+    return 3
+  fi
+  root_lock
+  validate_purge_state
+  validate_current_service
+  if is_present "$legacy_file"; then
+    recognize_service_file "$legacy_file" "$LEGACY_BINARY" ||
+      die '发现无法识别的同名旧服务；没有更改任何内容。'
+  fi
+  if is_present "$BINARY"; then legacy_or_installed_version >/dev/null; fi
+  if is_present "$LEGACY_BINARY"; then validate_legacy_binary; fi
+  if is_present "$SCRIPT_PATH"; then
+    ver=$(read_script_version "$SCRIPT_PATH") && valid_script_version "$ver" ||
+      die '发现无法识别的同名脚本；没有更改任何内容。'
+  fi
+  for file in "$SCRIPT_PATH".?????? "$SCRIPT_PATH".rollback.??????; do
+    if ver=$(read_script_version "$file") && valid_script_version "$ver"; then script_leftovers+=("$file"); fi
+  done
+  if ! is_present "$service_file" && service_active; then die '检测到未受安装脚本管理的活动服务，未删除。'; fi
+  if ! is_present "$legacy_file" && service_active "$LEGACY_SERVICE"; then die '检测到未受安装脚本管理的旧服务，未删除。'; fi
+  if is_present "$service_file"; then
+    service_disable || die '无法停止并注销 Agent 服务，未删除文件和数据。'
+  fi
+  if is_present "$legacy_file"; then
+    service_disable "$LEGACY_SERVICE" || die '无法停止并注销旧版 Agent 服务，未删除文件和数据。'
+  fi
+  if service_active || service_active "$LEGACY_SERVICE"; then die 'Agent 仍在运行，未删除文件和数据。'; fi
+  validate_purge_state
+  rm -f -- "$service_file" "$legacy_file" "$service_file.new" "$BINARY" "$LEGACY_BINARY" "$BINARY.new"
+  service_reload
+  rm -rf --one-file-system -- "$STATE"
+  rm -f -- "$SCRIPT_PATH" "${script_leftovers[@]}"
+  echo '已彻底删除本机 Fable Dog Agent、管理脚本和数据。'
+}
 usage(){
   cat <<'HELP'
-用法：fable-dog-agent.sh [install|update-script|update-agent|status|start|stop|restart|logs|uninstall]
+用法：fable-dog-agent.sh [install|update-script|update-agent|status|start|stop|restart|logs|uninstall|purge]
   不带参数打开中文管理菜单。update 兼容旧写法，等同 update-agent。
   install --url=https://example.net/update --secret=… [--server-id=UUID]
           [--name=名称] [--user-agent=UA] [--ping-source=IP] [--offline-history=auto|on|off]
@@ -715,7 +769,8 @@ usage(){
   安装成功会保留 /usr/local/bin/fable-dog-agent.sh。更新 Agent 时会同时切换配套管理脚本；也可单独更新兼容脚本。
   install --panel-upgrade=off：新装默认允许面板手动更新，可用此参数禁止。
   allow-panel-upgrade on|off：在本机更改权限，不影响定时更新（不会启用）。
-  卸载 Agent 保留配置、SQLite 历史和管理脚本。
+  uninstall：卸载 Agent，保留配置、SQLite 历史和管理脚本。
+  purge：彻底删除本机 Agent、管理脚本和数据，需输入 DELETE 确认。
 HELP
 }
 show_status(){
@@ -744,13 +799,13 @@ interactive_menu(){
     if ((screen_active)); then printf '%s' "$screen_clear"; fi
     printf '%s\n' 'Fable Dog Agent 管理面板' '──────────────────────────' \
       '1) 安装 Agent' '2) 更新管理脚本' '3) 更新 Agent' '4) 查看状态' \
-      '5) 启动服务' '6) 停止服务' '7) 重启服务' '8) 查看日志' '9) 卸载 Agent' '0) 退出'
-    printf '请选择 [0-9]：'
+      '5) 启动服务' '6) 停止服务' '7) 重启服务' '8) 查看日志' '9) 卸载 Agent（保留数据）' '10) 彻底删除（清除本机数据）' '0) 退出'
+    printf '请选择 [0-10]：'
     IFS= read -r choice || return 0
     case "$choice" in
       1) operation=install;; 2) operation=update-script;; 3) operation=update-agent;;
       4) operation=status;; 5) operation=start;; 6) operation=stop;; 7) operation=restart;;
-      8) operation=logs;; 9) operation=uninstall;; 0) return 0;;
+      8) operation=logs;; 9) operation=uninstall;; 10) operation=purge;; 0) return 0;;
       *) operation='';;
     esac
     if ((screen_active)); then printf '%s' "$screen_clear"; fi
@@ -761,7 +816,18 @@ interactive_menu(){
         case "$choice" in y|Y|yes|YES) ;; *) operation=''; echo '已取消卸载。';; esac
       fi
       if [[ -n "$operation" ]]; then
-        if bash "$SELF" "$operation"; then :; else code=$?; printf '\n操作未成功（退出码 %s）。\n' "$code"; fi
+        if bash "$SELF" "$operation"; then
+          if [[ "$operation" == purge ]]; then
+            if ((screen_active)); then
+              printf '\n按回车退出：'
+              IFS= read -r choice || :
+            fi
+            return 0
+          fi
+        else
+          code=$?
+          if [[ "$operation" != purge || "$code" != 3 ]]; then printf '\n操作未成功（退出码 %s）。\n' "$code"; fi
+        fi
       fi
     else
       echo '请选择菜单中已有的数字。'
@@ -789,6 +855,7 @@ case "$op" in
   status) [[ $# == 0 ]] || die '此操作不接受参数。'; show_status;;
   logs) [[ $# == 0 ]] || die '此操作不接受参数。'; require_host; service_logs;;
   uninstall) [[ $# == 0 ]] || die '此操作不接受参数。'; uninstall;;
+  purge) [[ $# == 0 ]] || die '此操作不接受参数。'; purge_installation;;
   help|--help|-h) usage;;
   *) usage; exit 1;;
 esac

@@ -2,6 +2,8 @@ import type { TaskLatencyResponse } from "@/lib/monitor-api";
 import { calculatePacketLoss } from "./monitor-series";
 import type { NezhaMonitor, ServerMonitorChart } from "@/types/nezha-api";
 
+const MAX_LATENCY_BUCKETS = 24 * 120 + 2;
+
 export const isPacketLoss = (value: unknown): value is number =>
 	typeof value === "number" &&
 	Number.isFinite(value) &&
@@ -31,6 +33,7 @@ export function withSingleChartLoss(
 			packet_loss: packetLoss,
 			sample_delay: sample.avg_delay,
 			sample_packet_loss: packetLoss,
+			...(sample.taskLoss?.resolution === 3600 ? { sample_resolution: 3600 } : {}),
 		};
 	});
 }
@@ -74,7 +77,7 @@ export function appendTaskLatency(
 		)
 			continue;
 		const points = item.points
-			.slice(-800)
+			.slice(-MAX_LATENCY_BUCKETS)
 			.filter(
 				(point) =>
 					Number.isSafeInteger(point?.bucket_start) &&
@@ -105,6 +108,7 @@ export function appendTaskLatency(
 			packet_loss: [],
 			taskLoss: {
 				estimate: item.kind === "tcp",
+				resolutions: points.map((point) => point.resolution_seconds),
 				values: points.map((point) =>
 					item.kind !== "tcp" && isPacketLoss(point.packet_loss_pct)
 						? point.packet_loss_pct

@@ -3,7 +3,9 @@ import test from 'node:test';
 import { Miniflare } from 'miniflare';
 import worker from '../src/index.js';
 import { buildHistoryId } from '../src/database/indexOptimization.js';
-import { getMetricsHistory } from '../src/database/schema.js';
+import { generateToken } from '../src/middleware/auth.js';
+import { loadSiteSettings } from '../src/utils/settings.js';
+import { getMetricsHistory, initDatabase } from '../src/database/schema.js';
 import { mergeOfflineHistory } from '../src/database/offlineHistory.js';
 import { describeAgentConfig, supportsOfflineHistory } from '../src/utils/agentConfig.js';
 
@@ -82,4 +84,58 @@ test('legacy Agent descriptors and digest are unchanged; only fork capability ge
   assert.match(supported.serialized, /&offline_history=1$/);
   assert.match(disabled.serialized, /&offline_history=0$/);
   assert.notEqual(supported.md5, disabled.md5);
+});
+
+test('admin replay switch updates only selected nodes, rejects stale selections atomically, and notifies the existing Agent config transport', async t => {
+  const mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("OK"); } }', d1Databases: ['DB'] });
+  t.after(() => mf.dispose());
+  const DB = await mf.getD1Database('DB');
+  await initDatabase(DB);
+  const ids = [id, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'];
+  for (const [i, id] of ids.entries()) {
+    await DB.prepare('INSERT INTO servers (id, name, timestamp, history_partition_id) VALUES (?, ?, ?, ?)').bind(id, 'Fixture ' + i, now, i+1).run();
+  }
+  const notified = [], pending = [];
+  const env = {
+    DB, API_SECRET: 'local-fixture',
+    METRICS_BROADCASTER: {
+      idFromName: name => name,
+      get: () => ({
+        fetch: async (url, req) => {
+          if (url.endsWith('/agent-config-changed')) notified.push(JSON.parse(req.body).serverId);
+          return new Response('{}');
+        }
+      })
+    }
+  };
+  const ctx = { waitUntil: promise => pending.push(promise) };
+  const token = await generateToken(env, await loadSiteSettings(DB));
+  const post = (patch, auth = true, type = 'application/json') => worker.fetch(new Request('https://monitor.test/admin/api', {
+    method: 'POST',
+    headers: { 'Content-Type': type, ...(auth ? { Authorization: 'Bearer ' + token } : {}) },
+    body: JSON.stringify({ action: 'set_offline_history', ids: ids.slice(0, 2), enabled: true, ...patch })
+  }), env, ctx);
+  const get = serverId => DB.prepare('SELECT * FROM servers WHERE id = ?').bind(serverId).first();
+
+  assert.equal((await post({}, false)).status, 401);
+  assert.equal((await post({}, true, 'text/plain')).status, 400);
+  assert.equal((await post({ ids: [] })).status, 400);
+  assert.equal((await post({ enabled: 'true' })).status, 400);
+  assert.equal((await post({ ids: [...ids, 'not-a-node'] })).status, 400);
+  assert.equal((await post({ ids: [id, 'cccccccc-cccc-cccc-cccc-cccccccccccc'] })).status, 400);
+  assert.equal((await get(id)).offline_history, 0);
+  assert.deepEqual(notified, []);
+
+  const enabled = await post({ ids: [ids[0], ids[1], ids[1]] });
+  assert.equal(enabled.status, 200, await enabled.clone().text());
+  assert.deepEqual(await enabled.json(), { enabled: true, updated: 2 });
+  await Promise.all(pending);
+  assert.deepEqual(notified.sort(), ids.slice(0,2).sort());
+  assert.equal((await get(ids[2])).offline_history, 0);
+  assert.match((await describeAgentConfig(await get(id), null, 7, true)).serialized, /&offline_history=1$/);
+
+  const disabled = await post({ ids: [id], enabled: false });
+  assert.equal(disabled.status, 200, await disabled.clone().text());
+  assert.equal((await get(ids[1])).offline_history, 1);
+  assert.match((await describeAgentConfig(await get(id), null, 7, true)).serialized, /&offline_history=0$/);
 });

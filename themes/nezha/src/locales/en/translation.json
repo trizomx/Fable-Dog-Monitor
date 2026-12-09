@@ -172,6 +172,7 @@
 	"monitor": {
 		"noData": "No server monitor data, please add a service monitor first",
 		"avgDelay": "Latency",
+		"hourlyHistory": "Hourly history",
 		"monitorCount": "Services",
 		"packetLoss": "Packet Loss",
 		"clearSelections": "Clear",

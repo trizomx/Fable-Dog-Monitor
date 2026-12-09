@@ -160,6 +160,9 @@
             <template #batch-actions-end>
               <AgentMigrationPanel v-if="activeTab === 'servers' && !adminSiteLoading"
                 :selected-ids="selectedServers" :api-index="selectedApiIndex" :trans="trans" />
+              <AgentOfflineHistoryPanel v-if="activeTab === 'servers' && !adminSiteLoading"
+                :selected-ids="selectedServers" :servers="servers" :api-index="selectedApiIndex" :trans="trans"
+                @updated="loadServers({ refresh: true })" />
             </template>
           </ServerTable>
 
@@ -587,6 +590,7 @@ import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
 import AgentUpgradeDialog from './components/AgentUpgradeDialog.vue'
 import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
+import AgentOfflineHistoryPanel from './components/AgentOfflineHistoryPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { notificationDeliveryDraft, normalizeRuleChannelIds } from '../../../shared/notification-channels.js'
 import MonitoringPanel from './components/MonitoringPanel.vue'

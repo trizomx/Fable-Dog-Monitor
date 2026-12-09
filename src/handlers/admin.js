@@ -1,3 +1,4 @@
+import { OFFLINE_HISTORY_BATCH_LIMIT } from '../shared/offline-history-settings.js';
 import { validNoticeDays } from '../features/publicNotices/store.js';
 import { publicNoticeAdminActions } from '../features/publicNotices/handlers.js';
 import { normalizeNotificationDelivery, notificationDeliveryDraft, withNotificationChannel, NOTIFICATION_CATEGORIES } from '../shared/notification-channels.js';
@@ -880,11 +881,46 @@ async function handleSaveNotificationCard({ env, data }) {
   }
 }
 
+async function handleSetOfflineHistory({ request, env, ctx, data }) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
+    return createBadRequestResponse('invalidOfflineHistorySelection');
+  }
+  const { ids, enabled } = data;
+  if (typeof enabled !== 'boolean' || !Array.isArray(ids) ||
+      !ids.length || ids.length > OFFLINE_HISTORY_BATCH_LIMIT ||
+      ids.some(id => typeof id !== 'string' || !isValidUUID(id))) {
+    return createBadRequestResponse('invalidOfflineHistorySelection');
+  }
+
+  const uniqueIds = [...new Set(ids)];
+  const slots = uniqueIds.map(() => '?').join(',');
+  let results;
+  try {
+    // All-or-nothing if a selected node was removed since the dialog opened.
+    ({ results } = await env.DB.prepare(
+      `UPDATE servers SET offline_history = ? WHERE id IN (${slots})
+       AND (SELECT COUNT(*) FROM servers WHERE id IN (${slots})) = ? RETURNING id`
+    ).bind(Number(enabled), ...uniqueIds, ...uniqueIds, uniqueIds.length).all());
+  } catch (error) {
+    if (isMissingColumnError(error)) {
+      await addServerColumns(env.DB);
+      return createBadRequestResponse('dbColumnsAdded');
+    }
+    throw error;
+  }
+
+  if (results.length !== uniqueIds.length) return createBadRequestResponse('offlineHistoryNodesChanged');
+  clearServersListCache();
+  for (const { id } of results) scheduleAgentConfigChanged(env, ctx, id);
+  return createSuccessResponse({ enabled, updated: results.length });
+}
+
 const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ...monitorAdminActions,
   ...publicNoticeAdminActions,
   ...agentUpgradeAdminActions,
   ...migrationAdminActions,
+  set_offline_history: handleSetOfflineHistory,
   totp_status: handleTotpAction,
   totp_setup: handleTotpAction,
   totp_confirm: handleTotpAction,

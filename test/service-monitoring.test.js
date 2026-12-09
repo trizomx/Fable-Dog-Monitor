@@ -216,9 +216,9 @@ test('latency response covers scoped nodes, short exact time, and no target, sta
   const res=await f.public(path(ID_A,24));
   assert.equal(res.status,200); assert.match(res.headers.get('Cache-Control'),/no-store/);
   const history=await res.json();
-  assert.equal(history.bucket_seconds,3600);
-  assert.deepEqual(history.series[1].points,[{bucket_start:Math.floor(when/3_600_000)*3_600_000,avg_latency_ms:12.34,packet_loss_pct:null}]);
-  assert.deepEqual(history.series[0].points,[{bucket_start:Math.floor(when/3_600_000)*3_600_000,avg_latency_ms:null,packet_loss_pct:null}]);
+  assert.equal(history.bucket_seconds,30);
+  assert.deepEqual(history.series[1].points,[{bucket_start:Math.floor(when/30_000)*30_000,avg_latency_ms:12.34,packet_loss_pct:null}]);
+  assert.deepEqual(history.series[0].points,[{bucket_start:Math.floor(when/30_000)*30_000,avg_latency_ms:null,packet_loss_pct:null}]);
   assert.equal(history.series.some(s=>s.task_id===disabled.id),false);
   assert.equal((await f.public(path(ID_C,24))).status,404);
   const privateRead=await f.public(path(ID_C,24),f.auth);
@@ -448,7 +448,7 @@ test('legacy D1 migrates additively; measured packet loss is weighted, idempoten
     VALUES (?,1,'Legacy ICMP','icmp','example.org',60,5,1,?,?,'all')`).bind(taskId,at,taskId).run();
   await f.db.prepare('INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code) VALUES (?,?,1,?,1,20,?)')
     .bind(taskId,ID_A,at,'ok').run();
-  assert.deepEqual((await get(24))[0].points,[{bucket_start:at,avg_latency_ms:20,packet_loss_pct:null}]);
+  assert.deepEqual((await get(24))[0].points,[{bucket_start:at,avg_latency_ms:20,packet_loss_pct:null,resolution_seconds:3600}]);
   const now = Date.now();
   const latest = now - 6000;
   const badTime = latest - 60_000;
@@ -463,7 +463,7 @@ test('legacy D1 migrates additively; measured packet loss is weighted, idempoten
   }
   const exact=(await get(0.167))[0];
   assert.deepEqual(exact.points,[{bucket_start:latest,avg_latency_ms:30,packet_loss_pct:0}]);
-  assert.deepEqual((await get(24))[0].points,[{bucket_start:at,avg_latency_ms:20,packet_loss_pct:33.33}]);
+  assert.deepEqual((await get(24))[0].points,[{bucket_start:at,avg_latency_ms:20,packet_loss_pct:33.33,resolution_seconds:3600}]);
   const summary=(await (await f.admin({action:'monitorHistory',id:taskId,node_id:ID_A,days:7})).json()).points;
   const measuredSummary=summary.filter(p=>p.packet_loss_pct!==null);
   assert.equal(measuredSummary.length,1);
@@ -493,4 +493,39 @@ test('legacy D1 migrates additively; measured packet loss is weighted, idempoten
   const tcp=(await (await f.admin({action:'monitorSave',task:validTask()})).json()).task;
   assert.equal((await (await f.send(ID_A,[{...success(latest,10,1,0),id:tcp.id}])).json()).accepted.length,1);
   assert.equal((await get(0.167)).find(x=>x.kind==='tcp').points[0].packet_loss_pct,null);
+});
+
+test('network uses Nezha time buckets without inventing points between 90-second reports', async t => {
+  const f = await fixture(t);
+  const realNow = Date.now;
+  const hour = Math.floor(realNow() / 7_200_000) * 7_200_000;
+  Date.now = () => hour + 900_000;
+  t.after(() => { Date.now = realNow; });
+  const {task} = await (await f.admin({action:'monitorSave',task:validTask({interval_seconds:90})})).json();
+  const reports = [10, 20, 60];
+  const times = reports.map((_, i) => hour + 601_000 + i * 90_000);
+  for (const [i, checked_at] of times.entries()) {
+    const report = {id:task.id,revision:1,checked_at,ok:true,latency_ms:reports[i],code:'ok'};
+    const done = await f.send(ID_A, [report]);
+    assert.equal((await done.json()).accepted.length, 1);
+  }
+  const get = async hours => {
+    const res = await f.public('/api/monitor/latency?id='+ID_A+'&hours='+hours, f.auth);
+    assert.equal(res.status, 200, await res.clone().text());
+    return res.json();
+  };
+  const day = await get(24);
+  assert.equal(day.bucket_seconds, 30);
+  assert.deepEqual(day.series[0].points.map(p => p.bucket_start), times.map(at => Math.floor(at/30_000)*30_000));
+  assert.deepEqual(day.series[0].points.map(p => p.avg_latency_ms), reports);
+  for (const [hours, size] of [[168,1800], [720,7200]]) {
+    const history = await get(hours);
+    assert.equal(history.bucket_seconds, size);
+    assert.deepEqual(history.series[0].points, [{bucket_start:hour,avg_latency_ms:30,packet_loss_pct:null}]);
+  }
+  const {pruneMonitorHistory} = await import('../src/features/monitoring/store.js');
+  await pruneMonitorHistory(f.db, hour + 26 * 3_600_000);
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM monitor_subhour WHERE grain_ms=30000').first()).n, 0);
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM monitor_subhour WHERE grain_ms=1800000').first()).n, 1);
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM monitor_hourly').first()).n, 1);
 });

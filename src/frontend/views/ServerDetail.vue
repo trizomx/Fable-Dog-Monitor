@@ -1140,7 +1140,8 @@ const initCharts = () => {
               if (!kind) return undefined
               const labels = monitorLabels(currentLang.value)
               const loss = context.raw?.taskPacketLoss
-              return labels.packetLoss + ': ' + (loss == null ? '—' : loss + '%')
+              const text = labels.packetLoss + ': ' + (loss == null ? '—' : loss + '%')
+              return context.raw?.taskResolution === 3600 ? [text, labels.hourlyHistory] : text
             }
           }
         }
@@ -1381,7 +1382,7 @@ const latestTaskMonitorTooltip = item => {
   const labels = monitorLabels(currentLang.value)
   const time = new Date(point.timestamp).toLocaleString(currentLang.value || 'en', { dateStyle: 'short', timeStyle: 'medium' })
   return [
-    item.name, labels.sampleTime + ': ' + time,
+    item.name, labels.sampleTime + ': ' + time, ...(point.resolution === 3600 ? [labels.hourlyHistory] : []),
     labels.latency + ': ' + (point.value == null ? '—' : point.value + ' ms'),
     labels.packetLoss + ': ' + (point.loss == null ? '—' : point.loss + '%')
   ].join(' · ')
@@ -1398,7 +1399,7 @@ const applyTaskLatency = () => {
     let label = item.name
     for (let n = 2; labels.has(label); n++) label = `${item.name} (${n})`
     labels.add(label)
-    const data = item.points.map(point => ({ ...createChartPoint(point.timestamp, point.value), taskPacketLoss: point.loss }))
+    const data = item.points.map(point => ({ ...createChartPoint(point.timestamp, point.value), taskPacketLoss: point.loss, taskResolution: point.resolution }))
     chart.data.datasets.push(ds(label, TASK_COLORS[i % TASK_COLORS.length], {
       data, taskMonitorKind: item.kind, pointRadius: data.filter(point => point.y !== null).length === 1 ? 3 : 0, spanGaps: false
     }))

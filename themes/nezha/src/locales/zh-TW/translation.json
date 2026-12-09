@@ -166,6 +166,7 @@
 		"noData": "沒有伺服器監控資料，請先新增服務監控",
 		"status": "狀態",
 		"avgDelay": "延遲",
+		"hourlyHistory": "小時彙總",
 		"monitorCount": "個監控",
 		"packetLoss": "封包遺失率",
 		"clearSelections": "清除",

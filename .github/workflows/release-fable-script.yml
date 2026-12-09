@@ -1,0 +1,54 @@
+name: Release Fable Dog Agent management script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'agent/SCRIPT_VERSION'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-fable-management-script
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'trizomx/Fable-Dog-Monitor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build, test and publish the script-only revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(cat agent/VERSION)
+          script_version=$(cat agent/SCRIPT_VERSION)
+          if [[ "$script_version" == "$version" ]]; then
+            echo 'This is a paired Agent release; no standalone script to publish.'
+            exit 0
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[e-z]$ ]]
+          [[ "$script_version" == "$version".* && "${script_version#"$version".}" =~ ^[0-9]+([.][0-9]+)*$ ]]
+          gh release view "agent-v$version" --json isDraft --jq '.isDraft == false' | grep -Fxq true
+          asset_dir="$RUNNER_TEMP/fable-management-script"
+          agent/scripts/build-fable-script-release.sh "$asset_dir"
+          python3 agent/scripts/test-fable-menu-pty.py "$asset_dir/fable-dog-agent.sh"
+          (cd "$asset_dir" && sha256sum fable-dog-agent.sh > SHA256SUMS && sha256sum -c SHA256SUMS)
+          tag="agent-script-v$script_version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            check_dir=$(mktemp -d)
+            gh release download "$tag" --pattern fable-dog-agent.sh --pattern SHA256SUMS --dir "$check_dir"
+            cmp "$asset_dir/fable-dog-agent.sh" "$check_dir/fable-dog-agent.sh"
+            cmp "$asset_dir/SHA256SUMS" "$check_dir/SHA256SUMS"
+            exit 0
+          fi
+          gh release create "$tag" "$asset_dir/fable-dog-agent.sh" "$asset_dir/SHA256SUMS" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "Fable Dog Agent management script $script_version" \
+            --notes "Standalone management script for Fable Dog Agent $version (Linux systemd and Alpine OpenRC). This release does not update the Agent binary."

@@ -90,6 +90,9 @@ function SingleLatencyTooltip({
 		<div className="grid min-w-32 items-start gap-1.5 overflow-hidden rounded-sm border border-border/50 bg-stone-100 text-xs dark:bg-stone-900">
 			<div className="mx-auto -mb-1 px-2.5 pt-1 font-medium">
 				{formatTime(point.created_at)}
+				{point.sample_resolution === 3600 && (
+					<div className="text-center text-muted-foreground">{t("monitor.hourlyHistory", "Hourly history")}</div>
+				)}
 			</div>
 			<div className="grid gap-1.5 border-t bg-white px-2.5 py-1.5 dark:bg-black">
 				<div className="flex items-center justify-between leading-none">

@@ -46,3 +46,12 @@ test('measured ICMP zero and failure survive; known TCP follows the fixed Nezha 
     [[null,50,50,50], [100,70,49,34.3]]
   ]) assert.deepEqual(calculatePacketLoss(input),output)
 })
+
+test('a full 30-second day is not truncated by the old 800-point cap', () => {
+  const now = Date.now(), t = Math.floor(now / 30000) * 30000;
+  const points = Array.from({length:2880}, (_, i) => ({bucket_start:t - (2879-i)*30000, avg_latency_ms:12}));
+  points[0].resolution_seconds = 3600;
+  const result = normalizeTaskLatency({id:'node',hours:24,bucket_seconds:30,series:[{task_id:'a',name:'Sample',points}]}, 'node', 24, now);
+  assert.equal(result[0].points.length, 2880);
+  assert.equal(result[0].points[0].resolution, 3600);
+});

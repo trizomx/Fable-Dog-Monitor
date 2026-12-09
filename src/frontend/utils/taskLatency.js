@@ -1,5 +1,6 @@
 import { calculatePacketLoss, normalizeMeasuredPacketLoss } from '../../shared/monitorPacketLoss.js';
 
+const MAX_LATENCY_BUCKETS = 24 * 120 + 2; // One day at 30-second resolution.
 const hoursAvailable = new Set([0.167, 0.5, 1, 6, 12, 24, 48, 96, 168, 720]);
 
 export function supportsTaskLatency(config, hours) {
@@ -16,10 +17,10 @@ export function normalizeTaskLatency(series, id, hours, now = Date.now()) {
         typeof item.name !== 'string' || !item.name.trim() || !Array.isArray(item.points)) return [];
     used.add(item.task_id);
     const kind = item.kind === 'icmp' || item.kind === 'tcp' ? item.kind : null;
-    const points = item.points.slice(-800).flatMap(({ bucket_start: ts, avg_latency_ms: value, packet_loss_pct: loss } = {}) =>
+    const points = item.points.slice(-MAX_LATENCY_BUCKETS).flatMap(({ bucket_start: ts, avg_latency_ms: value, packet_loss_pct: loss, resolution_seconds: resolution } = {}) =>
       typeof ts === 'number' && Number.isSafeInteger(ts) && ts >= min && ts <= now + 60000 &&
       (value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0))
-        ? [{ timestamp: ts, value, loss: kind === 'icmp' ? normalizeMeasuredPacketLoss(loss) : null }]
+        ? [{ timestamp: ts, value, ...(resolution === 3600 ? { resolution } : {}), loss: kind === 'icmp' ? normalizeMeasuredPacketLoss(loss) : null }]
         : []).sort((a, b) => a.timestamp - b.timestamp);
     if (kind === 'tcp') {
       const estimated = calculatePacketLoss(points.map(p => p.value));
