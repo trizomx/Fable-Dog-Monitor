@@ -513,3 +513,49 @@ func TestServiceMonitorBackoffIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceMonitorFlexibleIntervals(t *testing.T) {
+	for _, seconds := range []int{1, 30, 60, 86401, maxServiceMonitorIntervalSeconds} {
+		task := fixtureMonitorTask("flex-check", "tcp", "example.com:443")
+		task.IntervalSeconds = seconds
+		if !validServiceMonitorPlan(serviceMonitorPlan{Schema: 1, LeaseSeconds: 300, Tasks: []serviceMonitorTask{task}}) {
+			t.Fatalf("valid positive check interval rejected: %d", seconds)
+		}
+	}
+	for _, seconds := range []int{0, -1} {
+		task := fixtureMonitorTask("flex-check", "tcp", "example.com:443")
+		task.IntervalSeconds = seconds
+		if validServiceMonitorPlan(serviceMonitorPlan{Schema: 1, LeaseSeconds: 300, Tasks: []serviceMonitorTask{task}}) {
+			t.Fatalf("invalid check interval accepted: %d", seconds)
+		}
+	}
+}
+
+func TestServiceMonitorSchedulesAThirtySecondInterval(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	now := time.Now()
+	task := fixtureMonitorTask("half-minute", "icmp", "8.8.8.8")
+	task.IntervalSeconds = 30
+	q := newServiceMonitorQueue()
+	q.replace(now, serviceMonitorPlan{Schema: 1, LeaseSeconds: 300, Tasks: []serviceMonitorTask{task}})
+	results := make(chan serviceMonitorCompletion, 2)
+	probe := serviceMonitorProbeDeps{echo: func(context.Context, netip.Addr) (time.Duration, string) {
+		return time.Millisecond, "ok"
+	}}
+	check := func(at time.Time) {
+		q.start(ctx, at, probe, &calibratedClock{}, results)
+		select {
+		case got := <-results:
+			q.complete(got)
+		case <-time.After(time.Second):
+			t.Fatal("mock check not scheduled")
+		}
+	}
+	check(now)
+	q.start(ctx, now.Add(29*time.Second), probe, &calibratedClock{}, results)
+	if q.active != 0 {
+		t.Fatal("check was started before 30 seconds")
+	}
+	check(now.Add(30 * time.Second))
+}

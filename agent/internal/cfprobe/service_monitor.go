@@ -21,14 +21,15 @@ import (
 )
 
 const (
-	maxServiceMonitorTasks    = 12
-	maxServiceMonitorParallel = 2
-	maxServiceMonitorPayload  = 32 << 10
-	serviceMonitorProtocol    = 1
-	serviceMonitorLease       = 5 * time.Minute
-	serviceMonitorRefresh     = 4*time.Minute + 45*time.Second
-	serviceMonitorOldRetry    = 30 * time.Minute
-	serviceMonitorReportEvery = time.Minute
+	maxServiceMonitorTasks           = 12
+	maxServiceMonitorIntervalSeconds = 2_147_483_647
+	maxServiceMonitorParallel        = 2
+	maxServiceMonitorPayload         = 32 << 10
+	serviceMonitorProtocol           = 1
+	serviceMonitorLease              = 5 * time.Minute
+	serviceMonitorRefresh            = 4*time.Minute + 45*time.Second
+	serviceMonitorOldRetry           = 30 * time.Minute
+	serviceMonitorReportEvery        = time.Minute
 )
 
 var (
@@ -236,7 +237,7 @@ func (c serviceMonitorClient) requestWithHeaders(ctx context.Context, method str
 
 func (c serviceMonitorClient) load(ctx context.Context, session serviceMonitorSession) (serviceMonitorPlan, error) {
 	var plan serviceMonitorPlan
-	if err := c.request(ctx, http.MethodGet, session, nil, &plan); err != nil {
+	if err := c.requestWithHeaders(ctx, http.MethodGet, session, nil, &plan, map[string]string{"X-Monitor-Interval-Schema": "2"}); err != nil {
 		return serviceMonitorPlan{}, err
 	}
 	if !validServiceMonitorPlan(plan) {
@@ -272,7 +273,7 @@ func validServiceMonitorPlan(p serviceMonitorPlan) bool {
 	for _, task := range p.Tasks {
 		if !serviceMonitorSafeTask.MatchString(task.ID) || task.Revision < 1 || seen[task.ID] ||
 			(task.Kind != "http" && task.Kind != "tcp" && task.Kind != "icmp") || len(task.Target) < 1 || len(task.Target) > 512 ||
-			task.IntervalSeconds < 60 || task.IntervalSeconds > 86400 || task.TimeoutSeconds < 1 || task.TimeoutSeconds > 10 {
+			task.IntervalSeconds < 1 || task.IntervalSeconds > maxServiceMonitorIntervalSeconds || task.TimeoutSeconds < 1 || task.TimeoutSeconds > 10 {
 			return false
 		}
 		seen[task.ID] = true

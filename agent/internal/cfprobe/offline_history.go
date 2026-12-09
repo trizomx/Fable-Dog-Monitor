@@ -13,7 +13,7 @@ const legacyFableReleaseVersion = "1.1.5c"
 // version field. The matching Worker understands this version directly.
 func isFableReleaseVersion(version string) bool {
 	switch strings.TrimPrefix(strings.TrimSpace(version), "v") {
-	case legacyFableReleaseVersion, "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "1.1.5h":
+	case legacyFableReleaseVersion, "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "1.1.5h", "1.1.5i":
 		return true
 	}
 	return false
