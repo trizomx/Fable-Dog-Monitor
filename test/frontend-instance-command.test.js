@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../src/shared/fableAgentRelease.js'
+import { FABLE_AGENT_INSTALL_URL, FABLE_AGENT_RELEASE_VERSION, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../src/shared/fableAgentRelease.js'
 import {
   buildInstallInstanceFlag,
   buildUninstallScopeFlag,
@@ -351,7 +351,7 @@ test('one-line same-origin command rejects partial responses and runs only a ver
   assert.ok(bootstrap.trimEnd().endsWith('# FABLE_DOG_BOOTSTRAP_V1_END'))
   writeFileSync(wrapper, bootstrap)
   writeFileSync(official, readSource('agent/scripts/fable-agent-menu.sh')
-    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', '1.1.5e').replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', '1.1.5e'))
+    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', FABLE_AGENT_RELEASE_VERSION).replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', FABLE_AGENT_RELEASE_VERSION))
   function mock(name, content) {
     const path = resolve(fixture, name)
     writeFileSync(path, content)
@@ -377,7 +377,7 @@ case "$url" in
       *) cp "$WRAPPER" "$out";;
     esac
     ;;
-  https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5e/fable-dog-agent.sh)
+  ${FABLE_AGENT_INSTALL_URL})
     case "\${MOCK_DOWNLOAD:-}" in
       upstream-error) head -c 25 "$OFFICIAL" > "$out"; exit 18;;
       upstream-incomplete) head -c 25 "$OFFICIAL" > "$out";;
@@ -394,7 +394,7 @@ printf '%s\\n' "$@" > "$CAPTURE"
 `)
   const env = { ...process.env, PATH: `${fixture}:${process.env.PATH}`, CAPTURE: capture,
     URL_LOG: urlLog, FILES_LOG: fetched, WRAPPER: wrapper, OFFICIAL: official }
-  const upstream = 'https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5e/fable-dog-agent.sh'
+  const upstream = FABLE_AGENT_INSTALL_URL
   function run(command, mockDownload) {
     for (const file of [capture, urlLog, fetched]) rmSync(file, { force: true })
     const result = spawnSync('/bin/sh', ['-c', command], { env: { ...env, MOCK_DOWNLOAD: mockDownload ?? '' }, encoding: 'utf8' })
@@ -440,6 +440,7 @@ test('Alpine offers separate setup instructions and both Fable versions use the 
   assert.equal(isFableAgentReleaseVersion('v1.1.5c'), true)
   assert.equal(isFableAgentReleaseVersion('1.1.5d'), true)
   assert.equal(isFableAgentReleaseVersion('1.1.5e'), true)
+  assert.equal(isFableAgentReleaseVersion('1.1.5f'), true)
   assert.equal(isFableAgentReleaseVersion('1.1.5'), false)
   for (const name of ['CopyCommandModal', 'AutoDiscoveryCommandModal', 'DeleteServerModal']) {
     const modal = readSource(`src/frontend/views/admin/components/${name}.vue`)

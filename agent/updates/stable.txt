@@ -1,8 +1,8 @@
 schema=1
-script_version=1.1.5e
-script_tag=agent-v1.1.5e
-script_sha256=966998c548548cd83c5f7afa4c79abceab29cdde208b8bca070d1f566d79fd80
-agent_version=1.1.5e
-agent_tag=agent-v1.1.5e
-agent_amd64_sha256=8f9dcc433315a0baa6d7c5f951750d27b61501982723cc27d7d24ad4e6149f8c
-agent_arm64_sha256=80d320a1b30e8e95554674c657e237c337a383bfc5c29414f7569945eaebec6e
+script_version=1.1.5f
+script_tag=agent-v1.1.5f
+script_sha256=0e90dbec327d2969d2617cc6afa83f421ce1a03182e59cbba1490ebd30085d72
+agent_version=1.1.5f
+agent_tag=agent-v1.1.5f
+agent_amd64_sha256=90b07f017f8fff795f6291b0c82885795cc829fa99a77b7c6cc7ac77d2f0773a
+agent_arm64_sha256=07b9f3a7e138db5c3f6b78fcc5f526484138d7cc6ca7b9eb0dafb40afca2e3fb
