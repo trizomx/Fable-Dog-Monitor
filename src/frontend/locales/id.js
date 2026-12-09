@@ -228,6 +228,7 @@ export default {
   autoAdd: 'TAMBAH OTOMATIS',
   autoAddDisabledTip: 'Penemuan otomatis nonaktif. Aktifkan di Pengaturan → Pengaturan Situs → Penemuan Otomatis.',
   autoAddNamePlaceholder: 'Kosongkan untuk memakai IP publik',
+  wssSettings: 'Pengaturan WSS',
   wssReportEnabled: 'Pelaporan WSS Agent',
   customUserAgent: 'UA Kustom',
   customUserAgentTip: 'User-Agent yang dipakai permintaan laporan agent dan diizinkan oleh aturan keamanan domain Cloudflare. Memerlukan agent v1.1.1 atau lebih baru.',

@@ -291,11 +291,11 @@ test('WSS ack 的配置协商帧携带 ua', async () => {
 test('高级设置的访问凭据卡片独立提交 UA', () => {
   const source = readFileSync(new URL('../src/frontend/views/admin/index.vue', import.meta.url), 'utf8');
   const start = source.indexOf('const saveSettingsCard =');
-  const end = source.indexOf('const saveSettings =', start);
+  const end = source.indexOf('const loadServers =', start);
   assert.ok(start > 0 && end > start, '未找到卡片保存逻辑');
   const cardSave = source.slice(start, end);
   assert.match(cardSave, /section === 'credentials'[\s\S]*?ua: String\(settings\.value\.ua/, '访问凭据的保存载荷缺少 ua');
   assert.match(cardSave, /action: 'save_settings', settings: fields/);
-  const generalSave = source.slice(end, source.indexOf('const loadServers =', end));
+  const generalSave = cardSave.slice(cardSave.indexOf("section === 'appearance'"));
   assert.doesNotMatch(generalSave, /\bua:/, '基础设置不应保存其他卡片的草稿');
 });

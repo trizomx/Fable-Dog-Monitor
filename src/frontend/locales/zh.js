@@ -229,6 +229,7 @@ export default {
   autoAdd: '自动添加',
   autoAddDisabledTip: '自动发现未开启，请在「设置 → 站点设置」中开启自动发现',
   autoAddNamePlaceholder: '留空则使用公网 IP',
+  wssSettings: 'WSS 设置',
   wssReportEnabled: 'Agent WSS 上报',
   customUserAgent: '自定义 UA',
   customUserAgentTip: 'Agent 上报请求使用的 User-Agent，用于 Cloudflare 域名安全规则的放行。Agent 需 v1.1.1 及以上版本才支持。',

@@ -228,6 +228,7 @@ export default {
   autoAdd: 'AUTO ADD',
   autoAddDisabledTip: 'Auto discovery is off. Enable it in Settings → Site Settings → Auto Discovery.',
   autoAddNamePlaceholder: 'Leave blank to use the public IP',
+  wssSettings: 'WSS settings',
   wssReportEnabled: 'Agent WSS Reporting',
   customUserAgent: 'Custom User-Agent',
   customUserAgentTip: 'User-Agent used by agent report requests and allowed by the Cloudflare domain security rule. Requires agent v1.1.1 or later.',

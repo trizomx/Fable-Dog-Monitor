@@ -228,6 +228,7 @@ export default {
   autoAdd: 'AJOUT AUTO',
   autoAddDisabledTip: 'La découverte automatique est désactivée. Activez-la dans Paramètres → Paramètres du site → Découverte automatique.',
   autoAddNamePlaceholder: 'Laisser vide pour utiliser l’IP publique',
+  wssSettings: 'Paramètres WSS',
   wssReportEnabled: 'Rapport WSS de l’agent',
   customUserAgent: 'User-Agent personnalisé',
   customUserAgentTip: 'User-Agent utilisé par les requêtes de rapport de l’agent, autorisé par la règle de sécurité de domaine Cloudflare. Nécessite l’agent v1.1.1 ou supérieur.',

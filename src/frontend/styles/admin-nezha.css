@@ -1854,8 +1854,12 @@ body.light #admin-content {
     }
 }
 
-/* Like Nezha's notification page, keep the two choices together above the
-   existing forms. Scope sizing here so Settings retains its original layout. */
+/* Keep the two-tab Settings and Notifications bars the same width. */
+#admin-content .nz-settings-subnav-compact {
+    max-width: 32rem;
+}
+
+/* Like Nezha's notification page, keep the choices above the existing forms. */
 #admin-content .nz-notification-toolbar {
     display: flex;
     align-items: center;
@@ -1867,7 +1871,6 @@ body.light #admin-content {
 
 #admin-content .nz-notification-toolbar .nz-settings-subnav {
     flex: 1 1 auto;
-    max-width: 32rem;
     min-width: 0;
     margin-bottom: 0;
 }
@@ -2471,4 +2474,83 @@ html.admin-theme-fade::view-transition-old(root) {
 
 #admin-content .nz-security-reserved {
   min-height: 6rem;
+}
+
+#admin-content .nz-basic-switch-list {
+  display: grid;
+  gap: 6px;
+}
+
+#admin-content .nz-basic-switch-row,
+#admin-content .nz-basic-switch-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#admin-content .nz-basic-switch-row {
+  min-height: 38px;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border: 1px solid var(--nz-border);
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+#admin-content .nz-basic-switch {
+  display: inline-flex;
+  appearance: none;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--nz-border);
+  border-radius: 999px;
+  background: var(--nz-muted);
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+
+#admin-content .nz-basic-switch > span {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--nz-border);
+  border-radius: 50%;
+  background: var(--nz-card);
+  transition: transform .15s ease;
+}
+
+#admin-content .nz-basic-switch[aria-checked="true"] {
+  background: var(--nz-primary);
+  border-color: var(--nz-primary);
+}
+
+#admin-content .nz-basic-switch[aria-checked="true"] > span {
+  background: var(--nz-primary-fg);
+  border-color: transparent;
+  transform: translateX(16px);
+}
+
+#admin-content .nz-basic-switch:focus-visible {
+  outline: 2px solid var(--nz-primary);
+  outline-offset: 2px;
+}
+
+#admin-content .nz-basic-history,
+#admin-content .nz-wss-timeout {
+  margin-top: 14px;
+}
+
+#admin-content .nz-wss-toggle { margin-bottom: 12px; }
+
+#admin-content [aria-labelledby="notification-rules-title"] input:is([type="checkbox"], [type="radio"]) {
+  accent-color: var(--nz-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #admin-content .nz-basic-switch,
+  #admin-content .nz-basic-switch > span {
+    transition: none;
+  }
 }

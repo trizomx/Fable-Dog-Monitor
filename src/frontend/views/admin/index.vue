@@ -176,7 +176,6 @@
             :d1-usage-loading="d1UsageLoading"
             @toggle-password="togglePassword"
             @toggle-admin-password-change="toggleAdminPasswordChange"
-            @save-settings="saveSettings"
             @save-settings-card="saveSettingsCard"
             @upload-bg="uploadBg"
             @upload-bg-mobile="uploadBgMobile"
@@ -560,7 +559,6 @@
       <AdminToastStack
         :toasts="adminToasts"
         :trans="trans"
-        :raised="activeTab === 'settings' && settingsPanelRef?.showSettingsSave === true"
         @dismiss="toastQueue.dismiss"
         @pause-change="toastQueue.setPaused"
       />
@@ -1676,6 +1674,7 @@ const saveSettingsCard = async (section) => {
   if (notificationSaving.value || saving.value) return
   let fields
   let changedPassword = false
+  let themeOptions
   if (section === 'account') {
     const username = String(settings.value.username ?? '').trim()
     if (!username) return notifyWarning(trans.value.usernameRequired)
@@ -1712,6 +1711,56 @@ const saveSettingsCard = async (section) => {
     }
   } else if (section === 'cloudflare') {
     fields = { cloudflare_account_id: settings.value.cloudflare_account_id, cloudflare_token: settings.value.cloudflare_token }
+  } else if (section === 'appearance') {
+    if (settingsPanelRef.value) {
+      const staticValid = settingsPanelRef.value.validateCspField('csp_static')
+      const apiValid = settingsPanelRef.value.validateCspField('csp_api')
+      if (!staticValid || !apiValid) return
+    }
+    const current = settings.value
+    fields = {
+      site_title: current.site_title,
+      custom_bg: current.custom_bg,
+      custom_bg_mobile: current.custom_bg_mobile,
+      favicon: current.favicon,
+      display_mode: normalizeDisplayMode(current.display_mode),
+      preferred_theme: normalizePreferredThemeSetting(current.preferred_theme),
+      default_language: normalizeDefaultLanguageSetting(current.default_language),
+      csp_static: current.csp_static || '',
+      csp_api: current.csp_api || ''
+    }
+  } else if (section === 'appearance-extra') {
+    const current = settings.value
+    const options = parseThemeOptions(current.theme_options)
+    if (!options.valid) return notifyWarning(trans.value.invalidThemeOptionsFormat)
+    themeOptions = options.value
+    fields = {
+      custom_head: current.custom_head,
+      custom_script: current.custom_script,
+      appearance_options: { theme_options: themeOptions }
+    }
+  } else if (section === 'display') {
+    const current = settings.value
+    fields = {
+      auto_discovery: current.auto_discovery ? 'true' : 'false',
+      is_public: current.is_public ? 'true' : 'false',
+      show_price: current.show_price ? 'true' : 'false',
+      show_expire: current.show_expire ? 'true' : 'false',
+      show_tf: current.show_tf ? 'true' : 'false',
+      show_three_net_details: current.show_three_net_details ? 'true' : 'false',
+      long_history_points: normalizeLongHistoryPointsSetting(current.long_history_points)
+    }
+  } else if (section === 'wss') {
+    const current = settings.value
+    const timeout = Number(current.frontend_ws_timeout_minutes)
+    if (!Number.isInteger(timeout) || timeout < 0 || timeout > FRONTEND_WS_TIMEOUT_MINUTES_MAX) {
+      return notifyWarning(trans.value.invalidFrontendWsTimeoutMinutes)
+    }
+    fields = {
+      wss_report_enabled: current.wss_report_enabled ? 'true' : 'false',
+      wss_report_hours: normalizeWssReportHoursSetting(current.wss_report_hours),
+      frontend_ws_timeout_minutes: String(timeout)
+    }
   } else return
 
   const draft = settings.value
@@ -1729,6 +1778,7 @@ const saveSettingsCard = async (section) => {
       }
     }
     if (section === 'credentials' && settings.value.jwt_secret === fields.jwt_secret) settings.value.jwt_secret = ''
+    if (section === 'appearance-extra') applyMikusThemeOptions(themeOptions)
     notifySuccess(trans.value.saveSuccess)
   } catch (error) {
     if (settings.value === draft && index === selectedApiIndex.value) notifyError(error.message)
@@ -1736,95 +1786,6 @@ const saveSettingsCard = async (section) => {
     saving.value = false
   }
 }
-
-const saveSettings = async () => {
-  if (notificationSaving.value) return
-  if (saving.value) return
-
-  const frontendWsTimeoutMinutes = Number(settings.value.frontend_ws_timeout_minutes)
-  if (!Number.isInteger(frontendWsTimeoutMinutes) || frontendWsTimeoutMinutes < 0 || frontendWsTimeoutMinutes > FRONTEND_WS_TIMEOUT_MINUTES_MAX) {
-    notifyWarning(trans.value.invalidFrontendWsTimeoutMinutes)
-    return
-  }
-
-  const pingNodeValidation = getPingNodeValidation(settings.value)
-  if (!pingNodeValidation.valid) {
-    notifyWarning(buildPingNodeError(pingNodeValidation.field))
-    return
-  }
-
-  const themeOptionsResult = parseThemeOptions(settings.value.theme_options)
-  if (!themeOptionsResult.valid) {
-    notifyWarning(trans.value.invalidThemeOptionsFormat)
-    return
-  }
-
-  if (settingsPanelRef.value) {
-    const cspStaticValid = settingsPanelRef.value.validateCspField('csp_static')
-    const cspApiValid = settingsPanelRef.value.validateCspField('csp_api')
-    if (!cspStaticValid || !cspApiValid) {
-      return
-    }
-
-  }
-
-  saving.value = true
-
-  const data = {
-    action: 'save_settings',
-    settings: {
-      site_title: settings.value.site_title,
-      custom_bg: settings.value.custom_bg,
-      custom_bg_mobile: settings.value.custom_bg_mobile,
-      favicon: settings.value.favicon,
-      custom_head: settings.value.custom_head,
-      custom_script: settings.value.custom_script,
-      display_mode: normalizeDisplayMode(settings.value.display_mode),
-      preferred_theme: normalizePreferredThemeSetting(settings.value.preferred_theme),
-      default_language: normalizeDefaultLanguageSetting(settings.value.default_language),
-      appearance_options: {
-        theme_options: themeOptionsResult.value
-      },
-      auto_discovery: settings.value.auto_discovery ? 'true' : 'false',
-      is_public: settings.value.is_public ? 'true' : 'false',
-      show_price: settings.value.show_price ? 'true' : 'false',
-      show_expire: settings.value.show_expire ? 'true' : 'false',
-      show_tf: settings.value.show_tf ? 'true' : 'false',
-      show_three_net_details: settings.value.show_three_net_details ? 'true' : 'false',
-      wss_report_enabled: settings.value.wss_report_enabled ? 'true' : 'false',
-      wss_report_hours: normalizeWssReportHoursSetting(settings.value.wss_report_hours),
-      frontend_ws_timeout_minutes: String(frontendWsTimeoutMinutes),
-      long_history_points: normalizeLongHistoryPointsSetting(settings.value.long_history_points),
-      custom_ct: pingNodeValidation.values.custom_ct,
-      custom_cu: pingNodeValidation.values.custom_cu,
-      custom_cm: pingNodeValidation.values.custom_cm,
-      custom_bd: pingNodeValidation.values.custom_bd,
-      node_1: pingNodeValidation.values.node_1, node_2: pingNodeValidation.values.node_2, node_3: pingNodeValidation.values.node_3, node_4: pingNodeValidation.values.node_4,
-      custom_ct_name: settings.value.custom_ct_name.trim(),
-      custom_cu_name: settings.value.custom_cu_name.trim(),
-      custom_cm_name: settings.value.custom_cm_name.trim(),
-      custom_bd_name: settings.value.custom_bd_name.trim(),
-      node_1_name: settings.value.node_1_name.trim(), node_2_name: settings.value.node_2_name.trim(), node_3_name: settings.value.node_3_name.trim(), node_4_name: settings.value.node_4_name.trim(),
-      csp_static: settings.value.csp_static || '',
-      csp_api: settings.value.csp_api || ''
-    }
-  }
-
-  try {
-    const result = await adminApiForSite(data)
-    if (!result.error) {
-      notifySuccess(trans.value.saveSuccess)
-      applyMikusThemeOptions(themeOptionsResult.value)
-    } else {
-      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
-    }
-  } catch (e) {
-    notifyError(e.message)
-  } finally {
-    saving.value = false
-  }
-}
-
 
 const loadServers = async (options = {}) => {
   try {

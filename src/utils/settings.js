@@ -920,7 +920,7 @@ export async function saveThemeOptions(db, themeOptions) {
 }
 
 // 导入外观设置时按字段合并写入，避免只带部分字段的备份把未涉及的字段清空。
-export async function saveAppearanceOptions(db, updates = {}) {
+export async function saveAppearanceOptions(db, updates = {}, attempt = 0) {
   const row = await db.prepare(
     "SELECT value FROM settings WHERE key = 'appearance_options'"
   ).first();
@@ -933,9 +933,13 @@ export async function saveAppearanceOptions(db, updates = {}) {
   }
   normalizeAppearanceOptions(appearanceOptions);
 
-  await db.prepare(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  ).bind('appearance_options', JSON.stringify(appearanceOptions)).run();
+  const result = await db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value IS ?'
+  ).bind('appearance_options', JSON.stringify(appearanceOptions), row?.value ?? null).run();
+  if (result?.meta?.changes === 0) {
+    if (attempt >= 3) throw new Error('settingsWriteConflict');
+    return saveAppearanceOptions(db, updates, attempt + 1);
+  }
 
   clearAppearanceSettingsCache();
   return appearanceOptions;

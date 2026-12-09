@@ -1,7 +1,7 @@
 <template>
   <div id="tab-settings" class="tab-content" :class="{ active: activeTab === 'settings' || isNotificationsView || isSecurityView, 'nz-notification-page': isNotificationsView, 'nz-security-page': isSecurityView, 'nz-advanced-page': activeTab === 'settings' && settingsSubTab === 'advanced' }">
     <div v-if="isNotificationsView" class="nz-notification-toolbar">
-      <div class="nz-settings-subnav" role="group" :aria-label="trans.notifications">
+      <div class="nz-settings-subnav nz-settings-subnav-compact" role="group" :aria-label="trans.notifications">
         <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'delivery'" :class="{ active: notificationSubTab === 'delivery' }" @click="notificationSubTab = 'delivery'">{{ trans.notifications }}</button>
         <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'rules'" :class="{ active: notificationSubTab === 'rules' }" @click="notificationSubTab = 'rules'">{{ trans.notificationAlertRules }}</button>
       </div>
@@ -17,13 +17,13 @@
         @click="securitySubTab = section.key"
       >{{ section.label }}</button>
     </div>
-    <div v-else class="nz-settings-subnav" role="group" :aria-label="trans.settings">
+    <div v-else class="nz-settings-subnav nz-settings-subnav-compact" role="group" :aria-label="trans.settings">
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'general'" :class="{ active: settingsSubTab === 'general' }" @click="settingsSubTab = 'general'">{{ trans.basicInfo }}</button>
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'advanced'" :class="{ active: settingsSubTab === 'advanced' }" @click="settingsSubTab = 'advanced'">{{ trans.advancedSettings }}</button>
     </div>
 
     <div class="settings-grid">
-      <div class="settings-section" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
+      <div class="settings-section" data-settings-card="appearance-settings" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
         <div class="section-title"><span>▸</span> {{ trans.appearance }} 1</div>
 
         <div class="form-row">
@@ -151,9 +151,12 @@
             <p v-if="cspErrors.csp_api" class="text-danger text-sm">{{ cspErrors.csp_api }}</p>
           </div>
         </div>
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'appearance')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
       </div>
 
-      <div class="settings-section" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
+      <div class="settings-section" data-settings-card="appearance-extra-settings" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
         <div class="section-title"><span>▸</span> {{ trans.appearance }} 2</div>
 
         <div class="form-row">
@@ -183,50 +186,63 @@
           </div>
         </div>
 
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'appearance-extra')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
       </div>
 
-      <div class="settings-section" v-show="settingsSubTab === 'general'">
-        <div class="section-title"><span>▸</span> {{ trans.displayOptions }}</div>
-
-        <div class="form-row">
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_is_public" v-model="settings.is_public">
-            <label><b>{{ trans.publicAccess }}</b></label>
-          </div>
-
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_show_price" v-model="settings.show_price">
-            <label>{{ trans.showPrice }}</label>
-          </div>
-
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_show_expire" v-model="settings.show_expire">
-            <label>{{ trans.showExpire }}</label>
+      <div class="settings-section" data-settings-card="display-settings" v-show="settingsSubTab === 'general'">
+        <h2 class="section-title">{{ trans.displayOptions }}</h2>
+        <div class="nz-basic-switch-list">
+          <div v-for="option in displaySwitches" :key="option.key" class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label">
+              <span>{{ trans[option.label] }}</span>
+              <HelpTooltip v-if="option.tip" :text="trans[option.tip]" />
+            </div>
+            <button
+              :id="`cfg_${option.key}`"
+              type="button"
+              class="nz-basic-switch"
+              role="switch"
+              :aria-label="trans[option.label]"
+              :aria-checked="Boolean(settings[option.key])"
+              @click="settings[option.key] = !settings[option.key]"
+            ><span aria-hidden="true"></span></button>
           </div>
         </div>
 
-        <div class="form-row">
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_wss_report_enabled" v-model="settings.wss_report_enabled">
-            <label><b>{{ trans.wssReportEnabled }}</b></label>
+        <div class="form-row nz-basic-history">
+          <div class="form-group flex-1">
+            <label class="form-label">
+              {{ trans.longHistoryPoints }}
+              <HelpTooltip :text="trans.longHistoryPointsTip" />
+            </label>
+            <select v-model="settings.long_history_points" class="form-select">
+              <option v-for="option in longHistoryPointOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </div>
+        </div>
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'display')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
+      </div>
+
+      <div class="settings-section" data-settings-card="wss-settings" v-show="settingsSubTab === 'general'">
+        <h2 class="section-title">{{ trans.wssSettings }}</h2>
+        <div class="nz-basic-switch-row nz-wss-toggle">
+          <div class="nz-basic-switch-label">
+            <span>{{ trans.wssReportEnabled }}</span>
             <HelpTooltip :text="trans.wssReportTip" />
           </div>
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_show_tf" v-model="settings.show_tf">
-            <label>{{ trans.showTf }}</label>
-          </div>
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_show_three_net_details" v-model="settings.show_three_net_details">
-            <label>{{ trans.showThreeNetDetails }}</label>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group flex-1 checkbox-item">
-            <input type="checkbox" id="cfg_auto_discovery" v-model="settings.auto_discovery">
-            <label><b>{{ trans.autoDiscovery }}</b></label>
-            <HelpTooltip :text="trans.autoDiscoveryTip" />
-          </div>
+          <button
+            id="cfg_wss_report_enabled"
+            type="button"
+            class="nz-basic-switch"
+            role="switch"
+            :aria-label="trans.wssReportEnabled"
+            :aria-checked="settings.wss_report_enabled"
+            @click="settings.wss_report_enabled = !settings.wss_report_enabled"
+          ><span aria-hidden="true"></span></button>
         </div>
 
         <div v-if="settings.wss_report_enabled" class="wss-schedule">
@@ -257,13 +273,14 @@
           </div>
         </div>
 
-        <div class="form-row">
+        <div class="form-row nz-wss-timeout">
           <div class="form-group flex-1">
-            <label class="form-label">
+            <label class="form-label" for="cfg_frontend_ws_timeout_minutes">
               {{ trans.frontendWsTimeoutMinutes }}
               <HelpTooltip :text="trans.frontendWsTimeoutMinutesTip" />
             </label>
             <input
+              id="cfg_frontend_ws_timeout_minutes"
               v-model.number="settings.frontend_ws_timeout_minutes"
               type="number"
               min="0"
@@ -272,16 +289,9 @@
               class="form-input"
             >
           </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">
-              {{ trans.longHistoryPoints }}
-              <HelpTooltip :text="trans.longHistoryPointsTip" />
-            </label>
-            <select v-model="settings.long_history_points" class="form-select">
-              <option v-for="option in longHistoryPointOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </div>
+        </div>
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'wss')">{{ saving ? trans.saving : trans.saveConfig }}</button>
         </div>
       </div>
 
@@ -761,10 +771,6 @@
 
     </div>
 
-    <div v-if="showSettingsSave" class="settings-save-bar">
-      <span class="settings-save-hint">{{ trans.saveHint }}</span>
-      <button @click="$emit('save-settings')" class="btn btn-primary btn-lg" :disabled="saving">{{ saving ? trans.saving : trans.saveConfig }}</button>
-    </div>
   </div>
 </template>
 
@@ -824,7 +830,6 @@ const securitySections = computed(() => [
   { key: 'passkey', label: 'Passkey' }
 ])
 const isPasskeyView = computed(() => isSecurityView.value && securitySubTab.value === 'passkey')
-const showSettingsSave = computed(() => props.activeTab === 'settings' && generalSubTab.value === 'general')
 const settingsSubTab = computed({
   get: () => isSecurityView.value ? securitySubTab.value : isNotificationsView.value ? notificationSubTab.value : generalSubTab.value,
   set: (value) => { generalSubTab.value = value }
@@ -832,9 +837,18 @@ const settingsSubTab = computed({
 
 const emit = defineEmits([
   'toggle-password', 'toggle-admin-password-change',
-  'save-settings', 'save-settings-card', 'upload-bg', 'upload-bg-mobile', 'upload-favicon',
+  'save-settings-card', 'upload-bg', 'upload-bg-mobile', 'upload-favicon',
   'send-test-notification', 'save-notification-card', 'query-d1-usage',
 ])
+
+const displaySwitches = [
+  { key: 'is_public', label: 'publicAccess' },
+  { key: 'show_price', label: 'showPrice' },
+  { key: 'show_expire', label: 'showExpire' },
+  { key: 'show_tf', label: 'showTf' },
+  { key: 'show_three_net_details', label: 'showThreeNetDetails' },
+  { key: 'auto_discovery', label: 'autoDiscovery', tip: 'autoDiscoveryTip' }
+]
 
 const channels = computed(() => props.settings.notificationDraft?.channels || [])
 const savedChannels = computed(() => channels.value.filter(channel => props.settings.notificationSavedChannelIds.includes(channel.id)))
@@ -1367,5 +1381,5 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', closeResourceAlertServerDropdowns)
 })
 
-defineExpose({ validateCspField, cspErrors, showSettingsSave })
+defineExpose({ validateCspField })
 </script>

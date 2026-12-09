@@ -228,6 +228,7 @@ export default {
   autoAdd: 'AGREGAR AUTO',
   autoAddDisabledTip: 'El descubrimiento automático está desactivado. Actívalo en Configuración → Ajustes del sitio.',
   autoAddNamePlaceholder: 'Vacío para usar la IP pública',
+  wssSettings: 'Configuración de WSS',
   wssReportEnabled: 'Reporte WSS del agente',
   customUserAgent: 'User-Agent personalizado',
   customUserAgentTip: 'User-Agent que usan las solicitudes de reporte del agente y que la regla de seguridad de dominio de Cloudflare permite. Requiere el agente v1.1.1 o superior.',

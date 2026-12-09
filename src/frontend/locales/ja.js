@@ -228,6 +228,7 @@ export default {
   autoAdd: '自動追加',
   autoAddDisabledTip: '自動検出は無効です。設定 → サイト設定 → 自動検出 で有効にしてください。',
   autoAddNamePlaceholder: '空欄の場合はパブリック IP を使用',
+  wssSettings: 'WSS 設定',
   wssReportEnabled: 'エージェント WSS レポート',
   customUserAgent: 'カスタム UA',
   customUserAgentTip: 'エージェントのレポート要求で使う User-Agent です。Cloudflare のドメインセキュリティルールの許可に使用します。エージェント v1.1.1 以降が必要です。',

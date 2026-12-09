@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div v-if="channel.type === 'builtin'" class="form-row">
+    <div v-if="channel.type === 'builtin'" class="form-row notification-credentials-row">
       <div class="form-group flex-1">
         <label class="form-label">{{ trans.telegramToken }}</label>
         <div class="password-input-wrapper">
@@ -288,3 +288,10 @@ const validate = () => props.channel.type !== 'smtp' ||
   ['host', 'username', 'password', 'port', 'from', 'to'].map(validateSmtpField).every(Boolean)
 defineExpose({ validate })
 </script>
+
+<style scoped>
+/* Keep the two controls aligned even when one label wraps. */
+.notification-credentials-row > .form-group > .password-input-wrapper {
+  margin-top: auto;
+}
+</style>

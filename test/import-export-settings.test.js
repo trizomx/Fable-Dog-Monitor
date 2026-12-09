@@ -21,7 +21,8 @@ const miniflare = new Miniflare({
   d1Databases: {
     DB: 'import-export-settings-test',
     SETTINGS_ONLY: 'import-export-settings-only-test',
-    ROUND_TRIP: 'import-export-round-trip-test'
+    ROUND_TRIP: 'import-export-round-trip-test',
+    CARD_SAVE: 'admin-appearance-card-save'
   }
 });
 const db = await miniflare.getD1Database('DB');
@@ -212,6 +213,38 @@ test('import_servers 只写入白名单设置，凭据与 UA 保持原值', asyn
   const appearance = await readSetting('appearance_options');
   assert.equal(appearance.site_title, 'Imported Title');
   assert.equal(appearance.csp_static, 'https://old.example.com', 'CSP 不能被覆盖');
+});
+
+test('independent appearance card saves merge, including concurrent writes', async () => {
+  const database = await miniflare.getD1Database('CARD_SAVE');
+  await createSchema(database);
+  await saveAppearanceOptions(database, {
+    site_title: 'Original title',
+    theme_options: { retained: true },
+    csp_api: 'https://example.invalid'
+  });
+  const env = { API_SECRET: 'secret', DB: database };
+  const token = await generateToken(env, SYS);
+  const save = (settings) => handleAdminAPI(
+    createRequest(token, { action: 'save_settings', settings }),
+    env,
+    { ...SYS },
+    null,
+    { waitUntil() {} }
+  );
+  const [basic, extra] = await Promise.all([
+    save({ site_title: 'New title', custom_bg: 'https://example.invalid/image.png' }),
+    save({ custom_head: '<meta name="sample" content="test">' })
+  ]);
+  assert.equal(basic.status, 200, await basic.clone().text());
+  assert.equal(extra.status, 200, await extra.clone().text());
+  const row = await database.prepare("SELECT value FROM settings WHERE key = 'appearance_options'").first();
+  const fields = JSON.parse(row.value);
+  assert.equal(fields.site_title, 'New title');
+  assert.equal(fields.custom_bg, 'https://example.invalid/image.png');
+  assert.equal(fields.custom_head, '<meta name="sample" content="test">');
+  assert.equal(fields.csp_api, 'https://example.invalid');
+  assert.deepEqual(fields.theme_options, { retained: true });
 });
 
 test('saveAppearanceOptions 只合并传入字段，不清空其它外观配置', async () => {
