@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-const serviceNextTracePath = "/usr/local/bin/nexttrace"
-
 func isNextTraceKind(kind string) bool {
 	switch kind {
 	case "nexttrace_tcp", "nexttrace_icmp", "nexttrace_udp":
@@ -53,9 +51,15 @@ func (w *nextTraceLimitedOutput) Write(p []byte) (int, error) {
 	return w.Buffer.Write(p)
 }
 
-func runServiceNextTrace(ctx context.Context, kind string, ip netip.Addr, port string) (time.Duration, string) {
+func runServiceNextTrace(ctx context.Context, budget time.Duration, kind string, ip netip.Addr, port string) (time.Duration, string) {
+	path, err := findServiceNextTrace(ctx)
+	if err != nil {
+		return 0, "trace_unavailable"
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	// Use a fixed locally installed binary, not PATH or a dashboard-provided command.
-	cmd := exec.CommandContext(ctx, serviceNextTracePath, serviceNextTraceArgs(kind, ip, port)...)
+	cmd := exec.CommandContext(ctx, path, serviceNextTraceArgs(kind, ip, port)...)
 	cmd.Dir = "/"
 	// Do not inherit the Agent's keys, proxy variables, or per-user CLI config.
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "LANG=C"}

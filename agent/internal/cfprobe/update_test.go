@@ -344,7 +344,7 @@ func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
 	if tag := strings.TrimSpace(string(current)); agentProductName(tag) != "Fable Dog Agent" {
 		t.Fatalf("published version %q must retain the Fable product and update lane", tag)
 	}
-	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "1.1.5h", "1.1.5i", "1.1.5j", "1.1.5k", "v1.1.6"}
+	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "1.1.5h", "1.1.5i", "1.1.5j", "1.1.5k", "1.1.5l", "v1.1.6"}
 	var previous updateVersion
 	for i, raw := range versions {
 		version, err := parseUpdateVersion(raw)

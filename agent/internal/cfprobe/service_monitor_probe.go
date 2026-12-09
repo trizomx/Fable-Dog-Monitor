@@ -231,7 +231,9 @@ func serviceMonitorICMPOutcome(err error, sent, received int, rtt time.Duration)
 }
 
 func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTask) (duration time.Duration, code string, icmp *serviceMonitorICMPStats) {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(task.TimeoutSeconds)*time.Second)
+	parent := ctx
+	budget := time.Duration(task.TimeoutSeconds) * time.Second
+	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	dest, valid := parseServiceMonitorDestination(nextTraceTargetKind(task.Kind), task.Target)
 	if !valid {
@@ -242,7 +244,8 @@ func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTas
 		return 0, code, nil
 	}
 	if isNextTraceKind(task.Kind) {
-		delay, result := runServiceNextTrace(ctx, task.Kind, addr, dest.port)
+		cancel() // Installation has a separate bounded budget, not the probe timeout.
+		delay, result := runServiceNextTrace(parent, budget, task.Kind, addr, dest.port)
 		return delay, result, nil
 	}
 	if task.Kind == "icmp" {

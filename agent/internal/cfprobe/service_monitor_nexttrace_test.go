@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestServiceNextTraceProtocolFlags(t *testing.T) {
+func TestServiceMonitorNextTraceProtocolFlags(t *testing.T) {
 	ip := netip.MustParseAddr("2606:4700::1111")
 	for _, tc := range []struct{ kind, flag string }{
 		{"nexttrace_tcp", "--tcp"}, {"nexttrace_udp", "--udp"}, {"nexttrace_icmp", ""},
@@ -27,7 +27,7 @@ func TestServiceNextTraceProtocolFlags(t *testing.T) {
 	}
 }
 
-func TestServiceNextTraceUsesOnlyDestinationLatency(t *testing.T) {
+func TestServiceMonitorNextTraceUsesOnlyDestinationLatency(t *testing.T) {
 	target := netip.MustParseAddr("1.1.1.1")
 	report := `{"schema_version":1,"end_reason":"completed","protocol":"tcp","resolved_ip":"1.1.1.1","path_end":{"hop":2,"reason":"destination_reached"},"stats":[{"ttl":1,"ip":"192.168.4.1","received":2,"avg_ms":1},{"ttl":2,"ip":"1.0.0.1","received":2,"avg_ms":555},{"ttl":2,"ip":"1.1.1.1","received":2,"avg_ms":23.6}]}`
 	for _, tc := range []struct {
