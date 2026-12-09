@@ -1,0 +1,105 @@
+name: Release Fable Agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'agent/VERSION'
+      - '.github/workflows/release-fable-agent.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fable-agent-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'trizomx/Fable-Dog-Monitor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.assets.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Test compatibility and replay
+        working-directory: agent
+        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion'
+      - name: Build and verify release assets
+        id: assets
+        run: |
+          set -euo pipefail
+          version=$(cat agent/VERSION)
+          agent/scripts/build-fable-linux-release.sh "$RUNNER_TEMP/fable-agent"
+          cd "$RUNNER_TEMP/fable-agent"
+          sha256sum -c SHA256SUMS
+          test "$(./fable-cfsm-agent-linux-amd64 version)" = "CF-Server-Monitor Go Probe $version"
+          bash -n install-fable-agent.sh
+          bash install-fable-agent.sh --help >/dev/null
+          cd "$GITHUB_WORKSPACE"
+          agent/scripts/test-fable-linux-installer.sh "$RUNNER_TEMP/fable-agent"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Exercise actual Alpine OpenRC service in a disposable userspace
+        run: |
+          docker build -t fable-agent-alpine-smoke - <<'DOCKERFILE'
+          FROM alpine:3.25
+          RUN apk add --no-cache bash ca-certificates curl coreutils flock openrc
+          DOCKERFILE
+          docker run --rm --init --network none --tmpfs /run --env FABLE_ALPINE_TEST_ROOT=1 \
+            -v "$RUNNER_TEMP/fable-agent:/release:ro" \
+            -v "$GITHUB_WORKSPACE/agent/scripts/test-fable-alpine-openrc.sh:/test-alpine:ro" \
+            fable-agent-alpine-smoke /bin/bash /test-alpine /release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fable-agent-release
+          path: ${{ runner.temp }}/fable-agent
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fable-agent-release
+          path: release
+      - name: Create versioned Agent release without changing Monitor Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+c$ ]]
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tag="agent-v$RELEASE_VERSION"
+          expected='["SHA256SUMS","agent-LICENSE.txt","agent-index.json","fable-cfsm-agent-linux-amd64","fable-cfsm-agent-linux-arm64","install-fable-agent.sh"]'
+          if gh release view "$tag" --json isDraft,isPrerelease,assets > previous.json 2>/dev/null; then
+            if jq -e --argjson expected "$expected" '.isDraft == false and .isPrerelease == true and ([.assets[].name] | sort) == ($expected | sort)' previous.json >/dev/null; then
+              echo "Release $tag already exists with all required assets; none were overwritten."
+              exit 0
+            fi
+            echo "Existing $tag is an incomplete or unexpected release. Refusing to overwrite or publish it automatically." >&2
+            exit 1
+          fi
+          refs=$(git ls-remote --refs "https://github.com/$GH_REPO.git" "refs/tags/$tag")
+          if [ -n "$refs" ]; then
+            printf 'Tag %s exists without its complete release; refusing to overwrite.\n' "$tag" >&2
+            exit 1
+          fi
+          (cd release && sha256sum -c SHA256SUMS)
+          gh release create "$tag" release/* \
+            --target "$RELEASE_SHA" --title "Fable Agent $RELEASE_VERSION" \
+            --prerelease --latest=false \
+            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Existing upstream Agents are not upgraded automatically. Review the pinned installer and SHA256SUMS before installing."
