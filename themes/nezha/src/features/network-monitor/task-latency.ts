@@ -87,7 +87,8 @@ export function appendTaskLatency(
 							Number.isFinite(point.avg_latency_ms) &&
 							point.avg_latency_ms >= 0)),
 			);
-		if (!points.some((point) => point.avg_latency_ms !== null)) continue;
+		const isTrace = item.kind?.startsWith("nexttrace_") === true;
+		if (!points.some((point) => point.avg_latency_ms !== null) && !(isTrace && points.length)) continue;
 		const base = item.name.trim();
 		let label = base;
 		// The existing chart's horizontal axis and packet-loss keys are reserved.
@@ -108,6 +109,7 @@ export function appendTaskLatency(
 			packet_loss: [],
 			taskLoss: {
 				estimate: item.kind === "tcp",
+				...(isTrace ? { latest: isPacketLoss(item.latest_packet_loss_pct) ? item.latest_packet_loss_pct : null, latestDelay: item.latest_latency_ms } : {}),
 				resolutions: points.map((point) => point.resolution_seconds),
 				values: points.map((point) =>
 					item.kind !== "tcp" && isPacketLoss(point.packet_loss_pct)

@@ -568,3 +568,42 @@ test('NextTrace plans are capability-gated and report destination latency withou
   assert.ok(series.find(row => row.task_id === unreached.id).points.every(p => p.avg_latency_ms === null));
 
 });
+
+test('NextTrace exposes only the fresh endpoint-loss sample, not historical or failed estimates', async t => {
+  const f = await fixture(t);
+  const original = Date.now;
+  let now = original() - 300_000;
+  Date.now = () => now;
+  t.after(() => { Date.now = original; });
+  const { task } = await (await f.admin({ action: 'monitorSave', task: validTask({kind:'nexttrace_tcp'}) })).json();
+  const send = async (data = {}) => {
+    const result = await f.send(ID_A, [{id:task.id,revision:1,checked_at:now,ok:true,latency_ms:22,code:'ok', ...data}]);
+    assert.equal(result.status, 200);
+    assert.equal((await result.json()).accepted.length, 1);
+  };
+  const latest = async hours => {
+    const res = await f.public('/api/monitor/latency?id='+ID_A+'&hours='+hours, f.auth);
+    assert.equal(res.status, 200);
+    const [{latest_packet_loss_pct,points}] = (await res.json()).series;
+    assert.ok(points.every(p => p.packet_loss_pct === null));
+    return latest_packet_loss_pct;
+  };
+  await send({packets_sent:2,packets_lost:0});
+  assert.equal(await latest(24), 0);
+  now += 60_000;
+  await send({packets_sent:2,packets_lost:1});
+  assert.equal(await latest(24), 50);
+  assert.equal(await latest(168), 50);
+  const {tasks} = await (await f.admin({action:'monitorList'})).json();
+  assert.equal(tasks[0].results[0].packet_loss_pct, 50);
+  now += 60_000;
+  await send({ok:false,latency_ms:null,code:'trace_no_destination'});
+  assert.equal(await latest(24), null);
+  now += 60_000;
+  await send(); // Older Agents still provide latency without packet counts.
+  assert.equal(await latest(24), null);
+  now += 60_000;
+  await send({packets_sent:2,packets_lost:1});
+  now += 181_000;
+  assert.equal(await latest(24), null);
+});

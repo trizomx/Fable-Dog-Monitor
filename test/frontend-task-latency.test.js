@@ -55,3 +55,14 @@ test('a full 30-second day is not truncated by the old 800-point cap', () => {
   assert.equal(result[0].points.length, 2880);
   assert.equal(result[0].points[0].resolution, 3600);
 });
+
+test('NextTrace latest loss is separate from its historical chart and preserves zero vs unknown', () => {
+  const now = Date.now();
+  const series = [0,50,null].map((loss,i)=>({
+    task_id:String(i), name:'Trace '+i, kind:'nexttrace_tcp', latest_packet_loss_pct:loss,
+    points:[{bucket_start:now-1000,avg_latency_ms:loss === null ? null : 22,packet_loss_pct:null}]
+  }));
+  const result = normalizeTaskLatency({id:'node',hours:24,bucket_seconds:30,series},'node',24,now);
+  assert.deepEqual(result.map(r=>r.latestLoss),[0,50,null]);
+  assert.deepEqual(result.map(r=>r.points[0].loss),[null,null,null]);
+});

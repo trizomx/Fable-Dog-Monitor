@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/netip"
 	"os/exec"
+	"strconv"
 	"time"
 )
 
@@ -29,10 +30,12 @@ func nextTraceTargetKind(kind string) string {
 	return kind
 }
 
+const nextTraceProbeCount = 2
+
 func serviceNextTraceArgs(kind string, ip netip.Addr, port string) []string {
 	// Finite JSON report with no PTR or GeoIP lookups. Only a previously
 	// validated, DNS-pinned numeric target ever reaches the executable.
-	args := []string{"-r", "--json", "-q", "2", "--max-hops", "30", "--timeout", "2000", "--no-rdns", "--data-provider", "disable-geoip", "--disable-mpls"}
+	args := []string{"-r", "--json", "-q", strconv.Itoa(nextTraceProbeCount), "--max-hops", "30", "--timeout", "2000", "--no-rdns", "--data-provider", "disable-geoip", "--disable-mpls"}
 	switch kind {
 	case "nexttrace_tcp":
 		args = append(args, "--tcp", "--port", port)
@@ -51,10 +54,10 @@ func (w *nextTraceLimitedOutput) Write(p []byte) (int, error) {
 	return w.Buffer.Write(p)
 }
 
-func runServiceNextTrace(ctx context.Context, budget time.Duration, kind string, ip netip.Addr, port string) (time.Duration, string) {
+func runServiceNextTrace(ctx context.Context, budget time.Duration, kind string, ip netip.Addr, port string) (time.Duration, string, *serviceMonitorICMPStats) {
 	path, err := findServiceNextTrace(ctx)
 	if err != nil {
-		return 0, "trace_unavailable"
+		return 0, "trace_unavailable", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -68,14 +71,14 @@ func runServiceNextTrace(ctx context.Context, budget time.Duration, kind string,
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return 0, "timeout"
+			return 0, "timeout", nil
 		}
-		return 0, "trace_unavailable"
+		return 0, "trace_unavailable", nil
 	}
 	return serviceNextTraceLatency(output.Bytes(), ip, kind[len("nexttrace_"):])
 }
 
-func serviceNextTraceLatency(data []byte, target netip.Addr, protocol string) (time.Duration, string) {
+func serviceNextTraceLatency(data []byte, target netip.Addr, protocol string) (time.Duration, string, *serviceMonitorICMPStats) {
 	var report struct {
 		Schema   int    `json:"schema_version"`
 		End      string `json:"end_reason"`
@@ -88,26 +91,41 @@ func serviceNextTraceLatency(data []byte, target netip.Addr, protocol string) (t
 		Stats []struct {
 			TTL      int      `json:"ttl"`
 			IP       string   `json:"ip"`
+			Sent     int      `json:"snt"`
 			Received int      `json:"received"`
 			Avg      *float64 `json:"avg_ms"`
 		} `json:"stats"`
 	}
 	if json.Unmarshal(data, &report) != nil || report.Schema != 1 || report.End != "completed" || report.Protocol != protocol {
-		return 0, "trace_unavailable"
+		return 0, "trace_unavailable", nil
 	}
 	ip, err := netip.ParseAddr(report.Resolved)
 	if err != nil || ip.Unmap() != target.Unmap() {
-		return 0, "trace_unavailable"
+		return 0, "trace_unavailable", nil
 	}
 	if report.PathEnd == nil || report.PathEnd.Reason != "destination_reached" || report.PathEnd.Hop < 1 || report.PathEnd.Hop > 30 {
-		return 0, "trace_no_destination"
+		return 0, "trace_no_destination", nil
+	}
+	// A mixed responder TTL is not an unambiguous endpoint-loss sample.
+	rowsAtDestination := 0
+	for _, stat := range report.Stats {
+		if stat.TTL == report.PathEnd.Hop && (stat.Sent > 0 || stat.Received > 0) {
+			rowsAtDestination++
+		}
 	}
 	for _, stat := range report.Stats {
 		ip, err := netip.ParseAddr(stat.IP)
 		if stat.TTL == report.PathEnd.Hop && err == nil && ip.Unmap() == target.Unmap() &&
 			stat.Received > 0 && stat.Avg != nil && !math.IsNaN(*stat.Avg) && *stat.Avg >= 0 && *stat.Avg <= 10000 {
-			return time.Duration(math.Round(*stat.Avg * float64(time.Millisecond))), "ok"
+			var counts *serviceMonitorICMPStats
+			// NextTrace folds timeouts into the sole identified responder.
+			// Count only complete rounds; interrupted, inconsistent or mixed
+			// rows must not produce an invented percentage.
+			if rowsAtDestination == 1 && stat.Sent == nextTraceProbeCount && stat.Received <= stat.Sent {
+				counts = &serviceMonitorICMPStats{PacketsSent: stat.Sent, PacketsLost: stat.Sent - stat.Received}
+			}
+			return time.Duration(math.Round(*stat.Avg * float64(time.Millisecond))), "ok", counts
 		}
 	}
-	return 0, "trace_no_destination"
+	return 0, "trace_no_destination", nil
 }

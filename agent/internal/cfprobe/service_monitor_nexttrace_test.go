@@ -42,9 +42,39 @@ func TestServiceMonitorNextTraceUsesOnlyDestinationLatency(t *testing.T) {
 		{strings.Replace(report, "\"completed\"", "\"error\"", 1), "trace_unavailable", 0},
 		{strings.Replace(report, "\"protocol\":\"tcp\"", "\"protocol\":\"udp\"", 1), "trace_unavailable", 0},
 	} {
-		delay, code := serviceNextTraceLatency([]byte(tc.r), target, "tcp")
-		if delay != tc.delay || code != tc.code {
+		delay, code, counts := serviceNextTraceLatency([]byte(tc.r), target, "tcp")
+		if delay != tc.delay || code != tc.code || counts != nil {
 			t.Errorf("got %s %s, want %s %s for %s", delay, code, tc.delay, tc.code, tc.r)
 		}
+	}
+}
+
+func TestServiceMonitorNextTraceLossOnlyFromCompleteDestinationRound(t *testing.T) {
+	target := netip.MustParseAddr("1.1.1.1")
+	report := `{"schema_version":1,"end_reason":"completed","protocol":"tcp","resolved_ip":"1.1.1.1","path_end":{"hop":2,"reason":"destination_reached"},"stats":[{"ttl":1,"ip":"192.168.4.1","snt":2,"received":1,"avg_ms":1},{"ttl":2,"ip":"1.1.1.1","snt":2,"received":1,"avg_ms":23.6}]}`
+	for _, tc := range []struct {
+		name, report, code string
+		lost               int // -1 represents missing data.
+	}{
+		{"one of two lost", report, "ok", 1},
+		{"real zero", strings.Replace(report, `"received":1,"avg_ms":23.6`, `"received":2,"avg_ms":23.6`, 1), "ok", 0},
+		{"incomplete round", strings.Replace(report, `"snt":2,"received":1,"avg_ms":23.6`, `"snt":1,"received":1,"avg_ms":23.6`, 1), "ok", -1},
+		{"ambiguous responder", strings.Replace(report, `{"ttl":2,"ip":"1.1.1.1"`, `{"ttl":2,"ip":"1.0.0.1","snt":1,"received":1,"avg_ms":22},{"ttl":2,"ip":"1.1.1.1"`, 1), "ok", -1},
+		{"not the destination", strings.Replace(report, "destination_reached", "max_hops", 1), "trace_no_destination", -1},
+		{"interrupted", strings.Replace(report, "completed", "interrupted", 1), "trace_unavailable", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, code, counts := serviceNextTraceLatency([]byte(tc.report), target, "tcp")
+			if code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
+			}
+			if tc.lost < 0 {
+				if counts != nil {
+					t.Fatalf("unexpected counts: %+v", counts)
+				}
+			} else if counts == nil || counts.PacketsSent != 2 || counts.PacketsLost != tc.lost {
+				t.Fatalf("unexpected counts: %+v", counts)
+			}
+		})
 	}
 }

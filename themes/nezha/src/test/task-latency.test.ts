@@ -206,3 +206,24 @@ test("the theme keeps all daily 30-second samples and identifies legacy hourly p
 	expect(rows[0].sample_resolution).toBe(3600);
 	expect(rows[1].sample_resolution).toBeUndefined();
 });
+
+test("NextTrace endpoint loss is a latest result rather than a chart estimate", () => {
+	const data: TaskLatencyResponse = {
+		id: "test",
+		hours: 24,
+		bucket_seconds: 30,
+		series: [0, 50, null].map((value, i) => ({
+			task_id: `trace-${i}`,
+			kind: "nexttrace_tcp",
+			name: `Trace ${i}`,
+			latest_packet_loss_pct: value,
+			points: [{ bucket_start: 1000, avg_latency_ms: value === null ? null : 22 }],
+		})),
+	};
+	const monitors = appendTaskLatency([], data, "test", "Test node");
+	expect(monitors.map((m) => m.taskLoss?.latest)).toEqual([0, 50, null]);
+	expect(monitors.map((m) => m.taskLoss?.values)).toEqual([[null], [null], [null]]);
+	const built = buildMonitorSeries(monitors);
+	expect(built.chartData["Trace 1"][0]?.taskLoss?.latest).toBe(50);
+	expect(averageChartPacketLoss(built.chartData["Trace 1"])).toBeNull();
+});

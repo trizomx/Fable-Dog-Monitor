@@ -152,7 +152,10 @@ function assignment(task, node) {
 // visibility metadata deliberately do not publish any samples or node identities.
 const visibleNode = "COALESCE(CAST(s.is_hidden AS TEXT), '0') IN ('0','0.0')";
 const classicTask = "t.kind IN ('tcp','icmp')";
-const latencyTask = `(${classicTask} OR t.kind IN (${MONITOR_TRACE_KINDS.map(kind => `'${kind}'`).join(',')}))`;
+const traceTask = `t.kind IN (${MONITOR_TRACE_KINDS.map(kind => `'${kind}'`).join(',')})`;
+const latencyTask = `(${classicTask} OR ${traceTask})`;
+const latestPacketIdentity = "r.packet_sample_key=(r.revision || ':' || r.checked_at)";
+const recordPacketCounts = `(t.kind='icmp' OR (${traceTask} AND ?5=1 AND ?8=2 AND ?9 BETWEEN 0 AND 1))`;
 // Keep the server authoritative for legacy ties as well as explicit drag order.
 const taskDisplayOrder = 't.sort_order, t.name COLLATE NOCASE, t.id';
 const floorHour = t => Math.floor(t / HOUR_MS) * HOUR_MS;
@@ -165,7 +168,7 @@ export async function listMonitorTasks(db) {
     db.prepare(`SELECT n.task_id,n.node_id FROM monitor_task_nodes n
       JOIN monitor_tasks t ON t.id=n.task_id AND t.deleted_at IS NULL AND ${latencyTask} ORDER BY n.node_id`),
     db.prepare(`SELECT r.task_id,r.node_id,r.checked_at,r.ok,r.latency_ms,r.code,
-        CASE WHEN t.kind='icmp' AND r.packet_sample_key=(r.revision || ':' || r.checked_at) THEN ${measuredLatest} END AS packet_loss_pct
+        CASE WHEN (t.kind='icmp' OR ${traceTask}) AND ${latestPacketIdentity} THEN ${measuredLatest} END AS packet_loss_pct
       FROM monitor_results r JOIN monitor_tasks t ON t.id=r.task_id JOIN servers s ON s.id=r.node_id
       WHERE t.deleted_at IS NULL AND ${latencyTask} AND t.revision=r.revision AND (${assignment('t', 'r.node_id')}) ORDER BY r.node_id`)
   ]);
@@ -274,7 +277,7 @@ export async function listMonitorPlan(db, node, flexibleInterval = false, nextTr
 
 const REPORT_INSERT = `WITH eligible AS (SELECT t.id FROM monitor_tasks t ${planEligibility})
   INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code,packets_sent,packets_lost,packet_sample_key)
-  SELECT t.id,?1,?3,?4,?5,?6,?7,CASE WHEN t.kind='icmp' THEN ?8 END,CASE WHEN t.kind='icmp' THEN ?9 END,CASE WHEN t.kind='icmp' AND ?8 IS NOT NULL THEN (CAST(?3 AS INTEGER) || ':' || CAST(?4 AS INTEGER)) END
+  SELECT t.id,?1,?3,?4,?5,?6,?7,CASE WHEN ${recordPacketCounts} THEN ?8 END,CASE WHEN ${recordPacketCounts} THEN ?9 END,CASE WHEN ${recordPacketCounts} AND ?8 IS NOT NULL THEN (CAST(?3 AS INTEGER) || ':' || CAST(?4 AS INTEGER)) END
     FROM monitor_tasks t JOIN eligible e ON t.id=e.id
     WHERE t.id=?2 AND t.revision=?3 AND EXISTS (SELECT 1 FROM servers WHERE id=?1)
   ON CONFLICT(task_id,node_id) DO UPDATE SET
@@ -390,6 +393,28 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       bucket_start: row.bucket_start, avg_latency_ms: row.avg_latency_ms, packet_loss_pct: row.packet_loss_pct,
       ...(row.resolution_seconds ? { resolution_seconds: row.resolution_seconds } : {})
     });
+  }
+  // A NextTrace card shows the latest fresh endpoint result, not an average
+  // of the chart's buckets. Keep ICMP/TCP history and rollups unchanged.
+  if ([...byTask.values()].some(task => MONITOR_TRACE_KINDS.includes(task.kind))) {
+    for (const task of byTask.values()) {
+      if (MONITOR_TRACE_KINDS.includes(task.kind)) Object.assign(task, {
+        latest_packet_loss_pct: null, latest_latency_ms: null, latest_checked_at: null
+      });
+    }
+    const latest = await primary(db).prepare(`${eligibility}
+      SELECT t.id,r.checked_at,CASE WHEN r.ok=1 THEN r.latency_ms END AS latency_ms,
+        CASE WHEN r.ok=1 AND ${latestPacketIdentity} THEN ${measuredLatest} END AS packet_loss_pct
+      ${scope} JOIN monitor_results r ON r.task_id=t.id AND r.revision=t.revision AND r.node_id=s.id
+      WHERE s.id=?3 AND ${nodeFilter} AND ${traceTask}
+        AND r.checked_at BETWEEN MAX(?1,?2-MAX(t.interval_seconds*2,180)*1000) AND ?2`).bind(from, now, id).all();
+    for (const row of latest.results) {
+      const task = byTask.get(row.id);
+      if (task) Object.assign(task, {
+        latest_packet_loss_pct: row.packet_loss_pct, latest_latency_ms: row.latency_ms,
+        latest_checked_at: row.checked_at
+      });
+    }
   }
   return { id, hours, bucket_seconds, series: [...byTask.values()] };
 }

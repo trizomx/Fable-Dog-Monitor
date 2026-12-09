@@ -426,12 +426,14 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		() =>
 			chartDataKey.map((key) => {
 				const monitorData = chartData[key] ?? [];
-				const lastDelay = monitorData[monitorData.length - 1]?.avg_delay;
+				const latestDelay = monitorData[0]?.taskLoss?.latestDelay;
+				const lastDelay = latestDelay === undefined ? monitorData[monitorData.length - 1]?.avg_delay : latestDelay;
 				const stats = chartStats[key];
 
-				const avgPacketLoss = averageChartPacketLoss(monitorData);
-				const showPacketLoss = avgPacketLoss !== null || monitorData[0]?.taskLoss != null;
-				const packetLossValue = avgPacketLoss === null ? "—" : `${avgPacketLoss.toFixed(2)}%`;
+				const latestPacketLoss = monitorData[0]?.taskLoss?.latest;
+				const loss = latestPacketLoss === undefined ? averageChartPacketLoss(monitorData) : latestPacketLoss;
+				const showPacketLoss = loss !== null || monitorData[0]?.taskLoss != null;
+				const packetLossValue = loss === null ? "—" : `${loss.toFixed(2)}%`;
 
 				return (
 					<button

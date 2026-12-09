@@ -245,8 +245,7 @@ func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTas
 	}
 	if isNextTraceKind(task.Kind) {
 		cancel() // Installation has a separate bounded budget, not the probe timeout.
-		delay, result := runServiceNextTrace(parent, budget, task.Kind, addr, dest.port)
-		return delay, result, nil
+		return runServiceNextTrace(parent, budget, task.Kind, addr, dest.port)
 	}
 	if task.Kind == "icmp" {
 		return d.echo(ctx, addr)

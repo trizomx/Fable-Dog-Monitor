@@ -112,7 +112,7 @@ export type ServerMonitorChart = {
 		created_at: number;
 		avg_delay: number | null | undefined;
 		packet_loss?: number | null;
-		taskLoss?: { estimate: boolean; value: number | null; resolution?: number };
+		taskLoss?: { estimate: boolean; value: number | null; resolution?: number; latest?: number | null; latestDelay?: number | null };
 	}[];
 };
 
@@ -125,7 +125,7 @@ export interface NezhaMonitor {
 	created_at: number[];
 	avg_delay: (number | null | undefined)[];
 	packet_loss?: (number | null | undefined)[];
-	taskLoss?: { estimate: boolean; values: (number | null)[]; resolutions?: (number | undefined)[] };
+	taskLoss?: { estimate: boolean; values: (number | null)[]; resolutions?: (number | undefined)[]; latest?: number | null; latestDelay?: number | null };
 }
 
 export interface ServiceResponse {

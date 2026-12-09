@@ -116,6 +116,7 @@ export function buildMonitorSeries(rawData: readonly NezhaMonitor[]) {
 					taskLoss: {
 						estimate: item.taskLoss.estimate,
 						value: item.taskLoss.values[index] ?? null,
+						...(item.taskLoss.latest !== undefined ? { latest: item.taskLoss.latest, latestDelay: item.taskLoss.latestDelay } : {}),
 						...(item.taskLoss.resolutions?.[index] === 3600 ? { resolution: 3600 } : {}),
 					},
 				}),

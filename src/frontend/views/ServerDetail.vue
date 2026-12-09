@@ -340,7 +340,8 @@
               <span v-for="(item, index) in taskLatency" :key="'task-' + item.id"
                 :style="{ color: TASK_COLORS[index % TASK_COLORS.length] }" data-task-latency
                 :title="latestTaskMonitorTooltip(item)" :aria-label="latestTaskMonitorTooltip(item)" tabindex="0">
-                {{ item.name }} <b>{{ item.points.at(-1)?.value == null ? '—' : item.points.at(-1).value + 'ms' }}</b>
+                {{ item.name }} <b>{{ latestTaskMonitorDelay(item) == null ? '—' : latestTaskMonitorDelay(item) + 'ms' }}</b>
+                <small v-if="item.latestLoss !== undefined"> {{ monitorLabels(currentLang).destinationLoss }} {{ item.latestLoss == null ? '—' : item.latestLoss + '%' }}</small>
               </span>
             </div>
             <ChartExpandButton :expanded="isChartExpanded('ping')" @toggle="toggleChartExpanded('ping')" />
@@ -1376,15 +1377,20 @@ const clearDiskIoChart = () => {
 }
 
 const TASK_COLORS = ['#16a384', '#e87934', '#9176e8', '#2e81d8', '#d75288', '#2b90a8']
+const latestTaskMonitorDelay = item => item.latestDelay === undefined ? item.points.at(-1)?.value : item.latestDelay
 const latestTaskMonitorTooltip = item => {
   const point = item.points.at(-1)
   if (!point) return item.name
   const labels = monitorLabels(currentLang.value)
-  const time = new Date(point.timestamp).toLocaleString(currentLang.value || 'en', { dateStyle: 'short', timeStyle: 'medium' })
+  const loss = item.latestLoss === undefined ? point.loss : item.latestLoss
+  const delay = latestTaskMonitorDelay(item)
+  const timestamp = item.latestCheckedAt === undefined ? point.timestamp : item.latestCheckedAt
+  const time = timestamp == null ? '—' : new Date(timestamp).toLocaleString(currentLang.value || 'en', { dateStyle: 'short', timeStyle: 'medium' })
   return [
-    item.name, labels.sampleTime + ': ' + time, ...(point.resolution === 3600 ? [labels.hourlyHistory] : []),
-    labels.latency + ': ' + (point.value == null ? '—' : point.value + ' ms'),
-    labels.packetLoss + ': ' + (point.loss == null ? '—' : point.loss + '%')
+    item.name, labels.sampleTime + ': ' + time, ...(item.latestCheckedAt === undefined && point.resolution === 3600 ? [labels.hourlyHistory] : []),
+    labels.latency + ': ' + (delay == null ? '—' : delay + ' ms'),
+    (item.latestLoss !== undefined ? labels.destinationLoss : labels.packetLoss) + ': ' +
+      (loss == null ? '—' : loss + '%')
   ].join(' · ')
 }
 let taskReadGeneration = 0

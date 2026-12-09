@@ -83,6 +83,7 @@
                 <span :class="resultClasses[selectedRow.state]">{{ (selectedRow.state === 'failure' && labels[selectedRow.result?.code]) || labels[selectedRow.state] }}</span>
                 <span v-if="selectedRow.result?.latency_ms != null"><b>{{ selectedRow.result.latency_ms }} ms</b></span>
                 <span v-if="task.kind === 'icmp' && selectedRow.result?.packet_loss_pct != null">{{ labels.packetLoss }} <b>{{ selectedRow.result.packet_loss_pct }}%</b></span>
+                <span v-else-if="task.kind.startsWith('nexttrace_')">{{ labels.destinationLoss }} <b>{{ selectedRow.state === 'success' && selectedRow.result?.packet_loss_pct != null ? selectedRow.result.packet_loss_pct + '%' : '—' }}</b></span>
                 <span v-if="selectedRow.result?.checked_at">{{ labels.checked }} {{ checkedTime(selectedRow.result.checked_at) }}</span>
               </div>
             </div>
