@@ -3,9 +3,10 @@
 set -euo pipefail
 cd "$(dirname -- "$0")/.."
 version=$(<VERSION)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]] || { echo 'Invalid agent/VERSION' >&2; exit 1; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[e-z]$ ]] || { echo 'Invalid agent/VERSION' >&2; exit 1; }
 out="${1:-dist/fable-linux}"
 mkdir -p -- "$out"
+out=$(cd "$out" && pwd)
 for arch in amd64 arm64; do
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X main.version=$version" -o "$out/fable-dog-agent-linux-$arch" ./cmd/cf-probe
@@ -17,10 +18,16 @@ jq -n --arg version "$version" \
   --arg arm64 "$(hash "$out/fable-dog-agent-linux-arm64")" \
   '{schema:1,version:$version,tag:$tag,assets:{amd64:{file:"fable-dog-agent-linux-amd64",sha256:$amd64},arm64:{file:"fable-dog-agent-linux-arm64",sha256:$arm64}}}' \
   > "$out/agent-index.json"
-sed "s/__FABLE_AGENT_RELEASE_VERSION__/$version/g" scripts/fable-agent-menu.sh > "$out/install-fable-dog-agent.sh"
-chmod 0755 "$out/install-fable-dog-agent.sh"
+scripts/build-fable-script-release.sh "$out"
+script_version=$(<SCRIPT_VERSION)
+[[ "$script_version" == "$version" ]] || { echo 'Combined Agent release requires matching script & Agent versions.' >&2; exit 1; }
 cp LICENSE "$out/agent-LICENSE.txt"
+printf '%s\n' schema=1 \
+  "script_version=$script_version" "script_tag=agent-v$version" "script_sha256=$(hash "$out/fable-dog-agent.sh")" \
+  "agent_version=$version" "agent_tag=agent-v$version" \
+  "agent_amd64_sha256=$(hash "$out/fable-dog-agent-linux-amd64")" "agent_arm64_sha256=$(hash "$out/fable-dog-agent-linux-arm64")" \
+  > "$out/agent-channel.txt"
 (
   cd "$out"
-  sha256sum agent-index.json agent-LICENSE.txt fable-dog-agent-linux-{amd64,arm64} install-fable-dog-agent.sh > SHA256SUMS
+  sha256sum agent-channel.txt agent-index.json agent-LICENSE.txt fable-dog-agent-linux-{amd64,arm64} fable-dog-agent.sh > SHA256SUMS
 )

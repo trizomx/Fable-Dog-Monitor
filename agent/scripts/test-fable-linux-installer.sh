@@ -47,15 +47,23 @@ cat > "$fixture/mocks/curl" <<'MOCK'
 set -euo pipefail
 while (($#)); do
   case "$1" in
-    https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v*/*)
+    https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent*/*|https://raw.githubusercontent.com/trizomx/Fable-Dog-Monitor/main/agent/updates/stable.txt)
       url=$1; file=${1##*/};;
     -o) out=$2; shift;;
   esac
   shift
 done
 printf '%s\n' "$url" >> "$MOCK_ROOT/curl.log"
-if [[ "$url" == */agent-v1.1.5c/* ]]; then dir=$OLD_ASSETS; else dir=$ASSETS; fi
+if [[ "$file" == stable.txt ]]; then
+  cp -- "${MOCK_CHANNEL:-$ASSETS/agent-channel.txt}" "$out"
+  exit 0
+fi
+if [[ "$url" == */agent-v1.1.5c/* ]]; then dir=$OLD_ASSETS
+elif [[ "$url" == */agent-script-v*/* ]]; then dir=$MOCK_SCRIPT_ASSETS
+else dir=$ASSETS
+fi
 cp -- "$dir/$file" "$out"
+if [[ -n "${MOCK_BAD_SCRIPT:-}" && "$file" == fable-dog-agent.sh ]]; then printf 'corrupt' >> "$out"; fi
 if [[ -n "${MOCK_CORRUPT_BINARY:-}" && "$file" == fable-dog-agent-linux-* ]]; then printf 'corrupted\n' >> "$out"; fi
 MOCK
 chmod +x "$fixture"/mocks/*
@@ -66,7 +74,7 @@ rewrite(){
      -e "s|/run/lock|$fixture/run/lock|g" \
      -e "s|/run/systemd/system|$fixture/run/systemd/system|g" "$1" > "$2"
 }
-rewrite "$assets/install-fable-dog-agent.sh" "$fixture/new"
+rewrite "$assets/fable-dog-agent.sh" "$fixture/new"
 rewrite "$old_assets/install-fable-agent.sh" "$fixture/old"
 install_fixture(){
   local script=$1; shift
@@ -77,6 +85,7 @@ install_fixture(){
 old_service=fable-cfsm-agent.service
 new_service=fable-dog-agent.service
 new_exe="$fixture/bin/fable-dog-agent"
+manager="$fixture/bin/fable-dog-agent.sh"
 old_exe="$fixture/bin/fable-cfsm-agent"
 new_unit="$fixture/units/$new_service"
 old_unit="$fixture/units/$old_service"
@@ -86,13 +95,41 @@ test ! -e "$fixture/state/agent.conf"
 if MOCK_CORRUPT_BINARY=1 install_fixture new; then exit 1; fi
 test ! -e "$new_exe"
 install_fixture new
-test "$("$new_exe" version)" = "Fable Dog Agent 1.1.5d"
+test "$("$new_exe" version)" = "Fable Dog Agent 1.1.5e"
 test -e "$fixture/active/$new_service"
 grep -Fx 'OFFLINE_HISTORY="auto"' "$fixture/state/agent.conf"
 grep -Fx 'AUTO_UPDATE="0"' "$fixture/state/agent.conf"
 grep -Fx 'UA="cfsm test(+)"' "$fixture/state/agent.conf"
 test "$(stat -c '%a' "$fixture/state/agent.conf")" = 600
 test ! -e "$fixture/state/offline-history.sqlite"
+test -x "$manager"
+old_manager_sha=$(sha256sum "$manager")
+ops_before=$(wc -l < "$fixture/systemctl.log")
+install_fixture new
+test "$(sha256sum "$manager")" = "$old_manager_sha"
+test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
+
+# Agent and script no-op results expose current/target without restarting.
+bash "$manager" update-script | grep -F '无需更新'
+bash "$manager" update-agent | grep -F '无需更新'
+test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
+agent_sha=$(sha256sum "$new_exe")
+mkdir "$fixture/script-release"
+# An independently versioned script needs no agent binary release.
+sed "s/^readonly SCRIPT_VERSION=.*/readonly SCRIPT_VERSION='1.1.5e.1'/" "$fixture/new" > "$fixture/script-release/fable-dog-agent.sh"
+new_digest=$(sha256sum "$fixture/script-release/fable-dog-agent.sh" | cut -d' ' -f1)
+sed -e 's/^script_version=.*/script_version=1.1.5e.1/' -e 's/^script_tag=.*/script_tag=agent-script-v1.1.5e.1/' \
+    -e "s/^script_sha256=.*/script_sha256=$new_digest/" "$assets/agent-channel.txt" > "$fixture/script-channel"
+ops_before=$(wc -l < "$fixture/systemctl.log")
+if MOCK_CHANNEL="$fixture/script-channel" MOCK_SCRIPT_ASSETS="$fixture/script-release" MOCK_BAD_SCRIPT=1 bash "$manager" update-script; then
+  echo 'corrupt manager unexpectedly updated' >&2; exit 1
+fi
+test "$(sha256sum "$manager")" = "$old_manager_sha"
+MOCK_CHANNEL="$fixture/script-channel" MOCK_SCRIPT_ASSETS="$fixture/script-release" bash "$manager" update-script
+grep -Fx "readonly SCRIPT_VERSION='1.1.5e.1'" "$manager"
+test "$(sha256sum "$new_exe")" = "$agent_sha"
+test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
+
 if install_fixture new --server-id=bb04f54f-ded2-45bc-a400-d96a983ad995; then exit 1; fi
 bash "$fixture/new" update
 bash "$fixture/new" uninstall
@@ -120,6 +157,7 @@ test ! -e "$old_unit" && test ! -e "$old_exe" && test ! -e "$fixture/active/$old
 test -e "$fixture/active/cf-probe.service"
 test "$(sha256sum "$fixture/state/agent.conf" "$fixture/state/offline-history.sqlite")" = "$config_sha"
 bash "$fixture/new" uninstall
+test -x "$manager"
 test ! -e "$new_unit" && test ! -e "$new_exe"
 install_fixture old
 bash "$fixture/new" uninstall

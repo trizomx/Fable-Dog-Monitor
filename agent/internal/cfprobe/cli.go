@@ -55,7 +55,7 @@ func Execute(args []string, buildVersion string) error {
 }
 
 func agentProductName(version string) string {
-	if strings.TrimPrefix(strings.TrimSpace(version), "v") == fableReleaseVersion {
+	if release := strings.TrimPrefix(strings.TrimSpace(version), "v"); release == fableReleaseVersion || release == previousFableReleaseVersion {
 		return "Fable Dog Agent"
 	}
 	return "CF-Server-Monitor Go Probe"

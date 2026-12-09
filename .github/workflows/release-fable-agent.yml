@@ -42,11 +42,12 @@ jobs:
           cd "$RUNNER_TEMP/fable-agent"
           sha256sum -c SHA256SUMS
           test "$(./fable-dog-agent-linux-amd64 version)" = "Fable Dog Agent $version"
-          bash -n install-fable-dog-agent.sh
-          bash install-fable-dog-agent.sh --help >/dev/null
+          bash -n fable-dog-agent.sh
+          bash fable-dog-agent.sh --help >/dev/null
           cd "$GITHUB_WORKSPACE"
           agent/scripts/test-fetch-fable-1.1.5c.sh "$RUNNER_TEMP/fable-legacy"
           agent/scripts/test-fable-linux-installer.sh "$RUNNER_TEMP/fable-agent" "$RUNNER_TEMP/fable-legacy"
+          python3 agent/scripts/test-fable-menu-pty.py "$RUNNER_TEMP/fable-agent/fable-dog-agent.sh"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Exercise actual Alpine OpenRC service in a disposable userspace
         run: |
@@ -83,10 +84,10 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]]
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+[e-z]$ ]]
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           tag="agent-v$RELEASE_VERSION"
-          expected='["SHA256SUMS","agent-LICENSE.txt","agent-index.json","fable-dog-agent-linux-amd64","fable-dog-agent-linux-arm64","install-fable-dog-agent.sh"]'
+          expected='["SHA256SUMS","agent-channel.txt","agent-LICENSE.txt","agent-index.json","fable-dog-agent-linux-amd64","fable-dog-agent-linux-arm64","fable-dog-agent.sh"]'
           if gh release view "$tag" --json isDraft,isPrerelease,assets > previous.json 2>/dev/null; then
             if jq -e --argjson expected "$expected" '.isDraft == false and .isPrerelease == true and ([.assets[].name] | sort) == ($expected | sort)' previous.json >/dev/null; then
               echo "Release $tag already exists with all required assets; none were overwritten."
@@ -104,4 +105,4 @@ jobs:
           gh release create "$tag" release/* \
             --target "$RELEASE_SHA" --title "Fable Dog Agent $RELEASE_VERSION" \
             --prerelease --latest=false \
-            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Manual update migrates the published 1.1.5c Fable installation and retains node configuration and SQLite. No automatic Agent upgrades. Review the pinned installer and SHA256SUMS before installing."
+            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Manual update migrates the published 1.1.5c Fable installation and retains node configuration and SQLite. 中文常驻管理菜单，支持独立更新管理脚本和 Agent。无自动升级。"

@@ -2,8 +2,11 @@
 # Source template: generated release asset embeds the public Agent version.
 set -euo pipefail
 readonly VERSION=__FABLE_AGENT_RELEASE_VERSION__
-readonly TAG="agent-v$VERSION"
-readonly BASE="https://github.com/trizomx/Fable-Dog-Monitor/releases/download/$TAG"
+readonly SCRIPT_VERSION='__FABLE_AGENT_SCRIPT_VERSION__'
+readonly RELEASES="https://github.com/trizomx/Fable-Dog-Monitor/releases/download"
+readonly CHANNEL="https://raw.githubusercontent.com/trizomx/Fable-Dog-Monitor/main/agent/updates/stable.txt"
+readonly SCRIPT_PATH=/usr/local/bin/fable-dog-agent.sh
+readonly SELF="${BASH_SOURCE[0]}"
 readonly SERVICE=fable-dog-agent
 readonly LEGACY_SERVICE=fable-cfsm-agent
 readonly STATE=/var/lib/fable-cfsm-agent
@@ -14,6 +17,11 @@ service_file=''
 legacy_file=''
 init_kind=''
 tmp=''
+script_tmp=''
+screen_active=0
+screen_exit=''
+screen_enter=''
+screen_clear=''
 legacy_rollback=0
 legacy_was_active=0
 legacy_was_enabled=0
@@ -26,13 +34,13 @@ trap 'exit 143' TERM
 
 die(){ printf '%s\n' "$*" >&2; exit 1; }
 require_host(){
-  [[ $(uname -s) == Linux ]] || die 'Linux is required; use the upstream installer on other platforms.'
+  [[ $(uname -s) == Linux ]] || die '仅支持 Linux；其他系统请使用原版安装方式。'
   if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null; then
     init_kind=systemd
   elif [[ -x /sbin/openrc-run ]] && command -v rc-service >/dev/null && command -v rc-update >/dev/null; then
     init_kind=openrc
   else
-    die 'Linux with systemd or Alpine/OpenRC is required. Use the upstream installer otherwise.'
+    die '此系统没有 systemd 或 Alpine/OpenRC，请使用原版安装方式。'
   fi
   service_file=$(get_service_file "$SERVICE")
   legacy_file=$(get_service_file "$LEGACY_SERVICE")
@@ -90,27 +98,27 @@ recognize_service_file(){
 is_present(){ [[ -e "$1" || -L "$1" ]]; }
 legacy_present(){
   is_present "$legacy_file" || return 1
-  recognize_service_file "$legacy_file" "$LEGACY_BINARY" || die 'An unrecognized fable-cfsm-agent service exists; nothing was changed.'
-  [[ -f "$LEGACY_BINARY" && ! -L "$LEGACY_BINARY" ]] || die 'The existing 1.1.5c binary is missing or not a regular file; nothing was changed.'
-  [[ -s "$CONFIG" ]] || die 'The existing 1.1.5c configuration is missing; nothing was changed.'
+  recognize_service_file "$legacy_file" "$LEGACY_BINARY" || die '发现无法识别的同名旧服务；没有更改任何内容。'
+  [[ -f "$LEGACY_BINARY" && ! -L "$LEGACY_BINARY" ]] || die '旧版 1.1.5c 文件不存在或不是普通文件；已取消。'
+  [[ -s "$CONFIG" ]] || die '旧版 1.1.5c 缺少配置；没有更改任何内容。'
   local expected actual
   case "$(uname -m)" in
     x86_64) expected=0d47b0a9d185d8f3edd067ca705e2ac4c5de2307b280c5c7b30273e46ef80169;;
     arm64|aarch64) expected=e9407c212df1025abcf687e86b2df63488ec5a4120d989414d0d4336a99b3601;;
-    *) die 'The existing 1.1.5c architecture is not supported; nothing was changed.';;
+    *) die '不支持现有 1.1.5c 的架构；没有更改任何内容。';;
   esac
-  actual=$(sha256sum "$LEGACY_BINARY") || die 'Cannot verify the existing 1.1.5c binary.'
-  [[ "${actual%% *}" == "$expected" ]] || die 'The existing legacy binary is not the published 1.1.5c Fable Agent; nothing was changed.'
+  actual=$(sha256sum "$LEGACY_BINARY") || die '无法校验现有 1.1.5c 文件。'
+  [[ "${actual%% *}" == "$expected" ]] || die '现有旧文件不是官方发行的 1.1.5c；没有更改任何内容。'
 }
 rollback_step(){
-  "$@" || printf 'Rollback step failed: %s\n' "$*" >&2
+  "$@" || printf '回滚步骤失败：%s\n' "$*" >&2
 }
 rollback(){
   if ((new_rollback)); then
     if [[ -f "$service_file" ]]; then
       rollback_step service_disable
       if service_active; then
-        printf 'Cannot verify that Fable Dog Agent stopped; not restarting another Agent. Inspect both services manually.\n' >&2
+        printf '无法确认新版服务已停止。为了避免重复上报，没有重启旧服务，请手动检查。\n' >&2
         return
       fi
     fi
@@ -142,7 +150,9 @@ finish(){
   local code=$?
   trap - EXIT
   set +e
+  if ((screen_active)); then printf '%s' "$screen_exit"; fi
   if ((code != 0)); then rollback; fi
+  [[ -z "$script_tmp" ]] || rm -f -- "$script_tmp"
   [[ -z "$tmp" ]] || rm -rf -- "$tmp"
   exit "$code"
 }
@@ -154,7 +164,7 @@ service_logs(){
   elif [[ -r /var/log/messages ]]; then
     { grep -F "$SERVICE" /var/log/messages || true; } | tail -n 100
   else
-    die 'No syslog output found; enable syslog to collect OpenRC service logs.'
+    die '未找到系统日志，请先启用 Alpine/OpenRC 的 syslog。'
   fi
 }
 write_service_file(){
@@ -198,14 +208,14 @@ SD
 }
 root_lock(){
   require_host
-  [[ $(id -u) == 0 ]] || die 'Run this operation as root (e.g. sudo bash install-fable-dog-agent.sh).'
-  command -v flock >/dev/null || die 'flock is required.'
+  [[ $(id -u) == 0 ]] || die '请在 root 终端运行，可先用 sudo -i 或 doas -s。'
+  command -v flock >/dev/null || die '请先安装 flock。'
   mkdir -p /run/lock
   exec 9>/run/lock/fable-cfsm-agent.lock
-  flock -x -w 30 9 || die 'Another Fable Agent operation is still running.'
+  flock -x -w 30 9 || die '另一项 Agent 管理操作仍在运行，请稍后再试。'
 }
 valid_value(){
-  [[ "$2" != *$'\n'* && "$2" != *$'\r'* && "$2" != *'"'* ]] || die "Invalid $1 (line breaks and double quotes are not supported)."
+  [[ "$2" != *$'\n'* && "$2" != *$'\r'* && "$2" != *'"'* ]] || die "$1 无效：不能包含换行或双引号。"
 }
 safe_value(){ valid_value "$1" "$2"; printf '%s="%s"\n' "$1" "$2"; }
 read_value(){
@@ -214,53 +224,142 @@ read_value(){
   line="${line#*=}"; line="${line#\"}"; printf '%s\n' "${line%\"}"
 }
 
-download(){
-  local arch dep asset sum
+use_tmp(){
+  if [[ -z "$tmp" ]]; then tmp=$(mktemp -d); fi
+}
+need_download_tools(){
+  local cmd
+  for cmd in curl sha256sum; do command -v "$cmd" >/dev/null || die "请先安装 $cmd。"; done
+}
+download_file(){
+  local url=$1 dest=$2 limit=$3 timeout=$4
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time "$timeout" --max-filesize "$limit" \
+    "$url" -o "$dest" || die '下载失败，现有文件未替换。'
+  [[ $(wc -c < "$dest") -le "$limit" ]] || die '下载文件过大，已取消。'
+}
+check_file_digest(){
+  printf '%s  %s\n' "$1" "$2" | sha256sum -c --status - || die '下载文件校验失败，现有文件未替换。'
+}
+agent_arch(){
   case "$(uname -m)" in
-    x86_64) arch=amd64;;
-    arm64|aarch64) arch=arm64;;
-    *) die 'Only Linux amd64 and arm64 are supported; use the upstream installer on other architectures.';;
+    x86_64) printf '%s\n' amd64;;
+    arm64|aarch64) printf '%s\n' arm64;;
+    *) die '只支持 Linux amd64/arm64，其他架构请使用原版安装方式。';;
   esac
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]] || die 'Download the generated installer from a tagged release.'
-  for dep in curl sha256sum; do command -v "$dep" >/dev/null || die "$dep is required."; done
-  tmp=$(mktemp -d)
+}
+valid_agent_version(){ [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+[d-z]$ ]]; }
+valid_script_version(){ [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+[d-z]([.][0-9]+)*$ ]]; }
+version_at_least(){
+  [[ $(printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort -V | tail -n1) == "$1" ]]
+}
+download(){
+  local version=$1 tag=$2 sum=${3:-} arch asset
+  arch=$(agent_arch) || exit 1
+  valid_agent_version "$version" || die '请使用正式发布的安装脚本。'
+  [[ "$tag" == "agent-v$version" ]] || die 'Agent 版本标签无效。'
+  need_download_tools
+  use_tmp
   asset="fable-dog-agent-linux-$arch"
-  curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 30 --max-filesize 16384 \
-    "$BASE/SHA256SUMS" -o "$tmp/SHA256SUMS"
-  [[ $(wc -c < "$tmp/SHA256SUMS") -le 16384 ]] || die 'Release checksum file too large.'
-  sum=$(awk -v asset="$asset" '$2 == asset { if (++matches > 1) exit 1; hash=$1 } END { if (matches == 1) print hash }' "$tmp/SHA256SUMS")
-  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die 'Invalid or missing architecture checksum.'
-  curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 --max-filesize 67108864 \
-    "$BASE/$asset" -o "$tmp/agent"
-  (cd "$tmp" && printf '%s  agent\n' "$sum" | sha256sum -c -)
+  if [[ -z "$sum" ]]; then
+    download_file "$RELEASES/$tag/SHA256SUMS" "$tmp/SHA256SUMS" 16384 35
+    sum=$(awk -v asset="$asset" '$2 == asset { if (++matches > 1) exit 1; hash=$1 } END { if (matches == 1) print hash }' "$tmp/SHA256SUMS") ||
+      die '发行版校验清单无效。'
+  fi
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die 'Agent 校验值无效。'
+  download_file "$RELEASES/$tag/$asset" "$tmp/agent" 67108864 120
+  check_file_digest "$sum" "$tmp/agent"
   chmod 0755 "$tmp/agent"
-  [[ $("$tmp/agent" version) == "Fable Dog Agent $VERSION" ]] || die 'Binary and release version disagree.'
-  printf 'Verified Fable Dog Agent %s (%s).\n' "$VERSION" "$arch"
+  [[ $("$tmp/agent" version) == "Fable Dog Agent $version" ]] || die '下载的 Agent 与目标版本不一致。'
+  printf '已验证 Agent %s（%s）。\n' "$version" "$arch"
+}
+read_index_key(){
+  awk -v key="$1" '
+    index($0, key "=") == 1 { if (++n == 1) value=substr($0,length(key)+2) }
+    END { if (n != 1 || value == "") exit 1; print value }
+  ' "$tmp/channel"
+}
+fetch_index(){
+  need_download_tools
+  use_tmp
+  download_file "$CHANNEL" "$tmp/channel" 4096 30
+  [[ $(read_index_key schema) == 1 ]] || die '更新索引格式无效。'
+}
+legacy_or_installed_version(){
+  if is_present "$BINARY"; then
+    local installed=
+    [[ -x "$BINARY" && ! -L "$BINARY" ]] || die '现有 Agent 不是可执行文件，操作已取消。'
+    installed=$("$BINARY" version) || die '无法识别当前 Agent 版本。'
+    [[ "$installed" == 'Fable Dog Agent '* ]] || die '现有文件不是 Fable Dog Agent，操作已取消。'
+    installed="${installed#Fable Dog Agent }"
+    valid_agent_version "$installed" || die '现有 Agent 版本无法识别。'
+    printf '%s\n' "$installed"
+  elif legacy_present; then
+    printf '%s\n' 1.1.5c
+  fi
+}
+version_guard(){
+  local target=$1 installed
+  installed=$(legacy_or_installed_version) || exit 1
+  if [[ -n "$installed" ]] && ! version_at_least "$target" "$installed"; then
+    die "当前 Agent 是 $installed，高于 $target；不会降级。"
+  fi
+}
+read_script_version(){
+  local file=$1
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  awk -F"'" '$0 ~ /^readonly SCRIPT_VERSION=\047/ { if (++n == 1) value=$2 } END { if (n != 1) exit 1; print value }' "$file"
+}
+replace_script(){
+  local source=$1 ver=$2
+  [[ $(read_script_version "$source") == "$ver" ]] && bash -n "$source" || die '管理脚本版本或语法不符，现有脚本未替换。'
+  script_tmp=$(mktemp "${SCRIPT_PATH}.XXXXXX")
+  install -m 0755 -- "$source" "$script_tmp"
+  mv -fT -- "$script_tmp" "$SCRIPT_PATH"
+  script_tmp=''
+}
+persist_installed_script(){
+  local current
+  if is_present "$SCRIPT_PATH"; then
+    current=$(read_script_version "$SCRIPT_PATH") || die '发现无法识别的同名脚本，未替换。'
+    valid_script_version "$current" || die '发现无法识别的同名脚本，未替换。'
+    if version_at_least "$current" "$SCRIPT_VERSION"; then return 0; fi
+  fi
+  replace_script "$SELF" "$SCRIPT_VERSION"
+}
+update_script(){
+  root_lock
+  local current target tag sum
+  current=$(read_script_version "$SCRIPT_PATH") || die '未找到已安装管理脚本，请先运行安装。'
+  valid_script_version "$current" || die '现有管理脚本版本无效，未替换。'
+  printf '当前脚本：%s\n' "$current"
+  fetch_index
+  target=$(read_index_key script_version) || die '更新索引缺少脚本版本。'
+  tag=$(read_index_key script_tag) || die '更新索引缺少脚本标签。'
+  sum=$(read_index_key script_sha256) || die '更新索引缺少脚本校验值。'
+  valid_script_version "$target" || die '目标脚本版本无效。'
+  [[ "$tag" == "agent-v$target" || "$tag" == "agent-script-v$target" ]] || die '目标脚本标签无效。'
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die '目标脚本校验值无效。'
+  printf '目标脚本：%s\n' "$target"
+  if [[ "$current" == "$target" ]]; then echo '管理脚本已是目标版本，无需更新。'; return; fi
+  version_at_least "$target" "$current" || die '目标脚本版本更旧，未降级。'
+  download_file "$RELEASES/$tag/fable-dog-agent.sh" "$tmp/new-script" 65536 45
+  check_file_digest "$sum" "$tmp/new-script"
+  replace_script "$tmp/new-script" "$target"
+  echo '管理脚本已更新，重新运行 fable-dog-agent.sh 即可使用新版。Agent 未改动。'
 }
 validate_current_service(){
   if is_present "$service_file"; then
     recognize_service_file "$service_file" "$BINARY" ||
-      die 'An unrecognized fable-dog-agent service exists; nothing was changed.'
+      die '发现无法识别的同名服务；没有更改任何内容。'
   fi
 }
-version_guard(){
-  is_present "$BINARY" || return 0
-  [[ -x "$BINARY" && ! -L "$BINARY" ]] || die 'The existing fable-dog-agent binary is not a regular executable.'
-  local installed
-  installed=$("$BINARY" version) || die 'Cannot identify the existing fable-dog-agent binary.'
-  installed="${installed#Fable Dog Agent }"
-  [[ "$installed" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]] || die 'The existing binary is not a recognized Fable Dog Agent release; refusing to overwrite it.'
-  [[ $(printf '%s\n%s\n' "$installed" "$VERSION" | LC_ALL=C sort -V | tail -n1) == "$VERSION" ]] ||
-    die "Installed Fable Dog Agent $installed is newer than $VERSION; refusing to downgrade."
-}
-
 validate_config_input(){
-  [[ "$addr" =~ ^https://[^[:space:]]+/update/?$ ]] || die 'Use the existing HTTPS /update URL.'
-  [[ -z "$node_id" || "$node_id" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || die 'Invalid node UUID.'
-  [[ -n "$secret" ]] || die 'Secret cannot be empty.'
-  [[ "$mode" =~ ^(auto|on|off)$ ]] || die 'Invalid history mode.'
-  [[ "$ping" =~ ^[0-9a-fA-F:.]*$ ]] || die 'Ping source must be an IP address.'
-  [[ ${#name} -le 400 && ${#ua} -le 128 ]] || die 'Name or user agent too long.'
+  [[ "$addr" =~ ^https://[^[:space:]]+/update/?$ ]] || die '请使用现有的 HTTPS /update 地址。'
+  [[ -z "$node_id" || "$node_id" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || die '节点 UUID 格式无效。'
+  [[ -n "$secret" ]] || die '上报密钥不能为空。'
+  [[ "$mode" =~ ^(auto|on|off)$ ]] || die '离线历史模式无效，请选 auto、on 或 off。'
+  [[ "$ping" =~ ^[0-9a-fA-F:.]*$ ]] || die '探测来源必须是 IP 地址。'
+  [[ ${#name} -le 400 && ${#ua} -le 128 ]] || die '节点名称或 User-Agent 太长。'
   valid_value WORKER_URL "$addr"
   valid_value SECRET "$secret"
   valid_value NAME "$name"
@@ -294,11 +393,11 @@ install_or_update(){
       --name=*) name="${1#*=}";;
       --user-agent=*) ua="${1#*=}";;
       --ping-source=*) ping="${1#*=}";;
-      *) die 'Unknown installer option. Run with --help.';;
+      *) die '参数无法识别，运行 --help 查看用法。';;
     esac
     shift
   done
-  [[ "$op" != update || "$noninteractive" == 0 ]] || die 'Update retains the existing configuration and does not accept install parameters.'
+  [[ "$op" != update || "$noninteractive" == 0 ]] || die '更新保留现有配置，不接受安装参数。'
   root_lock
   local installed_node
   if [[ -s "$CONFIG" ]]; then
@@ -306,16 +405,16 @@ install_or_update(){
       validate_config_input
       installed_node=$(read_value SERVER_ID)
       [[ "$(read_value WORKER_URL)" == "$addr" && ( -z "$node_id" || "$installed_node" == "$node_id" ) ]] ||
-        die 'This service already has a different configured node. Existing configuration was not changed.'
+        die '此服务已绑定另一个节点，现有配置未改动。'
     fi
   else
-    [[ "$op" == install ]] || die 'Install first.'
+    [[ "$op" == install ]] || die '请先安装 Agent。'
     if ((!noninteractive)); then
-      [[ -t 0 ]] || die 'Pass installation parameters or run the interactive script in a terminal.'
-      IFS= read -r -p 'Current HTTPS /update URL: ' addr
-      IFS= read -r -p 'Existing node UUID (blank = auto-discovery): ' node_id
-      IFS= read -r -s -p 'Agent secret: ' secret; echo
-      IFS= read -r -p 'History (auto/on/off) [auto]: ' mode
+      [[ -t 0 ]] || die '请传入安装参数，或在终端打开交互菜单。'
+      IFS= read -r -p 'HTTPS /update 地址：' addr
+      IFS= read -r -p '已有节点 UUID（留空自动发现）：' node_id
+      IFS= read -r -s -p '上报密钥：' secret; echo
+      IFS= read -r -p '离线历史（auto/on/off）[auto]：' mode
       mode=${mode:-auto}
     fi
     validate_config_input
@@ -323,7 +422,7 @@ install_or_update(){
   local migrating=0 start_new=1 enable_new=1
   if legacy_present; then
     if is_present "$service_file" || is_present "$BINARY"; then
-      die 'Both Fable Agent names are installed; inspect the services before attempting migration.'
+      die '检测到新旧两个 Agent 服务，请先核对再迁移。'
     fi
     migrating=1
     if service_enabled "$LEGACY_SERVICE"; then legacy_was_enabled=1; fi
@@ -332,8 +431,36 @@ install_or_update(){
     enable_new=$legacy_was_enabled
   fi
   validate_current_service
-  version_guard
-  download
+  local installed target=$VERSION tag sum='' arch
+  tag="agent-v$target"
+  if [[ "$op" == update ]]; then
+    installed=$(legacy_or_installed_version) || exit 1
+    [[ -n "$installed" ]] || die 'Agent 尚未安装，无法更新。'
+    printf '当前 Agent：%s\n' "$installed"
+    fetch_index
+    target=$(read_index_key agent_version) || die '更新索引缺少 Agent 版本。'
+    tag=$(read_index_key agent_tag) || die '更新索引缺少 Agent 标签。'
+    valid_agent_version "$target" && [[ "$tag" == "agent-v$target" ]] || die '目标 Agent 版本或标签无效。'
+    arch=$(agent_arch) || exit 1
+    sum=$(read_index_key "agent_${arch}_sha256") || die '更新索引缺少 Agent 校验值。'
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die '目标 Agent 校验值无效。'
+    printf '目标 Agent：%s\n' "$target"
+    if [[ "$installed" == "$target" ]]; then echo 'Agent 已是目标版本，无需更新。'; return; fi
+    if ((!migrating)); then
+      start_new=0; enable_new=0
+      if service_active; then start_new=1; fi
+      if service_enabled; then enable_new=1; fi
+    fi
+  fi
+  version_guard "$target"
+  # Rerunning the generated command also installs the manager without an
+  # unnecessary restart when this exact binary and service are already present.
+  if [[ "$op" == install && -f "$service_file" && $(legacy_or_installed_version) == "$target" ]]; then
+    persist_installed_script
+    echo 'Agent 已安装。可以运行 fable-dog-agent.sh 管理。'
+    return
+  fi
+  download "$target" "$tag" "$sum"
   install -d -m 0700 "$STATE"
   [[ -s "$CONFIG" ]] || save_new_config
   if [[ -x "$BINARY" ]]; then install -m 0755 "$BINARY" "$tmp/previous.bin"; fi
@@ -347,7 +474,7 @@ install_or_update(){
     cp -p -- "$legacy_file" "$tmp/legacy.service"
     legacy_rollback=1
     if ((legacy_was_active)); then service stop "$LEGACY_SERVICE"; fi
-    if service_active "$LEGACY_SERVICE"; then die 'The previous Fable Agent did not stop.'; fi
+    if service_active "$LEGACY_SERVICE"; then die '旧版服务未停止，迁移已取消。'; fi
     if ((legacy_was_enabled)); then service_disable "$LEGACY_SERVICE"; fi
   fi
   new_rollback=1
@@ -358,66 +485,122 @@ install_or_update(){
   if ((enable_new)); then service_enable; fi
   if ((start_new)); then
     if ! { service restart && service_active; }; then
-      die 'Fable Dog Agent did not start; restoring the previous installation.'
+      die '新版 Agent 启动失败，正在还原旧安装。'
     fi
   fi
   if ((migrating)); then
     rm -f -- "$legacy_file" "$LEGACY_BINARY"
     service_reload
   fi
+  if [[ "$op" == install ]]; then persist_installed_script; fi
   new_rollback=0
   legacy_rollback=0
-  echo 'Fable Dog Agent is installed. Automatic updates are off.'
+  if [[ "$op" == update ]]; then
+    echo 'Agent 已更新。管理脚本、节点配置和历史均未改动。'
+  else
+    echo '安装成功。运行 fable-dog-agent.sh 即可管理；自动更新未开启。'
+  fi
 }
 
 uninstall(){
   root_lock
   validate_current_service
   if is_present "$service_file"; then
-    if is_present "$legacy_file"; then die 'Both Fable Agent names exist; inspect them before uninstalling.'; fi
-    version_guard
+    if is_present "$legacy_file"; then die '检测到新旧两个 Agent 服务，请先核对再卸载。'; fi
+    legacy_or_installed_version >/dev/null
     service_disable
     rm -f -- "$service_file" "$BINARY"
   elif legacy_present; then
     service_disable "$LEGACY_SERVICE"
     rm -f -- "$legacy_file" "$LEGACY_BINARY"
   elif is_present "$BINARY"; then
-    version_guard
+    legacy_or_installed_version >/dev/null
     rm -f -- "$BINARY"
   fi
   service_reload
-  echo "Uninstalled only Fable Dog Agent (or its legacy Fable Agent). Configuration and SQLite history remain in $STATE."
+  echo "Agent 已卸载。管理脚本、节点配置和 SQLite 历史仍保留（数据目录：$STATE）。"
 }
 usage(){
   cat <<'HELP'
-bash install-fable-dog-agent.sh [install|update|start|stop|restart|status|logs|uninstall]
-  install --url=https://example.net/update --secret=... [--server-id=UUID]
-          [--name=NAME] [--user-agent=UA] [--ping-source=IP] [--offline-history=auto|on|off]
-  Linux amd64/arm64: systemd or Alpine/OpenRC. Alpine prerequisites:
+用法：fable-dog-agent.sh [install|update-script|update-agent|status|start|stop|restart|logs|uninstall]
+  不带参数打开中文管理菜单。update 兼容旧写法，等同 update-agent。
+  install --url=https://example.net/update --secret=… [--server-id=UUID]
+          [--name=名称] [--user-agent=UA] [--ping-source=IP] [--offline-history=auto|on|off]
+  支持 Linux amd64/arm64：systemd 或 Alpine/OpenRC。Alpine 如缺依赖，先执行：
     apk add --no-cache bash ca-certificates curl coreutils flock
-  Use existing node UUID, or omit it to use the site's auto-discovery.
-  update migrates the official 1.1.5c installation without changing config/data.
-  Stop any separate upstream probe using the same node UUID before installing.
-  With no argument, open the interactive menu. Uninstall keeps configuration and data.
+  安装成功会保留 /usr/local/bin/fable-dog-agent.sh。脚本与 Agent 分别手动更新。
+  卸载 Agent 保留配置、SQLite 历史和管理脚本。
 HELP
 }
-if [[ $# == 0 ]]; then
-  echo '1) Install  2) Update  3) Status  4) Start  5) Stop  6) Restart  7) Logs  8) Uninstall  0) Exit'
-  IFS= read -r -p 'Choice: ' choice
-  case "$choice" in
-    1) set -- install;; 2) set -- update;; 3) set -- status;;
-    4) set -- start;; 5) set -- stop;; 6) set -- restart;;
-    7) set -- logs;; 8) set -- uninstall;; 0) exit 0;; *) usage; exit 1;;
-  esac
-fi
+show_status(){
+  require_host
+  local version
+  version=$(legacy_or_installed_version) || exit 1
+  printf '管理脚本版本：%s\nAgent 版本：%s\n' "$SCRIPT_VERSION" "${version:-未安装}"
+  if [[ -z "$version" ]]; then return 1; fi
+  local name=$SERVICE
+  if [[ "$version" == 1.1.5c ]]; then name=$LEGACY_SERVICE; fi
+  if service_active "$name"; then echo '服务状态：运行中'; else echo '服务状态：未运行'; return 1; fi
+}
+interactive_menu(){
+  local choice operation code
+  if [[ -t 0 && -t 1 && -n "${TERM:-}" && "$TERM" != dumb ]] && command -v tput >/dev/null; then
+    if screen_enter=$(tput smcup 2>/dev/null) && screen_exit=$(tput rmcup 2>/dev/null) &&
+       screen_clear=$(tput cup 0 0 2>/dev/null && tput ed 2>/dev/null) &&
+       [[ -n "$screen_enter" && -n "$screen_exit" && -n "$screen_clear" ]]; then
+      # tput clear can send CSI 3 J (erase scrollback). Clear only the visible
+      # alternate screen, even on terminals sharing both buffers' scrollback.
+      screen_active=1
+      printf '%s' "$screen_enter"
+    fi
+  fi
+  while :; do
+    if ((screen_active)); then printf '%s' "$screen_clear"; fi
+    printf '%s\n' 'Fable Dog Agent 管理面板' '──────────────────────────' \
+      '1) 安装 Agent' '2) 更新管理脚本' '3) 更新 Agent' '4) 查看状态' \
+      '5) 启动服务' '6) 停止服务' '7) 重启服务' '8) 查看日志' '9) 卸载 Agent' '0) 退出'
+    printf '请选择 [0-9]：'
+    IFS= read -r choice || return 0
+    case "$choice" in
+      1) operation=install;; 2) operation=update-script;; 3) operation=update-agent;;
+      4) operation=status;; 5) operation=start;; 6) operation=stop;; 7) operation=restart;;
+      8) operation=logs;; 9) operation=uninstall;; 0) return 0;;
+      *) operation='';;
+    esac
+    if ((screen_active)); then printf '%s' "$screen_clear"; fi
+    if [[ -n "$operation" ]]; then
+      if [[ "$operation" == uninstall ]]; then
+        printf '卸载服务会保留配置、历史和管理脚本。确定？[y/N] '
+        IFS= read -r choice || return 0
+        case "$choice" in y|Y|yes|YES) ;; *) operation=''; echo '已取消卸载。';; esac
+      fi
+      if [[ -n "$operation" ]]; then
+        if bash "$SELF" "$operation"; then :; else code=$?; printf '\n操作未成功（退出码 %s）。\n' "$code"; fi
+      fi
+    else
+      echo '请选择菜单中已有的数字。'
+    fi
+    printf '\n按回车返回菜单，输入 0 退出：'
+    IFS= read -r choice || return 0
+    if [[ "$choice" == 0 ]]; then return 0; fi
+  done
+}
+if [[ $# == 0 ]]; then interactive_menu; exit 0; fi
 op=$1; shift
 case "$op" in
-  install|update) install_or_update "$op" "$@";;
-  start|stop|restart) [[ $# == 0 ]] || die 'Unexpected arguments.'; root_lock; service "$op";;
-  status) require_host
-    if [[ "$init_kind" == systemd ]]; then systemctl status "$SERVICE.service" --no-pager; else service status; fi;;
-  logs) require_host; service_logs;;
-  uninstall) [[ $# == 0 ]] || die 'Unexpected arguments.'; uninstall;;
+  install) install_or_update install "$@";;
+  update|update-agent) install_or_update update "$@";;
+  update-script) [[ $# == 0 ]] || die '更新管理脚本不接受参数。'; update_script;;
+  start|stop|restart)
+    [[ $# == 0 ]] || die '此操作不接受参数。'
+    root_lock
+    [[ -f "$service_file" ]] || die '未找到 Agent 服务。请先安装或手动迁移旧版。'
+    validate_current_service
+    service "$op" || die '服务操作失败，请查看状态或日志。'
+    case "$op" in start) echo '服务已启动。';; stop) echo '服务已停止。';; restart) echo '服务已重启。';; esac;;
+  status) [[ $# == 0 ]] || die '此操作不接受参数。'; show_status;;
+  logs) [[ $# == 0 ]] || die '此操作不接受参数。'; require_host; service_logs;;
+  uninstall) [[ $# == 0 ]] || die '此操作不接受参数。'; uninstall;;
   help|--help|-h) usage;;
   *) usage; exit 1;;
 esac

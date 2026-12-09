@@ -7,14 +7,15 @@ import (
 )
 
 const offlineCapabilityMarker = "fablehistory1"
-const fableReleaseVersion = "1.1.5d"
+const fableReleaseVersion = "1.1.5e"
+const previousFableReleaseVersion = "1.1.5d"
 const legacyFableReleaseVersion = "1.1.5c"
 
 // Published Fable builds expose the exact version in the existing Agent
 // version field. The matching Worker understands this version directly.
 func isFableReleaseVersion(version string) bool {
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
-	return version == fableReleaseVersion || version == legacyFableReleaseVersion
+	return version == fableReleaseVersion || version == previousFableReleaseVersion || version == legacyFableReleaseVersion
 }
 
 func offlineCapableVersion(version string) string {

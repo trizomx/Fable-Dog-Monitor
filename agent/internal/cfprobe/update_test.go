@@ -337,7 +337,7 @@ func testGitHubRelease(tag string, prerelease, draft bool, publishedAt time.Time
 }
 
 func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
-	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "v1.1.6"}
+	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "v1.1.6"}
 	var previous updateVersion
 	for i, raw := range versions {
 		version, err := parseUpdateVersion(raw)
@@ -353,7 +353,7 @@ func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
 	cancel()
 	upstream, _ := parseUpdateVersion("v1.1.5")
 	const binary = "cf-probe-linux-amd64"
-	for _, raw := range versions[1:3] {
+	for _, raw := range versions[1:4] {
 		if got := offlineCapableVersion(raw); got != raw {
 			t.Fatalf("public version = %q, want %q", got, raw)
 		}

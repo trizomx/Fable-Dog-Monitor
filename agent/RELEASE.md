@@ -1,40 +1,25 @@
-# Fable Dog Agent 1.1.5d
+# Fable Dog Agent
 
-This directory contains the Agent, derived from
-[huilang-me/cfsm-agent v1.1.5](https://github.com/huilang-me/cfsm-agent/tree/25ca85e),
-under its original MIT license. The vendored upstream README describes the
-upstream distribution; use this guide for Fable binaries and installation.
+本目录基于 [huilang-me/cfsm-agent v1.1.5](https://github.com/huilang-me/cfsm-agent/tree/25ca85e)，保留上游 MIT 许可。这里的发布和后台主题版本相互独立。
 
-## Release and installation
+## 安装与管理
 
-The [Agent release](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5d)
-publishes the [installer](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5d/install-fable-dog-agent.sh),
-[SHA256SUMS](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5d/SHA256SUMS),
-an architecture index, and executables for Linux x86-64 and arm64.
-Review the installer, then run `sudo bash install-fable-dog-agent.sh` to open
-the menu, or use the dashboard's generated command. The installer verifies
-the architecture's SHA-256. It supports systemd or Alpine/OpenRC and requires bash, curl, sha256sum and
-flock. On Alpine: `apk add --no-cache bash ca-certificates curl coreutils flock`. If switching an existing node, stop its old Agent first to avoid
-reporting twice for that node. Windows, macOS, Docker, non-systemd systems other than Alpine/OpenRC, and
-unsupported architectures use the original upstream option.
+- [发行版 1.1.5e](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5e)
+- [管理脚本 fable-dog-agent.sh](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5e/fable-dog-agent.sh)
+- [SHA256SUMS](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5e/SHA256SUMS)
 
-The Fable Dog Agent executable and service are now named `fable-dog-agent`.
-The installer recognizes the officially published 1.1.5c Fable service.
-Run the new installer with `update` to migrate it manually. It stops the old
-service before starting the new one, keeps its running and boot state, and
-restores the previous installation if activation fails. It does not touch the
-separate upstream CF Server Monitor service.
-Ordinary uninstall leaves configuration and recordings under
-`/var/lib/fable-cfsm-agent`. Agent updates are manual, using the corresponding
-versioned installer. Historical recording defaults to `auto` (inactive until
-enabled for that node in the backend). `--offline-history=on` enables it locally;
-`off` overrides the backend.
+支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils flock`。其他系统、架构和普通用户安装仍使用原版入口。
 
-## Maintenance
+安装后直接运行 `fable-dog-agent.sh` 即可打开中文管理面板；默认从 `/usr/local/bin` 找到它。正常终端在备用屏幕显示，退出或中断恢复原画面。没有终端能力时回退为普通文本；带参数（例如 `fable-dog-agent.sh status`）不进入备用屏幕。
 
-Build locally from the repository root with
-`agent/scripts/build-fable-linux-release.sh /absolute/output/directory`.
-Go, jq and sha256sum are required. The workflow triggers on a main push
-changing `agent/VERSION` (or its workflow) and builds the triggering commit.
-Publishing never overwrites the fixed tag or changes the latest Monitor release.
-Switch the dashboard install link only after the pinned Agent assets are public.
+菜单中的「更新管理脚本」与「更新 Agent」独立，都会显示当前和目标版本。同版不下载或重启服务；管理脚本更新校验后原子替换，不动二进制和服务；Agent 更新不会改管理脚本。旧版 1.1.5c 的标准安装会先停旧服务再迁移，1.1.5d 继续使用相同服务名；新版本启动失败会尝试还原。若另外运行原版探针，请避免使用同一 UUID 同时上报。
+
+卸载只删除 Agent 二进制和服务，保留管理脚本、节点配置和 SQLite 历史。历史仍默认不写盘；后台按节点开启，或本地用 `--offline-history=on` 开启，本地 `off` 优先。没有自动更新。
+
+## 发布和独立更新索引
+
+1. 联合发行：更新 `agent/VERSION` 和 `agent/SCRIPT_VERSION`，运行 `agent/scripts/build-fable-linux-release.sh /absolute/output`。GitHub Actions 从 main 的触发提交构建固定标签，不能覆盖旧资产。
+2. 确认新标签的脚本与两个架构二进制可从公开固定链接下载、SHA-256 与产物一致。然后才把 `agent-channel.txt` 安装到 `agent/updates/stable.txt`，并更新后台短链接固定的脚本 SHA-256。已安装的管理脚本只看这一专用小索引，不使用整个仓库的 `releases/latest`。
+3. 只发布管理脚本时可仅递增 `agent/SCRIPT_VERSION`（例如 `1.1.5e.1`）。运行 `agent/scripts/build-fable-script-release.sh /absolute/output`，将 `fable-dog-agent.sh` 作为固定 `agent-script-v1.1.5e.1` 发行附件，验证可下载后仅更新索引的 `script_*` 字段。不要更改 `agent_*` 字段或覆盖既有资产。
+
+索引是严格的键值文本，不作为 shell 执行。Agent 与管理脚本下载只允许 HTTPS，使用专用索引里各自固化的 SHA-256；待切换的后台脚本也有自己的固定 SHA-256。

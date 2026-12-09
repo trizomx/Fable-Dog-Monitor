@@ -10,7 +10,7 @@ old_assets=${2:?pass the pinned 1.1.5c test assets}
 release=$(cat /etc/alpine-release)
 version=$(< "$assets/agent-index.json")
 version=$(printf '%s\n' "$version" | sed -n 's/.*"version": "\([^"]*\)".*/\1/p')
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+d$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[e-z]$ ]]
 [[ ! -e /etc/init.d/fable-cfsm-agent && ! -e /etc/init.d/fable-dog-agent && ! -e /var/lib/fable-cfsm-agent ]]
 echo "Alpine $release: $(rc-service --version)"
 mkdir -p /run/openrc /run/lock /tmp/fable-fixture-bin
@@ -30,11 +30,15 @@ cat > /tmp/fable-fixture-bin/curl <<'CURL'
 set -euo pipefail
 while (($#)); do
   case "$1" in
-    https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v*/*) source_url=$1; source_file=${1##*/};;
+    https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v*/*|https://raw.githubusercontent.com/trizomx/Fable-Dog-Monitor/main/agent/updates/stable.txt) source_url=$1; source_file=${1##*/};;
     -o) out=$2; shift;;
   esac
   shift
 done
+if [[ "$source_file" == stable.txt ]]; then
+  cp -- "$FABLE_FIXTURE_ASSETS/agent-channel.txt" "$out"
+  exit 0
+fi
 if [[ "$source_url" == */agent-v1.1.5c/* ]]; then dir=$FABLE_FIXTURE_OLD_ASSETS; else dir=$FABLE_FIXTURE_ASSETS; fi
 cp -- "$dir/$source_file" "$out"
 CURL
@@ -48,7 +52,7 @@ chmod +x /tmp/fable-fixture-bin/{curl,rc-service}
 export FABLE_FIXTURE_ASSETS="$assets"
 export FABLE_FIXTURE_OLD_ASSETS="$old_assets"
 export PATH="/tmp/fable-fixture-bin:$PATH"
-installer(){ bash "$assets/install-fable-dog-agent.sh" "$@"; }
+installer(){ bash "$assets/fable-dog-agent.sh" "$@"; }
 old_installer(){ bash "$old_assets/install-fable-agent.sh" "$@"; }
 install_fixture(){
   "$1" install --url=https://127.0.0.1:9/update --server-id=3f04f54f-ded2-45bc-a400-d96a983ad995 \
@@ -69,6 +73,9 @@ wait_for_agent fable-dog-agent
 test -L /etc/runlevels/default/fable-dog-agent
 test "$(/usr/local/bin/fable-dog-agent version)" = "Fable Dog Agent $version"
 installer status
+test -x /usr/local/bin/fable-dog-agent.sh
+/usr/local/bin/fable-dog-agent.sh update-script | grep -F 无需更新
+/usr/local/bin/fable-dog-agent.sh update-agent | grep -F 无需更新
 grep -Fx 'OFFLINE_HISTORY="auto"' /var/lib/fable-cfsm-agent/agent.conf
 test ! -e /var/lib/fable-cfsm-agent/offline-history.sqlite
 installer stop
@@ -85,6 +92,7 @@ if FIXTURE_FAIL_NEW=1 installer update; then echo 'expected a failed activation 
 wait_for_agent fable-cfsm-agent
 test -L /etc/runlevels/default/fable-cfsm-agent
 test ! -e /etc/init.d/fable-dog-agent
+test -x /usr/local/bin/fable-dog-agent.sh
 installer update
 wait_for_agent fable-dog-agent
 test ! -e /etc/init.d/fable-cfsm-agent
@@ -94,6 +102,7 @@ test -L /etc/runlevels/default/fable-dog-agent
 installer status
 installer uninstall
 test ! -e /etc/init.d/fable-dog-agent
+test -x /usr/local/bin/fable-dog-agent.sh
 test ! -e /etc/runlevels/default/fable-dog-agent
 ! pgrep -f '^/usr/local/bin/fable-dog-agent run ' >/dev/null
 test "$config_sha" = "$(sha256sum /var/lib/fable-cfsm-agent/{agent.conf,offline-history.sqlite})"
