@@ -1,18 +1,27 @@
 <template>
   <section class="monitoring-panel" :aria-label="labels.tasks">
-    <div class="monitoring-toolbar">
-      <p class="text-secondary">{{ labels.latencyIntro }}</p>
+    <header class="nz-page-head monitoring-page-head">
+      <h1>{{ labels.title }}</h1>
       <div class="monitoring-actions">
         <button type="button" class="btn" :disabled="loading || mutating" @click="loadTasks">{{ trans.refresh }}</button>
-        <button type="button" class="btn btn-primary" :disabled="mutating || !nodeOptions.length" aria-haspopup="dialog" @click="startEdit()">
+        <button type="button" class="btn btn-primary" :disabled="mutating || !nodeOptions.length"
+          :title="nodeOptions.length ? undefined : labels.noNodes" aria-haspopup="dialog" @click="startEdit()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{{ labels.create }}
         </button>
       </div>
-    </div>
+      <p v-if="apiBase" class="monitoring-page-site">{{ apiBase }}</p>
+    </header>
     <p v-if="error" class="text-red" role="alert">{{ error }}</p>
-    <p v-if="loading && !tasks.length" class="text-secondary" role="status">{{ labels.loading }}</p>
-    <p v-if="!loading && !error && !tasks.length" class="monitoring-empty">{{ labels.empty }}</p>
-    <p v-if="!nodeOptions.length" class="text-secondary">{{ labels.noNodes }}</p>
+    <div v-if="loading && !tasks.length" class="monitoring-placeholder">
+      <MonitorSpinner :label="labels.loading" />
+    </div>
+    <div v-else-if="!loading && !error && !tasks.length" class="monitoring-placeholder monitoring-empty">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="m4 8 3-5h10l3 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 12h5l1.5 2h3l1.5-2h5"
+          stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span>{{ labels.empty }}</span>
+    </div>
 
     <ul v-if="tasks.length" class="monitoring-list">
       <li v-for="task in tasks" :key="task.id">
@@ -131,6 +140,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import MonitorHistory from '../../../components/MonitorHistory.vue'
 import { monitorSort } from '../../../utils/monitoringPresentation.js'
 import { currentLang } from '../../../utils/i18n.js'
@@ -139,7 +149,8 @@ import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis,
 const props = defineProps({
   trans: { type: Object, required: true },
   servers: { type: Array, required: true },
-  request: { type: Function, required: true }
+  request: { type: Function, required: true },
+  apiBase: { type: String, default: '' }
 })
 const emit = defineEmits(['notify'])
 const labels = computed(() => monitorLabels(currentLang.value))
@@ -301,11 +312,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .monitoring-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
-.monitoring-toolbar, .monitoring-actions, .monitoring-detail-toolbar, .monitoring-latest {
+.monitoring-actions, .monitoring-detail-toolbar, .monitoring-latest {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
-.monitoring-toolbar, .monitoring-detail-toolbar { justify-content: space-between; gap: 12px; }
-.monitoring-toolbar p, .monitoring-panel > p { margin: 0; }
+.monitoring-detail-toolbar { justify-content: space-between; gap: 12px; }
+.monitoring-panel > p { margin: 0; }
+#admin-content .monitoring-page-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 7px 12px; margin: 0 0 6px;
+}
+.monitoring-page-head .monitoring-actions { justify-content: flex-end; }
+#admin-content .monitoring-page-site { grid-column: 1 / -1; overflow-wrap: anywhere; margin: 0; }
 .monitoring-actions svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .monitoring-list { padding: 0; margin: 0; list-style: none; min-width: 0; border: 1px solid var(--nz-border); border-radius: 10px; }
 .monitoring-list li + li { border-top: 1px solid var(--nz-border); }
@@ -334,26 +351,32 @@ onBeforeUnmount(() => {
 .monitoring-latest { color: var(--nz-muted-fg); font-size: .85rem; }
 .monitoring-ok { color: var(--nz-success); }
 .monitoring-stale { color: var(--nz-warning); }
-.monitoring-empty { padding: 18px 0; opacity: .8; }
+.monitoring-placeholder { min-height: clamp(144px, 24vh, 220px); display: grid; place-items: center; }
+.monitoring-empty { align-content: center; gap: 8px; color: var(--nz-muted-fg); }
+.monitoring-empty svg { width: 25px; height: 25px; }
 #admin-content .monitoring-editor {
   position: fixed; inset: 0; margin: auto; height: max-content;
-  width: min(560px, calc(100% - 24px)); max-height: min(720px, calc(100dvh - 24px));
+  width: min(600px, calc(100% - 24px)); max-height: min(720px, calc(100dvh - 24px)); padding: 26px;
 }
 .monitoring-editor::backdrop { background: rgb(0 0 0 / 55%); }
 .monitoring-editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
-.monitoring-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.monitoring-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .monitoring-form-target { grid-column: 1 / -1; }
-.monitoring-node-picker { border: 1px solid var(--nz-border); border-radius: 8px; padding: 8px 12px; margin: 0; min-width: 0; }
+.monitoring-node-picker { border: 1px solid var(--nz-border); border-radius: 8px; padding: 10px 12px 12px; margin: 3px 0 0; min-width: 0; }
 .monitoring-node-picker legend { padding: 0 5px; font-weight: 600; }
 .monitoring-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 4px 8px; max-height: 10rem; overflow-y: auto; scrollbar-width: none; }
 .monitoring-nodes label, .monitoring-enabled { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .monitoring-nodes label { min-height: 32px; padding: 3px 6px; border-radius: 5px; cursor: pointer; }
 .monitoring-nodes label:has(input:checked) { background: var(--nz-muted); }
 .monitoring-nodes span { overflow-wrap: anywhere; }
-.monitoring-enabled { margin: 12px 0 2px; }
+.monitoring-enabled { margin: 16px 0 4px; }
+.monitoring-editor input[type='checkbox'] { accent-color: var(--nz-primary); flex: none; }
+.monitoring-editor input[type='checkbox']:focus-visible { outline: 2px solid var(--nz-primary); outline-offset: 2px; }
 .monitoring-editor .modal-footer { justify-content: flex-end; }
 
 @media (max-width: 620px) {
+  #admin-content .monitoring-editor { padding: 18px; }
+  .monitoring-form-grid { gap: 9px 12px; }
   .monitoring-row { grid-template-columns: minmax(0, 1fr) max-content max-content; gap: 6px; }
   .monitoring-identity { display: grid; gap: 2px; }
   .monitoring-identity strong { max-width: 100%; }

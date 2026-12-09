@@ -88,13 +88,14 @@
 
       <main class="nz-admin-main">
         <div v-if="adminSiteLoading" class="admin-loading-overlay">
-          <div class="loading-content">
+          <MonitorSpinner v-if="activeTab === 'monitoring'" :label="trans.switchingSite" />
+          <div v-else class="loading-content">
             <div class="loading-spinner"></div>
             <div class="loading-text">{{ trans.switchingSite }}</div>
           </div>
         </div>
 
-        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins'" class="nz-page-head">
+        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins' && activeTab !== 'monitoring'" class="nz-page-head">
           <div>
             <h1>{{ activeTabTitle }}</h1>
             <p v-if="isMultipleMode">{{ selectedApiBase }}</p>
@@ -149,6 +150,7 @@
             @copy-spec="copyServerSpec"
             @copy-cmd="copyCmd"
             @edit="openEditModal"
+            @upgrade-agent="agentUpgradeNode = $event"
             @delete="openDeleteModal"
           />
 
@@ -202,6 +204,7 @@
             :trans="trans"
             :servers="servers"
             :request="adminApiForSite"
+            :api-base="isMultipleMode ? selectedApiBase : ''"
             @notify="notifyAdmin"
           />
           <PluginsPanel v-if="activeTab === 'plugins' && !adminSiteLoading"
@@ -210,6 +213,9 @@
       </main>
 
       <AdminVersionFooter :upstream="upstreamVersions" />
+
+      <AgentUpgradeDialog :node="agentUpgradeNode" :api-index="selectedApiIndex"
+        @close="agentUpgradeNode = null" @notify="notifyAdmin" @updated="loadServers({ refresh: true })" />
 
       <EditServerModal
         :trans="trans"
@@ -567,8 +573,10 @@ import AdminLogin from './components/AdminLogin.vue'
 import AdminToastStack from './components/AdminToastStack.vue'
 import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
+import AgentUpgradeDialog from './components/AgentUpgradeDialog.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import MonitoringPanel from './components/MonitoringPanel.vue'
+import MonitorSpinner from '../../components/MonitorSpinner.vue'
 import { monitorLabels } from './monitoring.js'
 import { currentLang } from '../../utils/i18n.js'
 import DatabasePanel from './components/DatabasePanel.vue'
@@ -1150,6 +1158,7 @@ const createBatchEditDefaults = () => ({
 const batchEditForm = ref(createBatchEditDefaults())
 const batchEditEnabled = ref(Object.fromEntries(Object.keys(createBatchEditDefaults()).map(field => [field, false])))
 
+const agentUpgradeNode = ref(null)
 const showDeleteModal = ref(false)
 const deleteServerId = ref('')
 

@@ -13,6 +13,14 @@ readonly STATE=/var/lib/fable-cfsm-agent
 readonly CONFIG="$STATE/agent.conf"
 readonly BINARY=/usr/local/bin/fable-dog-agent
 readonly LEGACY_BINARY=/usr/local/bin/fable-cfsm-agent
+readonly PANEL_OPT_IN="$STATE/panel-upgrade.enabled"
+readonly PANEL_RESULT="$STATE/panel-upgrade-result"
+panel_id=''
+panel_source=''
+panel_target=''
+panel_expires=''
+panel_scope=''
+panel_armed=0
 service_file=''
 legacy_file=''
 init_kind=''
@@ -152,6 +160,9 @@ finish(){
   set +e
   if ((screen_active)); then printf '%s' "$screen_exit"; fi
   if ((code != 0)); then rollback; fi
+  if ((panel_armed)); then
+    if ((code == 0)); then write_panel_outcome finished; else write_panel_outcome failed; fi
+  fi
   [[ -z "$script_tmp" ]] || rm -f -- "$script_tmp"
   [[ -z "$tmp" ]] || rm -rf -- "$tmp"
   exit "$code"
@@ -248,6 +259,7 @@ agent_arch(){
   esac
 }
 valid_agent_version(){ [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+[d-z]$ ]]; }
+valid_panel_version(){ [[ "$1" =~ ^(0|[1-9][0-9]{0,3})[.](0|[1-9][0-9]{0,3})[.](0|[1-9][0-9]{0,3})[g-z]$ ]]; }
 valid_script_version(){ [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+[d-z]([.][0-9]+)*$ ]]; }
 version_at_least(){
   [[ $(printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort -V | tail -n1) == "$1" ]]
@@ -380,6 +392,63 @@ save_new_config(){
   mv -f -- "$new" "$CONFIG"
 }
 
+panel_opted_in(){
+  [[ -f "$PANEL_OPT_IN" && ! -L "$PANEL_OPT_IN" ]] &&
+    [[ "$(stat -c '%u:%a' "$PANEL_OPT_IN")" == '0:600' ]]
+}
+panel_in_time(){
+  local now
+  now=$(date +%s)
+  [[ "$now" =~ ^[0-9]{10}$ ]] &&
+    (( 10#$panel_expires > 10#$now * 1000 && 10#$panel_expires <= 10#$now * 1000 + 3600000 ))
+}
+panel_scope_matches(){
+  local proof
+  proof=$(printf '%s\0%s' "$(read_value WORKER_URL)" "$(read_value SERVER_ID)" | sha256sum) || return 1
+  [[ "${proof%% *}" == "$panel_scope" ]]
+}
+write_panel_outcome(){
+  local file
+  file=$(mktemp "$STATE/.panel-upgrade-result.XXXXXX") || return 1
+  if ! printf '%s %s\n' "$panel_id" "$1" > "$file" || ! mv -fT -- "$file" "$PANEL_RESULT"; then
+    rm -f -- "$file"
+    return 1
+  fi
+}
+allow_panel_upgrade(){
+  local enabled=$1 installed file
+  root_lock
+  if [[ "$enabled" == off ]]; then
+    rm -f -- "$PANEL_OPT_IN"
+    echo '已关闭面板触发更新。'
+    return
+  fi
+  [[ "$enabled" == on ]] || die '用法：fable-dog-agent.sh allow-panel-upgrade on|off'
+  [[ -s "$CONFIG" && -f "$service_file" && ! -L "$service_file" ]] || die '请先安装官方 Fable Dog Agent 服务。'
+  validate_current_service
+  installed=$(legacy_or_installed_version) || exit 1
+  valid_panel_version "$installed" || die '需要先在本地把管理脚本和 Agent 更新到 1.1.5g 或更高。'
+  if [[ "$init_kind" == systemd ]]; then
+    [[ -x /usr/bin/systemd-run ]] || die '缺少 systemd-run，无法启用面板更新。'
+  else
+    [[ -r /etc/alpine-release ]] || die '面板更新仅支持 Linux systemd 或 Alpine OpenRC。'
+  fi
+  file=$(mktemp "$STATE/.panel-upgrade-enabled.XXXXXX")
+  chmod 0600 "$file"
+  mv -fT -- "$file" "$PANEL_OPT_IN"
+  echo '已允许面板手动触发单次 Agent 更新。不会定时或自动升级。'
+}
+panel_apply_upgrade(){
+  [[ $# == 5 ]] || die '内部更新参数无效。'
+  panel_id=$1 panel_source=$2 panel_target=$3 panel_expires=$4 panel_scope=$5
+  [[ "$panel_scope" =~ ^[0-9a-f]{64}$ && "$panel_id" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ &&
+     "$panel_expires" =~ ^[1-9][0-9]{12}$ ]] &&
+    valid_panel_version "$panel_source" && valid_panel_version "$panel_target" &&
+    [[ "$panel_source" != "$panel_target" ]] && version_at_least "$panel_target" "$panel_source" ||
+    die '内部更新目标无效。'
+  # The ordinary fixed-source, hash-verified updater is reused under its lock.
+  install_or_update update
+}
 install_or_update(){
   local op=$1; shift
   local addr='' node_id='' secret='' mode=auto name='' ua='' ping='' noninteractive=0
@@ -399,6 +468,15 @@ install_or_update(){
   done
   [[ "$op" != update || "$noninteractive" == 0 ]] || die '更新保留现有配置，不接受安装参数。'
   root_lock
+  if [[ -n "$panel_id" ]]; then
+    panel_opted_in || die '本机未授权面板更新。'
+    panel_armed=1
+    panel_in_time || die '面板更新任务已过期，无更改。'
+    panel_scope_matches || die '节点身份已变化，无更改。'
+    [[ -s "$CONFIG" && -x "$BINARY" && -f "$service_file" ]] &&
+      ! is_present "$legacy_file" && recognize_service_file "$service_file" "$BINARY" &&
+      service_active || die '面板更新要求官方 Fable Dog Agent 服务正在运行。'
+  fi
   local installed_node
   if [[ -s "$CONFIG" ]]; then
     if ((noninteractive)); then
@@ -445,6 +523,9 @@ install_or_update(){
     sum=$(read_index_key "agent_${arch}_sha256") || die '更新索引缺少 Agent 校验值。'
     [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die '目标 Agent 校验值无效。'
     printf '目标 Agent：%s\n' "$target"
+    if [[ -n "$panel_id" && ( "$installed" != "$panel_source" || "$target" != "$panel_target" ) ]]; then
+      die '运行版本或官方索引与面板任务不一致，无更改。'
+    fi
     if [[ "$installed" == "$target" ]]; then echo 'Agent 已是目标版本，无需更新。'; return; fi
     if ((!migrating)); then
       start_new=0; enable_new=0
@@ -461,6 +542,10 @@ install_or_update(){
     return
   fi
   download "$target" "$tag" "$sum"
+  if [[ -n "$panel_id" ]]; then
+    panel_opted_in && panel_in_time && panel_scope_matches && ((start_new)) && service_active ||
+      die '面板更新已禁用、过期、节点身份变化或服务已停止，无更改。'
+  fi
   install -d -m 0700 "$STATE"
   [[ -s "$CONFIG" ]] || save_new_config
   if [[ -x "$BINARY" ]]; then install -m 0755 "$BINARY" "$tmp/previous.bin"; fi
@@ -518,6 +603,7 @@ uninstall(){
     rm -f -- "$BINARY"
   fi
   service_reload
+  rm -f -- "$PANEL_OPT_IN" "$PANEL_RESULT" "$STATE/panel-upgrade-job.json"
   echo "Agent 已卸载。管理脚本、节点配置和 SQLite 历史仍保留（数据目录：$STATE）。"
 }
 usage(){
@@ -529,6 +615,7 @@ usage(){
   支持 Linux amd64/arm64：systemd 或 Alpine/OpenRC。Alpine 如缺依赖，先执行：
     apk add --no-cache bash ca-certificates curl coreutils flock
   安装成功会保留 /usr/local/bin/fable-dog-agent.sh。脚本与 Agent 分别手动更新。
+  allow-panel-upgrade on|off：允许或禁止面板手动触发单次更新，默认关闭。
   卸载 Agent 保留配置、SQLite 历史和管理脚本。
 HELP
 }
@@ -591,6 +678,8 @@ case "$op" in
   install) install_or_update install "$@";;
   update|update-agent) install_or_update update "$@";;
   update-script) [[ $# == 0 ]] || die '更新管理脚本不接受参数。'; update_script;;
+  allow-panel-upgrade) [[ $# == 1 ]] || die '用法：fable-dog-agent.sh allow-panel-upgrade on|off'; allow_panel_upgrade "$1";;
+  __panel-apply-upgrade) panel_apply_upgrade "$@";;
   start|stop|restart)
     [[ $# == 0 ]] || die '此操作不接受参数。'
     root_lock

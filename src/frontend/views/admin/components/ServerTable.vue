@@ -181,6 +181,11 @@
                     <svg v-if="copiedServerId === server.id" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
                     <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>
                   </button>
+                  <button v-if="isFableAgentReleaseVersion(server.agent_version)" type="button"
+                    :title="upgradeTitle" :aria-label="upgradeTitle" aria-haspopup="dialog"
+                    @click="$emit('upgrade-agent', server)" class="btn btn-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5" /></svg>
+                  </button>
                   <button @click="$emit('edit', server)" class="btn btn-icon btn-blue" :aria-label="trans.edit">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
                   </button>
@@ -203,6 +208,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getFlagRegionCode, formatBytes } from '../../../utils/api'
 import { getPublicAssetUrl } from '../../../utils/config'
 import { currentLang } from '../../../utils/i18n'
+import { agentUpgradeLabels } from '../agentUpgrade.js'
 import { detectBillingCycle, detectCurrencySymbol, getBillingCycleOption, getLocalizedOptionField, isEnabledFlag, isFreePrice, normalizeCurrency, normalizePrice } from '../../../utils/server.js'
 import { formatAdminOperatingSystem } from '../operatingSystemLabel.js'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
@@ -221,6 +227,8 @@ const props = defineProps({
   copiedSpecKey: { type: String, default: null }
 })
 
+const upgradeTitle = computed(() => agentUpgradeLabels(currentLang.value).title)
+
 const operatingSystemLabels = computed(() => new Map(
   props.servers.map(server => [server.id, formatAdminOperatingSystem(server.os)])
 ))
@@ -231,7 +239,7 @@ const newServerGroup = defineModel('newServerGroup', { type: String, default: ''
 const emit = defineEmits([
   'add-server', 'auto-discovery-cmd', 'batch-edit', 'batch-delete', 'toggle-select-all', 'refresh-cache', 'select-all',
   'drag-start', 'drop', 'toggle-server', 'copy-note',
-  'copy-spec', 'copy-cmd', 'edit', 'delete'
+  'copy-spec', 'copy-cmd', 'edit', 'delete', 'upgrade-agent'
 ])
 
 const POINTER_DRAG_THRESHOLD = 6

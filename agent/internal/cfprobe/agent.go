@@ -21,15 +21,16 @@ import (
 )
 
 type Agent struct {
-	cfg                 Config
-	cfgMu               sync.RWMutex
-	paths               Paths
-	log                 logger
-	version             string
-	offlineHistoryWake  chan struct{}
-	offlineLiveReceipt  atomic.Int64
-	serviceMonitorOwner atomic.Pointer[serviceMonitorScope]
-	ctx                 context.Context
+	cfg                    Config
+	cfgMu                  sync.RWMutex
+	paths                  Paths
+	log                    logger
+	version                string
+	offlineHistoryWake     chan struct{}
+	offlineLiveReceipt     atomic.Int64
+	agentUpgradeMetricsACK atomic.Bool
+	serviceMonitorOwner    atomic.Pointer[serviceMonitorScope]
+	ctx                    context.Context
 
 	// 自动建号失败后置位：本次运行不再重试建号，也不再上报（空 id 的上报必然 404）。
 	discoveryFailed atomic.Bool
@@ -264,6 +265,7 @@ func Run(instance, configFile string, debug bool, version string) error {
 	a.loadServiceMonitorOwnership(cfg)
 	go a.networkWorker(ctx)
 	go a.runServiceMonitors(ctx)
+	a.startAgentUpgradeLane(ctx)
 	if offlineHistorySupported {
 		go a.runOfflineHistory(ctx)
 	}
@@ -960,6 +962,7 @@ func (a *Agent) sendReport(cfg Config, m Metrics, preferWSS, allowPOST bool, rep
 	}
 	a.noteReportSuccess()
 	a.recordOfflineLiveReceipt()
+	a.agentUpgradeMetricsACK.Store(true)
 	return reportSendResult{ok: true, viaPOST: true}
 }
 

@@ -447,6 +447,10 @@ func (r *reportTransport) readLoop(ctx context.Context, conn *webSocketConn) err
 			if !frame.RealtimeHint {
 				r.agent.noteReportSuccess()
 				r.agent.recordOfflineLiveReceipt()
+				// A metrics ACK always carries persisted, unlike a correction ACK.
+				if frame.Persisted != nil {
+					r.agent.agentUpgradeMetricsACK.Store(true)
+				}
 			}
 			// 自定义 UA 与配置下发相互独立：同一帧里可能只有 ua，没有 config。
 			if frame.UA != "" {

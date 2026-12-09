@@ -23,3 +23,15 @@
 3. 只发布管理脚本时可仅递增 `agent/SCRIPT_VERSION`（例如 `1.1.5e.1`）。运行 `agent/scripts/build-fable-script-release.sh /absolute/output`，将 `fable-dog-agent.sh` 作为固定 `agent-script-v1.1.5e.1` 发行附件，验证可下载后仅更新索引的 `script_*` 字段。不要更改 `agent_*` 字段或覆盖既有资产。
 
 索引是严格的键值文本，不作为 shell 执行。Agent 与管理脚本下载只允许 HTTPS，使用专用索引里各自固化的 SHA-256；待切换的后台脚本也有自己的固定 SHA-256。
+
+## 从面板手动触发一次 Agent 更新（1.1.5g 起）
+
+仅适用于通过本项目固定管理脚本安装的 Linux systemd / Alpine OpenRC 服务。先在节点本地将**管理脚本**和 **Agent** 分别手动更新到 1.1.5g 或更高；旧版本不具备此能力。然后以 root 运行：
+
+```sh
+fable-dog-agent.sh allow-panel-upgrade on
+```
+
+默认不允许，关闭时不查询更新任务；以 root 运行 `fable-dog-agent.sh allow-panel-upgrade off` 可撤销后续任务授权。卸载也会撤销。已进入替换/重启的任务不会被强制打断。授权不是开启自动升级：只有管理员明确对这个节点下发一个尚未过期的任务，Agent 才会尝试一次。约每 60 秒检查已授权节点的任务，旧 Worker 不支持时退避 30 分钟。
+
+任务只能指定一个比运行版本更新、与官方更新索引严格相同的版本，不能指定 URL、命令或文件路径。节点仍从本项目 GitHub 固定渠道下载并校验二进制的 SHA-256。脚本在替换前重新检查本机授权、任务有效期和节点身份，用现有服务更新和回滚逻辑，不改管理脚本、节点配置或 SQLite 历史。新目标进程运行并收到普通指标上报回执以后才报告成功；如果新进程没有恢复、网络中断或没有回执，失败/超时状态不会被当作成功。

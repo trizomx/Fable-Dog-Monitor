@@ -70,6 +70,8 @@ test('legacy Agent descriptors and digest are unchanged; only fork capability ge
   assert.equal(supportsOfflineHistory('v1.1.5e'), true);
   assert.equal(supportsOfflineHistory('1.1.5f'), true);
   assert.equal(supportsOfflineHistory('v1.1.5f'), true);
+  assert.equal(supportsOfflineHistory('1.1.5g'), true);
+  assert.equal(supportsOfflineHistory('v1.1.5g'), true);
   assert.equal(supportsOfflineHistory('1.1.6c'), false);
   assert.equal(supportsOfflineHistory('1.1.5+fablehistory1'), true);
   const old = await describeAgentConfig({offline_history: 0});

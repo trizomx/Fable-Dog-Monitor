@@ -1,3 +1,4 @@
+import { agentUpgradeAdminActions } from '../features/agentUpgrade/handlers.js';
 import { monitorAdminActions } from '../features/monitoring/handlers.js';
 import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
@@ -773,6 +774,7 @@ async function handleSendTestNotificationAction({ data }) {
 
 const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ...monitorAdminActions,
+  ...agentUpgradeAdminActions,
   passkey_list: handlePasskeyAction,
   passkey_register_options: handlePasskeyAction,
   passkey_register_verify: handlePasskeyAction,

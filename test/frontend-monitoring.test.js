@@ -147,3 +147,19 @@ test('only ICMP Ping and TCPing are editable, and the mutation omits retired fie
     assert.ok(!Object.hasOwn(payload.task, key))
   }
 })
+
+test('monitoring owns a single aligned page header, with visual-only loading and a compact empty state', () => {
+  const panel = source('components/MonitoringPanel.vue')
+  const history = readFileSync(new URL('../src/frontend/components/MonitorHistory.vue', import.meta.url), 'utf8')
+  const spinner = readFileSync(new URL('../src/frontend/components/MonitorSpinner.vue', import.meta.url), 'utf8')
+  assert.match(panel, /<header class="nz-page-head monitoring-page-head">\s*<h1>\{\{ labels.title \}\}<\/h1>[\s\S]*class="monitoring-actions"/)
+  assert.doesNotMatch(panel, /labels\.latencyIntro/)
+  assert.match(panel, /<MonitorSpinner :label="labels.loading" \/>/)
+  assert.match(history, /<MonitorSpinner :label="labels.loading" \/>/)
+  assert.match(spinner, /role="status" :aria-label="label"/)
+  assert.doesNotMatch(spinner, /\{\{\s*label/)
+  assert.match(spinner, /prefers-reduced-motion: reduce/)
+  assert.equal(monitorLabels('zh').empty, '空')
+  assert.equal(monitorLabels('zh-TW').empty, '空')
+  assert.match(panel, /\.monitoring-editor input\[type='checkbox'\] \{ accent-color: var\(--nz-primary\)/)
+})

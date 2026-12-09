@@ -184,6 +184,10 @@ func realServiceMonitorClient() serviceMonitorClient {
 }
 
 func (c serviceMonitorClient) request(ctx context.Context, method string, session serviceMonitorSession, body []byte, response any) error {
+	return c.requestWithHeaders(ctx, method, session, body, response, nil)
+}
+
+func (c serviceMonitorClient) requestWithHeaders(ctx context.Context, method string, session serviceMonitorSession, body []byte, response any, headers map[string]string) error {
 	if session.Scope.Endpoint == "" {
 		return errServiceMonitorAuth
 	}
@@ -195,6 +199,9 @@ func (c serviceMonitorClient) request(ctx context.Context, method string, sessio
 	req.Header.Set("X-Server-ID", session.Scope.Node)
 	req.Header.Set("User-Agent", session.UserAgent)
 	req.Header.Set("Accept", "application/json")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

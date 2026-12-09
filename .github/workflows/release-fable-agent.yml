@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: agent/go.sum
       - name: Test compatibility, latency monitoring, and replay
         working-directory: agent
-        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor'
+        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade'
       - name: Build and verify release assets
         id: assets
         run: |
@@ -105,4 +105,4 @@ jobs:
           gh release create "$tag" release/* \
             --target "$RELEASE_SHA" --title "Fable Dog Agent $RELEASE_VERSION" \
             --prerelease --latest=false \
-            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Manual update migrates the published 1.1.5c Fable installation and retains node configuration and SQLite. 中文常驻管理菜单，支持独立更新管理脚本和 Agent。无自动升级。"
+            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Manual update migrates the published 1.1.5c Fable installation and retains node configuration and SQLite. 中文常驻管理菜单，支持独立更新管理脚本和 Agent。不定时升级，允许节点管理员开启面板手动更新。"

@@ -337,7 +337,7 @@ func testGitHubRelease(tag string, prerelease, draft bool, publishedAt time.Time
 }
 
 func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
-	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "v1.1.6"}
+	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "v1.1.6"}
 	var previous updateVersion
 	for i, raw := range versions {
 		version, err := parseUpdateVersion(raw)

@@ -7,7 +7,7 @@
           @click="days = period.days">{{ labels[period.label] }}</button>
       </div>
     </div>
-    <p v-if="loading" role="status" class="service-history-muted">{{ labels.loading }}</p>
+    <div v-if="loading" class="service-history-loading"><MonitorSpinner :label="labels.loading" /></div>
     <p v-else-if="error" role="alert" class="service-history-error">{{ error }}</p>
     <p v-else-if="!history.total" class="service-history-muted">{{ labels.noSamples }}</p>
     <template v-else>
@@ -37,6 +37,7 @@
 </template>
 
 <script setup>
+import MonitorSpinner from './MonitorSpinner.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { currentLang } from '../utils/i18n.js'
 import { monitorHistoryPaths, monitorLabels, prepareMonitorHistory } from '../utils/monitoringPresentation.js'
@@ -106,6 +107,7 @@ onBeforeUnmount(() => { requestId++ })
   min-width: 0;
 }
 .service-history p { margin: 0; }
+.service-history-loading { min-height: 58px; display: grid; place-items: center; }
 .service-history-toolbar, .service-history-periods, .service-history-axis {
   display: flex;
   flex-wrap: wrap;

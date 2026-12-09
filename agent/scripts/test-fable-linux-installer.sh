@@ -20,6 +20,15 @@ cat > "$fixture/mocks/id" <<'MOCK'
 #!/bin/bash
 test "$1" = -u && echo 0
 MOCK
+cat > "$fixture/mocks/stat" <<'MOCK'
+#!/bin/bash
+# Only this fixture pretends to be root; preserve the real file mode checks.
+if [[ "$1" == -c && "$2" == '%u:%a' && "$3" == "$MOCK_ROOT/state/panel-upgrade.enabled" ]]; then
+  printf '0:%s\n' "$(/usr/bin/stat -c '%a' "$3")"
+else
+  exec /usr/bin/stat "$@"
+fi
+MOCK
 cat > "$fixture/mocks/systemctl" <<'MOCK'
 #!/bin/bash
 set -eu
@@ -40,6 +49,8 @@ case "$op" in
     if [[ "$name" == fable-dog-agent.service ]]; then
       if [[ -e "$MOCK_ROOT/active/fable-cfsm-agent.service" ]]; then echo 'duplicate services' >&2; exit 8; fi
       if [[ -n "${MOCK_FAIL_ACTIVATION:-}" ]]; then exit 7; fi
+      if [[ -n "${MOCK_FAIL_VERSION:-}" &&
+        $("$MOCK_ROOT/bin/fable-dog-agent" version) == "Fable Dog Agent $MOCK_FAIL_VERSION" ]]; then exit 7; fi
     fi
     touch "$act"
     ;;
@@ -64,11 +75,19 @@ if [[ "$file" == stable.txt ]]; then
 fi
 if [[ "$url" == */agent-v1.1.5c/* ]]; then dir=$OLD_ASSETS
 elif [[ "$url" == */agent-script-v*/* ]]; then dir=$MOCK_SCRIPT_ASSETS
+elif [[ -n "${MOCK_REMOTE_VERSION:-}" && "$url" == */agent-v"$MOCK_REMOTE_VERSION"/* ]]; then dir=$MOCK_REMOTE_ASSETS
 else dir=$ASSETS
 fi
 cp -- "$dir/$file" "$out"
 if [[ -n "${MOCK_BAD_SCRIPT:-}" && "$file" == fable-dog-agent.sh ]]; then printf 'corrupt' >> "$out"; fi
 if [[ -n "${MOCK_CORRUPT_BINARY:-}" && "$file" == fable-dog-agent-linux-* ]]; then printf 'corrupted\n' >> "$out"; fi
+if [[ "$file" == fable-dog-agent-linux-* ]]; then
+  # Simulate root revoking authorization independently during a download.
+  if [[ -n "${MOCK_REVOKE_DURING_DOWNLOAD:-}" ]]; then rm -f "$MOCK_ROOT/state/panel-upgrade.enabled"; fi
+  if [[ -n "${MOCK_REBIND_DURING_DOWNLOAD:-}" ]]; then
+    sed -i 's|^WORKER_URL=.*|WORKER_URL="https://new-worker.example/update"|' "$MOCK_ROOT/state/agent.conf"
+  fi
+fi
 MOCK
 chmod +x "$fixture"/mocks/*
 rewrite(){
@@ -171,3 +190,67 @@ test -e "$fixture/active/cf-probe.service"
 ! grep -q 'cf-probe.service' "$fixture/systemctl.log"
 ! grep -q 'latest' "$fixture/curl.log"
 echo 'Verified systemd fresh install, 1.1.5c migration, unchanged state, rollback, new and 1.1.5c uninstall, and upstream isolation.'
+
+# No release of the synthetic next version: these are frozen local assets. A
+# real OpenRC fixture also verifies launcher survival through process restart.
+if [[ "$version" =~ [g-z]$ ]]; then
+  install_fixture new
+  test ! -e "$fixture/state/panel-upgrade.enabled"
+  IFS=. read -r major minor patchrev <<< "$version"
+  patch=${patchrev%?}
+  next="$major.$minor.$((10#$patch+1))${patchrev: -1}"
+  job=592cadd4-1e1d-45ab-ac6c-e4883f1fe78c
+  deadline=$(( $(date +%s) * 1000 + 300000 ))
+  expired=$(( $(date +%s) * 1000 - 1000 ))
+  scope=$(printf '%s\0%s' https://monitor.example/update 3f04f54f-ded2-45bc-a400-d96a983ad995 | sha256sum)
+  scope=${scope%% *}
+  export MOCK_REMOTE_VERSION="$next" MOCK_REMOTE_ASSETS="$fixture/remote-assets"
+  mkdir "$MOCK_REMOTE_ASSETS"
+  cat > "$MOCK_REMOTE_ASSETS/fable-dog-agent-linux-amd64" <<MOCK
+#!/bin/sh
+test "\$1" = version || exit 5
+printf '%s\n' 'Fable Dog Agent $next'
+MOCK
+  sum=$(sha256sum "$MOCK_REMOTE_ASSETS/fable-dog-agent-linux-amd64")
+  remote_channel="$fixture/remote-channel"
+  printf '%s\n' schema=1 "agent_version=$next" "agent_tag=agent-v$next" "agent_amd64_sha256=${sum%% *}" > "$remote_channel"
+  exercise_panel(){
+    bash "$manager" __panel-apply-upgrade "$job" "$version" "$1" "${2:-$deadline}" "${3:-$scope}"
+  }
+  ops_before=$(wc -l < "$fixture/curl.log")
+  if exercise_panel "$next"; then exit 1; fi
+  test "$(wc -l < "$fixture/curl.log")" -eq "$ops_before"
+  bash "$manager" allow-panel-upgrade on
+  if exercise_panel 'https://example.invalid/fake'; then exit 1; fi
+  if exercise_panel "$version"; then exit 1; fi
+  if exercise_panel "$next" "$expired"; then exit 1; fi
+  if exercise_panel "$next" "$deadline" "$(printf '%064d' 0)"; then exit 1; fi
+  test "$(wc -l < "$fixture/curl.log")" -eq "$ops_before"
+  test "$(cat "$fixture/state/panel-upgrade-result")" = "$job failed"
+  if exercise_panel "$next"; then exit 1; fi # Actual index is still the source version.
+  test "$(wc -l < "$fixture/curl.log")" -eq "$((ops_before + 1))"
+  if MOCK_CHANNEL="$remote_channel" MOCK_REVOKE_DURING_DOWNLOAD=1 exercise_panel "$next"; then exit 1; fi
+  test "$(cat "$fixture/state/panel-upgrade-result")" = "$job failed"
+  test "$( "$new_exe" version )" = "Fable Dog Agent $version"
+  bash "$manager" allow-panel-upgrade on
+  cp "$fixture/state/agent.conf" "$fixture/source-config"
+  if MOCK_CHANNEL="$remote_channel" MOCK_REBIND_DURING_DOWNLOAD=1 exercise_panel "$next"; then exit 1; fi
+  mv "$fixture/source-config" "$fixture/state/agent.conf"
+  test "$( "$new_exe" version )" = "Fable Dog Agent $version"
+  agent_sha=$(sha256sum "$new_exe")
+  script_sha=$(sha256sum "$manager")
+  if MOCK_CHANNEL="$remote_channel" MOCK_FAIL_VERSION="$next" exercise_panel "$next"; then exit 1; fi
+  test "$(cat "$fixture/state/panel-upgrade-result")" = "$job failed"
+  test "$(sha256sum "$new_exe")" = "$agent_sha"
+  test -e "$fixture/active/$new_service"
+  MOCK_CHANNEL="$remote_channel" exercise_panel "$next"
+  test "$(cat "$fixture/state/panel-upgrade-result")" = "$job finished"
+  test "$( "$new_exe" version )" = "Fable Dog Agent $next"
+  test "$(sha256sum "$manager")" = "$script_sha"
+  test "$(sha256sum "$fixture/state/agent.conf" "$fixture/state/offline-history.sqlite")" = "$config_sha"
+  bash "$manager" allow-panel-upgrade off
+  test ! -e "$fixture/state/panel-upgrade.enabled"
+  bash "$manager" uninstall
+  test ! -e "$fixture/state/panel-upgrade-result"
+  echo 'Verified panel opt-in/out, fixed exact match, expiry, live opt-out/rebind, source rollback, and verified one-time update.'
+fi

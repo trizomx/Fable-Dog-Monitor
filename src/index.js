@@ -1,3 +1,4 @@
+import { AGENT_UPGRADE_PATH, handleAgentUpgrade } from './features/agentUpgrade/handlers.js';
 import { pruneMonitorHistory } from './features/monitoring/store.js';
 import { handleMonitorAgent, handleMonitorLatency, MONITOR_LATENCY_PATH } from './features/monitoring/handlers.js';
 import { MONITOR_AGENT_PATH } from './features/monitoring/protocol.js';
@@ -218,6 +219,7 @@ export default {
     }
 
     if (path === MONITOR_AGENT_PATH) return handleMonitorAgent(request, env);
+    if (path === AGENT_UPGRADE_PATH) return handleAgentUpgrade(request, env);
 
     if (method === 'GET' && path === '/admin/') {
       const target = new URL(request.url);
