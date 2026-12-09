@@ -1,3 +1,4 @@
+import { configuredOffSlots, disabledLegacySlots, projectLegacyLiveUpdates, projectLegacyServer } from '../features/monitoring/legacyProjection.js';
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from '../middleware/auth.js';
 import { getDashboardLatencyHistory, getLatestMetrics, getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, getServerDetail } from '../utils/cache.js';
@@ -202,12 +203,15 @@ export async function handleServerAPI(request, env, sys) {
     getRealtimeStateForServers(env, [id])
   ]);
   mergeMetricsIntoServer(server, latestMetrics);
-  server.latestReportUpdates = realtimeState.latestReportUpdates;
+  const disabledSlots = disabledLegacySlots(server, sys, latestMetrics, realtimeState.latestReportUpdates);
+  server.disabled_legacy_probes = configuredOffSlots(server, sys);
+  server.latestReportUpdates = projectLegacyLiveUpdates(realtimeState.latestReportUpdates, new Map([[String(id), disabledSlots]]));
   server.sysConfig = {
+    monitor_latency: true,
     long_history_points: Number(normalizeLongHistoryPoints(sys.long_history_points))
   };
   
-  return createSuccessResponse(omitNullLossProbeFields(withoutPrivateServerFields(server)));
+  return createSuccessResponse(omitNullLossProbeFields(withoutPrivateServerFields(projectLegacyServer(server, disabledSlots))));
 }
 
 export async function handleServersAPI(request, env, sys) {
@@ -264,10 +268,17 @@ export async function handleServersAPI(request, env, sys) {
   }
   
   const globalOffline = results.length - globalOnline;
+  const liveByServer = new Map(realtimeState.latestReportUpdates.map(update => [String(update.serverId), update]));
+  const masks = new Map(results.map(server => {
+    const id = String(server.id);
+    const live = liveByServer.get(id);
+    return [id, disabledLegacySlots(server, sys, latestMetricsMap.get(server.id), live ? [live] : [])];
+  }));
 
   const data = {
-    servers: results,
-    latestReportUpdates: realtimeState.latestReportUpdates,
+    servers: results.map(server => ({ ...projectLegacyServer(server, masks.get(String(server.id))),
+      disabled_legacy_probes: configuredOffSlots(server, sys) })),
+    latestReportUpdates: projectLegacyLiveUpdates(realtimeState.latestReportUpdates, masks),
     stats: {
       total: results.length,
       online: globalOnline,

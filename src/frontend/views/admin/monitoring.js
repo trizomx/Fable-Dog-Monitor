@@ -1,0 +1,70 @@
+export { kinds, monitorLabels, monitorCheckedMillis, monitorResultState, currentTaskResult } from '../../utils/monitoringPresentation.js'
+
+export const latencyKinds = Object.freeze({ icmp: 'ICMP Ping', tcp: 'TCPing' })
+
+export const monitorLimits = Object.freeze({ maxInterval: 86400, maxTimeout: 10, maxNodes: 64, maxSortOrder: 1000000 })
+export const defaultTaskForm = () => ({
+  name: '', kind: 'icmp', target: '', interval_seconds: 60, timeout_seconds: 5, enabled: true, node_mode: 'selected', node_ids: [], sort_order: 0
+})
+export const taskFormFrom = (task) => ({
+  ...defaultTaskForm(),
+  id: task.id,
+  revision: task.revision,
+  name: task.name,
+  kind: task.kind,
+  target: task.target,
+  interval_seconds: task.interval_seconds,
+  timeout_seconds: task.timeout_seconds,
+  enabled: task.enabled === true || task.enabled === 1,
+  node_mode: nodeModes.includes(task.node_mode) ? task.node_mode : 'selected',
+  node_ids: [...(task.node_ids || [])].map(String),
+  sort_order: Number(task.sort_order) || 0
+})
+
+export const nodeModes = ['selected', 'all', 'exclude']
+
+export function assignedMonitorNodeIds(task, nodes) {
+  const chosen = [...new Set((task.node_ids || []).map(String))]
+  if (task.node_mode === 'all') return nodes.map(node => String(node.id))
+  if (task.node_mode === 'exclude') {
+    const excluded = new Set(chosen)
+    return nodes.map(node => String(node.id)).filter(id => !excluded.has(id))
+  }
+  return chosen
+}
+
+const validTarget = (kind, target) => {
+  if (!target || target.length > 512 || /[\s\\]/.test(target)) return false
+  if (kind === 'tcp') {
+    const match = target.match(/^(?:\[[^\]]+\]|[^:\[\]]+):([0-9]{1,5})$/)
+    return Boolean(match && Number(match[1]) >= 1 && Number(match[1]) <= 65535 && !/[/?#@]/.test(target))
+  }
+  return kind === 'icmp' && !/[/?#@]/.test(target) &&
+    (target.includes(':') ? Boolean((target.match(/:/g) || []).length > 1 && /^[\[\]a-fA-F0-9:.]+$/.test(target)) : true)
+}
+
+export function monitorTaskPayload(form) {
+  const task = {
+    name: String(form.name ?? '').trim(),
+    kind: form.kind,
+    target: String(form.target ?? '').trim(),
+    interval_seconds: Number(form.interval_seconds),
+    timeout_seconds: Number(form.timeout_seconds),
+    enabled: Boolean(form.enabled),
+    node_mode: nodeModes.includes(form.node_mode) ? form.node_mode : 'selected',
+    sort_order: Number(form.sort_order),
+    node_ids: [...new Set((form.node_ids || []).map(String).filter(Boolean))]
+  }
+  if (task.node_mode === 'all') task.node_ids = []
+  if (!task.name || task.name.length > 80 || !validTarget(task.kind, task.target) ||
+      (task.node_mode === 'selected' && task.node_ids.length === 0) || task.node_ids.length > monitorLimits.maxNodes ||
+      !Number.isInteger(task.sort_order) || Math.abs(task.sort_order) > monitorLimits.maxSortOrder ||
+      !Number.isInteger(task.interval_seconds) || task.interval_seconds < 60 || task.interval_seconds > monitorLimits.maxInterval ||
+      !Number.isInteger(task.timeout_seconds) || task.timeout_seconds < 1 ||
+      task.timeout_seconds > monitorLimits.maxTimeout || task.timeout_seconds >= task.interval_seconds) return null
+  if (form.id) {
+    task.id = form.id
+    task.revision = form.revision
+  }
+  return { action: 'monitorSave', task }
+}

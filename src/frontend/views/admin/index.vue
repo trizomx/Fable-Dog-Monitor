@@ -76,6 +76,7 @@
         <div class="nz-admin-nav-wrap">
           <nav class="nz-admin-nav" aria-label="Admin navigation">
             <button class="nz-nav-tab" :class="{ active: activeTab === 'servers' }" @click="activeTab = 'servers'">{{ trans.servers }}</button>
+            <button class="nz-nav-tab" :aria-pressed="activeTab === 'monitoring'" :class="{ active: activeTab === 'monitoring' }" @click="activeTab = 'monitoring'">{{ monitoringTitle }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'settings' }" @click="activeTab = 'settings'">{{ trans.settings }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'database' }" @click="activeTab = 'database'">{{ trans.dbManagement }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'themeStore' }" @click="activeTab = 'themeStore'">{{ trans.themeStore }}</button>
@@ -194,12 +195,21 @@
             @theme-options-applied="handleThemeOptionsApplied"
             @notify="notifyAdmin"
           />
+          <MonitoringPanel
+            v-if="activeTab === 'monitoring' && !adminSiteLoading"
+            :key="selectedApiIndex"
+            ref="monitoringPanelRef"
+            :trans="trans"
+            :servers="servers"
+            :request="adminApiForSite"
+            @notify="notifyAdmin"
+          />
           <PluginsPanel v-if="activeTab === 'plugins' && !adminSiteLoading"
             :key="selectedApiIndex" :trans="trans" :selected-api-index="selectedApiIndex" @notify="notifyAdmin" />
         </div>
       </main>
 
-      <Footer class="nz-admin-footer" />
+      <AdminVersionFooter :upstream="upstreamVersions" />
 
       <EditServerModal
         :trans="trans"
@@ -218,7 +228,6 @@
         :trans="trans"
         :show="showBatchEditModal"
         :selected-count="selectedServers.length"
-        :settings="settings"
         :is-wss-report-enabled="isWssReportEnabled"
         :saving="batchEditing"
         @save="saveBatchEdit"
@@ -552,13 +561,16 @@ import { useRoute, useRouter } from 'vue-router'
 import '../../styles/admin-nezha.css'
 import { observeAdminDialogs } from './adminDialogScroll.js'
 import TerminalHeader from '../../components/TerminalHeader.vue'
-import Footer from '../../components/Footer.vue'
+import AdminVersionFooter from './components/AdminVersionFooter.vue'
 import HelpTooltip from '../../components/HelpTooltip.vue'
 import AdminLogin from './components/AdminLogin.vue'
 import AdminToastStack from './components/AdminToastStack.vue'
 import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import MonitoringPanel from './components/MonitoringPanel.vue'
+import { monitorLabels } from './monitoring.js'
+import { currentLang } from '../../utils/i18n.js'
 import DatabasePanel from './components/DatabasePanel.vue'
 import ThemeStorePanel from './components/ThemeStorePanel.vue'
 import PluginsPanel from './components/PluginsPanel.vue'
@@ -577,6 +589,7 @@ import {
   buildCustomInstallCommand,
   buildUninstallCommand
 } from '../../utils/install-command.js'
+import { readStableAgentTag, UPSTREAM_AGENT_RELEASE_URL } from '../../../shared/adminVersion.js'
 import { FABLE_AGENT_INSTALL_TARGET, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../../../shared/fableAgentRelease.js'
 import { normalizeLanguagePreference, normalizeNotificationLanguagePreference, t, useTranslation } from '../../utils/i18n'
 import { PING_NODE_FIELDS, validatePingNode } from '../../utils/pingNode.js'
@@ -592,7 +605,6 @@ const route = useRoute()
 const router = useRouter()
 const appConfig = inject('appConfig', {})
 let startupConfigConsumed = false
-const AGENT_RELEASE_URL = 'https://api.github.com/repos/huilang-me/cfsm-agent/releases/latest'
 const AGENT_RELEASE_FAILURE_TTL = 30 * 1000
 
 let cachedAgentReleaseVersion = ''
@@ -606,12 +618,12 @@ const fetchLatestAgentReleaseVersion = async () => {
   if (cachedAgentReleaseFailureAt && Date.now() - cachedAgentReleaseFailureAt < AGENT_RELEASE_FAILURE_TTL) return ''
   if (agentReleasePromise) return agentReleasePromise
 
-  agentReleasePromise = fetch(AGENT_RELEASE_URL, {
+  agentReleasePromise = fetch(UPSTREAM_AGENT_RELEASE_URL, {
     headers: { Accept: 'application/vnd.github+json' }
   }).then(async (res) => {
     if (!res.ok) throw new Error(`GitHub release request failed: ${res.status}`)
     const release = await res.json()
-    const version = normalizeVersion(release?.tag_name)
+    const version = readStableAgentTag(release)
     if (version) {
       cachedAgentReleaseVersion = version
       cachedAgentReleaseFailureAt = 0
@@ -911,9 +923,12 @@ const loginError = ref('')
 const loginLoading = ref(false)
 const adminSiteLoading = ref(false)
 const activeTab = ref('servers')
+const monitoringPanelRef = ref(null)
+const monitoringTitle = computed(() => monitorLabels(currentLang.value).title)
 const activeTabTitle = computed(() => {
   const labels = {
     servers: trans.value.servers,
+    monitoring: monitoringTitle.value,
     settings: trans.value.settings,
     database: trans.value.dbManagement,
     themeStore: trans.value.themeStore,
@@ -926,6 +941,8 @@ const selectedServers = ref([])
 const stats = ref({ total: '-', online: 0, offline: 0, avg_cpu: 0 })
 const groups = ref(['Default'])
 const latestAgentVersion = ref('')
+const upstreamVersions = ref(null)
+let versionCheckSequence = 0
 const adminBrandIcon = computed(() => (isLoggedIn.value && settings.value.favicon) || appConfig.favicon || '/favicon.png')
 const handleBrandIconError = ({ target }) => {
   if (target.getAttribute('src') !== '/favicon.png') target.src = '/favicon.png'
@@ -1384,6 +1401,8 @@ const logout = async () => {
   apiLogout()
   isLoggedIn.value = false
   latestAgentVersion.value = ''
+  upstreamVersions.value = null
+  versionCheckSequence++
   clearTurnstile()
   toastQueue.clear()
   await loadTurnstileConfig()
@@ -1472,14 +1491,32 @@ const getStartupConfigForCurrentSite = () => {
 }
 
 const loadLatestAgentVersion = async () => {
+  const sequence = ++versionCheckSequence
+  const index = selectedApiIndex.value
+  upstreamVersions.value = null
   try {
     const startupConfig = getStartupConfigForCurrentSite()
-    const config = startupConfig || await fetchConfig(selectedApiIndex.value)
-    const configVersion = normalizeVersion(config?.last_agent_version)
-    latestAgentVersion.value = configVersion || await fetchLatestAgentReleaseVersion()
+    const config = startupConfig || await fetchConfig(index)
+    let checks = config?.upstream_version_checks
+    let agentVersion = normalizeVersion(config?.last_agent_version)
+
+    // Older Workers do not report check status. Preserve their agent update
+    // compatibility, but don't verify the footer against an unqualified value.
+    if (!checks) {
+      const directAgent = config && !agentVersion ? await fetchLatestAgentReleaseVersion() : ''
+      if (!agentVersion) agentVersion = directAgent
+      checks = {
+        workers: { status: 'unavailable' },
+        agent: { status: directAgent ? 'fresh' : 'unavailable', version: directAgent }
+      }
+    }
+    if (sequence !== versionCheckSequence || index !== selectedApiIndex.value) return
+    upstreamVersions.value = checks
+    latestAgentVersion.value = agentVersion
   } catch (e) {
+    if (sequence !== versionCheckSequence || index !== selectedApiIndex.value) return
     console.error('[ERROR] Load latest agent version failed:', e)
-    latestAgentVersion.value = await fetchLatestAgentReleaseVersion()
+    upstreamVersions.value = { workers: { status: 'unavailable' }, agent: { status: 'unavailable' } }
   }
 }
 
@@ -1826,7 +1863,8 @@ const refreshServersCache = async () => {
 const refreshServers = async () => {
   await Promise.all([
     loadServers(),
-    loadLatestAgentVersion()
+    loadLatestAgentVersion(),
+    monitoringPanelRef.value?.loadTasks()
   ])
 }
 

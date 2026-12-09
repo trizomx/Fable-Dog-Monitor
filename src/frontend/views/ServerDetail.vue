@@ -337,6 +337,10 @@
               <span v-for="item in visiblePingStats" :key="item.field" :class="item.className">
                 {{ item.label }} <b>{{ item.value !== null ? item.value + 'ms' : 'Timeout' }}</b>
               </span>
+              <span v-for="(item, index) in taskLatency" :key="'task-' + item.id"
+                :style="{ color: TASK_COLORS[index % TASK_COLORS.length] }" data-task-latency>
+                {{ item.name }} <b>{{ item.points.at(-1)?.value == null ? '—' : item.points.at(-1).value + 'ms' }}</b>
+              </span>
             </div>
             <ChartExpandButton :expanded="isChartExpanded('ping')" @toggle="toggleChartExpanded('ping')" />
           </div>
@@ -396,13 +400,15 @@
 </template>
 
 <script setup>
+import { normalizeTaskLatency, supportsTaskLatency } from '../utils/taskLatency.js'
+import { projectConfiguredLegacyLive } from '../../features/monitoring/legacyProjection.js'
 import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TerminalHeader from '../components/TerminalHeader.vue'
 import Footer from '../components/Footer.vue'
 import OsIcon from '../components/OsIcon.vue'
 import LiveConnectionTimeoutModal from '../components/LiveConnectionTimeoutModal.vue'
-import { fetchServerDetail, fetchAllHistory, fetchConfig, formatBytes, createLiveSocket, getFlagRegionCode, isServerOnline, normalizeLiveSocketTimeoutMinutes } from '../utils/api.js'
+import { fetchServerDetail, fetchAllHistory, fetchTaskLatency, fetchConfig, formatBytes, createLiveSocket, getFlagRegionCode, isServerOnline, normalizeLiveSocketTimeoutMinutes } from '../utils/api.js'
 import { isAdminLoggedIn } from '../utils/http'
 import { getTrafficUsageBytes } from '../composables/useServerCardData'
 import { getPublicAssetUrl } from '../utils/config.js'
@@ -773,7 +779,8 @@ const visiblePingFields = computed(() => PING_FIELD_DEFS.filter(item => {
   const value = server.value[item.field]
   return value !== undefined && !isDisabledProbeMetric(value)
 }))
-const hasPingData = computed(() => visiblePingFields.value.length > 0)
+const taskLatency = ref([])
+const hasPingData = computed(() => visiblePingFields.value.length > 0 || taskLatency.value.length > 0)
 const visiblePingStats = computed(() => visiblePingFields.value.map(item => ({
   ...item,
   label: pingLabel(item.field.replace('ping_', '')),
@@ -1358,7 +1365,52 @@ const clearDiskIoChart = () => {
   chart.update('none')
 }
 
+const TASK_COLORS = ['#16a384', '#e87934', '#9176e8', '#2e81d8', '#d75288', '#2b90a8']
+let taskReadGeneration = 0
+let taskLatencyTimer = null
+let taskHistoryDisposed = false
+const applyTaskLatency = () => {
+  const chart = charts.ping
+  if (!chart) return
+  chart.data.datasets.splice(PING_FIELD_DEFS.length)
+  const labels = new Set(chart.data.datasets.map(dataset => dataset.label))
+  for (const [i, item] of taskLatency.value.entries()) {
+    let label = item.name
+    for (let n = 2; labels.has(label); n++) label = `${item.name} (${n})`
+    labels.add(label)
+    const data = item.points.map(point => createChartPoint(point.timestamp, point.value))
+    chart.data.datasets.push(ds(label, TASK_COLORS[i % TASK_COLORS.length], {
+      data, pointRadius: data.filter(point => point.y !== null).length === 1 ? 3 : 0, spanGaps: false
+    }))
+  }
+  syncChartLabels(chart)
+  chart.update('none')
+}
+const refreshTaskLatency = async (hours, clear = false) => {
+  if (taskHistoryDisposed) return
+  const version = ++taskReadGeneration
+  const id = serverId
+  const index = apiIndex.value
+  if (clear) {
+    taskLatency.value = []
+    applyTaskLatency()
+  }
+  const compatible = server.value?.sysConfig?.monitor_latency === true ||
+    (server.value?.sysConfig?.monitor_latency === undefined && index === 0 && supportsTaskLatency(appConfig, hours))
+  if (!compatible) return
+  let data
+  try { data = await fetchTaskLatency(id, hours, index) }
+  catch { return } // Legacy curves remain independently usable.
+  if (version !== taskReadGeneration || id !== serverId || index !== apiIndex.value) return
+  if (data === null) return
+  taskLatency.value = normalizeTaskLatency(data, id, hours)
+  applyTaskLatency()
+  await nextTick()
+  charts.ping?.resize()
+}
+
 const loadAllHistory = async (hours) => {
+  void refreshTaskLatency(hours, true)
   try {
     const allData = await fetchAllHistory(serverId, hours, apiIndex.value)
     lastReportChartUpdateTime = 0
@@ -1759,6 +1811,7 @@ const fetchCurrentStatus = async (incomingData, options = {}) => {
     if (!data) return
 
     if (incomingData) {
+      data = projectConfiguredLegacyLive(data, server.value.disabled_legacy_probes)
       const newServer = { ...server.value }
       const hasValidIncomingDiskIo = markDiskIoDataAvailable(data)
       for (const key of Object.keys(data)) {
@@ -1903,6 +1956,9 @@ const init = async () => {
   await initChartsOnMount()
 
   await loadAllHistory(currentHours.value)
+  if (!taskHistoryDisposed && !taskLatencyTimer) taskLatencyTimer = setInterval(() => {
+    if (!document.hidden) void refreshTaskLatency(currentHours.value)
+  }, 60000)
   replayLatestReportUpdates(initialData)
 
   liveSocket = createLiveSocket(String(serverId), {
@@ -1929,6 +1985,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  taskHistoryDisposed = true
+  taskReadGeneration++
+  if (taskLatencyTimer) clearInterval(taskLatencyTimer)
   document.removeEventListener('visibilitychange', handleVisibility)
   if (liveSocket) liveSocket.close()
   clearLatestReportReplayTimers()

@@ -21,14 +21,15 @@ import (
 )
 
 type Agent struct {
-	cfg                Config
-	cfgMu              sync.RWMutex
-	paths              Paths
-	log                logger
-	version            string
-	offlineHistoryWake chan struct{}
-	offlineLiveReceipt atomic.Int64
-	ctx                context.Context
+	cfg                 Config
+	cfgMu               sync.RWMutex
+	paths               Paths
+	log                 logger
+	version             string
+	offlineHistoryWake  chan struct{}
+	offlineLiveReceipt  atomic.Int64
+	serviceMonitorOwner atomic.Pointer[serviceMonitorScope]
+	ctx                 context.Context
 
 	// 自动建号失败后置位：本次运行不再重试建号，也不再上报（空 id 的上报必然 404）。
 	discoveryFailed atomic.Bool
@@ -260,7 +261,9 @@ func Run(instance, configFile string, debug bool, version string) error {
 		a.probes.IPv4, a.probes.IPv6 = resolvePublicIPs(cfg.PingSource, a.log, cfg.WorkerURL)
 	}
 
+	a.loadServiceMonitorOwnership(cfg)
 	go a.networkWorker(ctx)
+	go a.runServiceMonitors(ctx)
 	if offlineHistorySupported {
 		go a.runOfflineHistory(ctx)
 	}
@@ -828,6 +831,12 @@ func (a *Agent) buildMetrics(cfg Config, cpu string, netNow NetBytes, rxSpeed, t
 	a.mu.RLock()
 	probes := a.probes
 	a.mu.RUnlock()
+	if a.legacyServiceProbesDisabled(cfg) {
+		// Keep the existing wire keys and their established "unset" value.
+		// The monitoring worker never publishes results on this metric lane.
+		cfg.CTNode, cfg.CUNode, cfg.CMNode, cfg.BDNode = "", "", "", ""
+		cfg.Node1, cfg.Node2, cfg.Node3, cfg.Node4 = "", "", "", ""
+	}
 	b := a.basic
 	return Metrics{
 		CPU:          cpu,
@@ -1162,6 +1171,7 @@ func valueOrZero[T ~int64 | ~uint64](value *T) T {
 
 func (a *Agent) networkWorker(ctx context.Context) {
 	var lastIP, lastProbe time.Time
+	var legacyWasDisabled bool
 	var ctHistory, cuHistory, cmHistory, bdHistory, node1History, node2History, node3History, node4History rollingProbeHistory
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -1178,23 +1188,33 @@ func (a *Agent) networkWorker(ctx context.Context) {
 				lastIP = now
 				needUpdate = true
 			}
-			if lastProbe.IsZero() || now.Sub(lastProbe) >= metricsProbeInterval {
-				ctHistory.add(now, probeHistoryKey(cfg.PingMode, cfg.CTNode), measureProbe(cfg.PingMode, cfg.CTNode, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				cuHistory.add(now, probeHistoryKey(cfg.PingMode, cfg.CUNode), measureProbe(cfg.PingMode, cfg.CUNode, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				cmHistory.add(now, probeHistoryKey(cfg.PingMode, cfg.CMNode), measureProbe(cfg.PingMode, cfg.CMNode, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				bdHistory.add(now, probeHistoryKey(cfg.PingMode, cfg.BDNode), measureProbe(cfg.PingMode, cfg.BDNode, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				node1History.add(now, probeHistoryKey(cfg.PingMode, cfg.Node1), measureProbe(cfg.PingMode, cfg.Node1, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				node2History.add(now, probeHistoryKey(cfg.PingMode, cfg.Node2), measureProbe(cfg.PingMode, cfg.Node2, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				node3History.add(now, probeHistoryKey(cfg.PingMode, cfg.Node3), measureProbe(cfg.PingMode, cfg.Node3, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				node4History.add(now, probeHistoryKey(cfg.PingMode, cfg.Node4), measureProbe(cfg.PingMode, cfg.Node4, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
-				snap.CT = ctHistory.snapshot(now)
-				snap.CU = cuHistory.snapshot(now)
-				snap.CM = cmHistory.snapshot(now)
-				snap.BD = bdHistory.snapshot(now)
-				snap.Node1 = node1History.snapshot(now)
-				snap.Node2 = node2History.snapshot(now)
-				snap.Node3 = node3History.snapshot(now)
-				snap.Node4 = node4History.snapshot(now)
+			legacyDisabled := a.legacyServiceProbesDisabled(cfg)
+			legacySlots := []struct {
+				history *rollingProbeHistory
+				target  string
+				result  *ProbeResult
+			}{
+				{&ctHistory, cfg.CTNode, &snap.CT}, {&cuHistory, cfg.CUNode, &snap.CU},
+				{&cmHistory, cfg.CMNode, &snap.CM}, {&bdHistory, cfg.BDNode, &snap.BD},
+				{&node1History, cfg.Node1, &snap.Node1}, {&node2History, cfg.Node2, &snap.Node2},
+				{&node3History, cfg.Node3, &snap.Node3}, {&node4History, cfg.Node4, &snap.Node4},
+			}
+			if legacyDisabled != legacyWasDisabled {
+				for _, slot := range legacySlots {
+					*slot.history = rollingProbeHistory{}
+				}
+				lastProbe = time.Time{}
+				legacyWasDisabled = legacyDisabled
+				needUpdate = true
+			}
+			if !legacyDisabled && (lastProbe.IsZero() || now.Sub(lastProbe) >= metricsProbeInterval) {
+				for _, slot := range legacySlots {
+					if ctx.Err() != nil || a.legacyServiceProbesDisabled(cfg) {
+						break
+					}
+					slot.history.add(now, probeHistoryKey(cfg.PingMode, slot.target), measureProbe(cfg.PingMode, slot.target, cfg.PingSource, metricsProbeSampleCount, defaultMetricsTCPPort, a.log))
+					*slot.result = slot.history.snapshot(now)
+				}
 				lastProbe = now
 				needUpdate = true
 			}
@@ -1205,6 +1225,11 @@ func (a *Agent) networkWorker(ctx context.Context) {
 				}
 				if snap.IPv6 == "" {
 					snap.IPv6 = a.probes.IPv6
+				}
+				if a.legacyServiceProbesDisabled(cfg) {
+					a.probes = ProbeSnapshot{IPv4: snap.IPv4, IPv6: snap.IPv6}
+					a.mu.Unlock()
+					continue
 				}
 				if snap.CT == (ProbeResult{}) {
 					snap.CT = a.probes.CT

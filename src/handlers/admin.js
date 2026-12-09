@@ -1,3 +1,4 @@
+import { monitorAdminActions } from '../features/monitoring/handlers.js';
 import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, clearServersListCache } from '../utils/cache.js';
@@ -771,6 +772,7 @@ async function handleSendTestNotificationAction({ data }) {
 }
 
 const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
+  ...monitorAdminActions,
   passkey_list: handlePasskeyAction,
   passkey_register_options: handlePasskeyAction,
   passkey_register_verify: handlePasskeyAction,

@@ -4,6 +4,7 @@ import mkcert from 'vite-plugin-mkcert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readAdminBuild } from './src/shared/adminVersion.js'
 import { parseCspOrigins, buildBackgroundStyle, injectTitle, injectApiBase, stripCspMeta } from './src/utils/csp.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -67,6 +68,7 @@ function envPlugin() {
 
 export default defineConfig({
   plugins: [vue(), mkcert(), envPlugin()],
+  define: { __FABLE_ADMIN_BUILD__: JSON.stringify(readAdminBuild(process.env)) },
   base: process.env.VITE_BASE || '/',
   resolve: {
     alias: {

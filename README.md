@@ -77,6 +77,8 @@ CF-Server-Monitor 是一个部署在 Cloudflare Workers 上的服务器监控系
 | 主题生态      | 内置主题、Mikus 模式、主题商店、第三方主题反代与预览                                                    |
 | 额度友好      | 按月表轮换、历史查询采样、缓存与限流设计，适配 Cloudflare 免费额度                                          |
 
+服务探测可在后台「监控」配置并选择执行节点，参见[服务监控说明](docs/service-monitoring.md)。
+
 ## 系统架构
 
 ```mermaid

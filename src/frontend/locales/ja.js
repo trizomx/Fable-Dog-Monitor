@@ -1,4 +1,12 @@
 export default {
+  adminVersionPanel: "パネル",
+  adminVersionBuild: "ビルド",
+  adminVersionLocal: "ローカルビルド",
+  adminVersionLatest: "最新バージョン：",
+  adminVersionChecking: "確認中",
+  adminVersionUnverified: "未確認",
+  adminVersionCheckFailed: "最新バージョンを確認できませんでした",
+  adminVersionLastConfirmed: "前回確認：",
   passkeyRateLimited: '試行回数が多すぎます。しばらくしてからもう一度お試しください。',
   passkeyBrowserPrompt: 'ブラウザーの画面で認証を完了してください…',
   passkeyPreparing: 'パスキーを準備中…',

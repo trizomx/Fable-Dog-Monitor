@@ -376,6 +376,7 @@
 </template>
 
 <script setup>
+import { projectConfiguredLegacyLive } from '../../features/monitoring/legacyProjection.js'
 import { ref, computed, inject, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import TerminalHeader from '../components/TerminalHeader.vue'
@@ -873,7 +874,7 @@ const applyServerSample = (serverId, data, sampleTs, displayTs, reportTs = null)
   const currentReportTs = getServerReportTimestamp(existing, null)
   const nextReportTs = normalizeMetricTimestamp(reportTs, currentReportTs || now.value)
   const merged = withDisplayTiming({
-    ...data,
+    ...projectConfiguredLegacyLive(data, existing?.disabled_legacy_probes),
     id: serverId,
     report_timestamp: nextReportTs,
     last_updated: nextReportTs,

@@ -1,0 +1,533 @@
+package cfprobe
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	maxServiceMonitorTasks    = 12
+	maxServiceMonitorParallel = 2
+	maxServiceMonitorPayload  = 32 << 10
+	serviceMonitorProtocol    = 1
+	serviceMonitorLease       = 5 * time.Minute
+	serviceMonitorRefresh     = 4*time.Minute + 45*time.Second
+	serviceMonitorOldRetry    = 30 * time.Minute
+	serviceMonitorReportEvery = time.Minute
+)
+
+var (
+	serviceMonitorUUID           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	serviceMonitorSafeTask       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+	errServiceMonitorUnsupported = errors.New("service monitor unavailable on worker")
+	errServiceMonitorAuth        = errors.New("service monitor credentials rejected")
+)
+
+// Nothing in this lane is added to a normal metric/WSS frame.
+type serviceMonitorTask struct {
+	ID              string `json:"id"`
+	Revision        int    `json:"revision"`
+	Kind            string `json:"kind"`
+	Target          string `json:"target"`
+	IntervalSeconds int    `json:"interval_seconds"`
+	TimeoutSeconds  int    `json:"timeout_seconds"`
+}
+
+type serviceMonitorPlan struct {
+	Schema       int                  `json:"schema"`
+	LeaseSeconds int                  `json:"lease_seconds"`
+	Tasks        []serviceMonitorTask `json:"tasks"`
+}
+
+type serviceMonitorResultKey struct {
+	ID        string `json:"id"`
+	Revision  int    `json:"revision"`
+	CheckedAt int64  `json:"checked_at"`
+}
+
+type serviceMonitorResult struct {
+	serviceMonitorResultKey
+	OK      bool   `json:"ok"`
+	Latency *int64 `json:"latency_ms"`
+	Code    string `json:"code"`
+}
+
+type serviceMonitorBatch struct {
+	Schema  int                    `json:"schema"`
+	Results []serviceMonitorResult `json:"results"`
+}
+
+type serviceMonitorReceipt struct {
+	Schema   int                       `json:"schema"`
+	Accepted []serviceMonitorResultKey `json:"accepted"`
+	Rejected []serviceMonitorResultKey `json:"rejected"`
+}
+
+type serviceMonitorScope struct {
+	Endpoint string
+	Node     string
+}
+
+type serviceMonitorSession struct {
+	Scope     serviceMonitorScope
+	Secret    string
+	UserAgent string
+}
+
+func serviceMonitorSessionFor(cfg Config) serviceMonitorSession {
+	var s serviceMonitorSession
+	if !serviceMonitorUUID.MatchString(cfg.ServerID) || strings.TrimSpace(cfg.Secret) == "" {
+		return s
+	}
+	u, err := url.Parse(cfg.WorkerURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" ||
+		u.ForceQuery || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(cfg.WorkerURL, "#?") {
+		return s
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	if !strings.HasSuffix(u.Path, "/update") {
+		return s
+	}
+	u.Path += "/monitors"
+	u.RawPath = ""
+	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	s.Scope = serviceMonitorScope{Endpoint: u.String(), Node: cfg.ServerID}
+	s.Secret = cfg.Secret
+	s.UserAgent = firstNonEmpty(cfg.UA, defaultUserAgent)
+	return s
+}
+
+func serviceMonitorScopeDigest(scope serviceMonitorScope) string {
+	sum := sha256.Sum256([]byte(scope.Endpoint + "\x00" + scope.Node))
+	return hex.EncodeToString(sum[:])
+}
+
+func (a *Agent) serviceMonitorOwnershipFile() string {
+	if a.paths.ConfigDir == "" {
+		return ""
+	}
+	return filepath.Join(a.paths.ConfigDir, "service-monitors-v1.owner")
+}
+
+func (a *Agent) loadServiceMonitorOwnership(cfg Config) {
+	scope := serviceMonitorSessionFor(cfg).Scope
+	path := a.serviceMonitorOwnershipFile()
+	if path == "" || scope.Endpoint == "" {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, 66))
+	if err == nil && string(body) == serviceMonitorScopeDigest(scope)+"\n" {
+		a.serviceMonitorOwner.Store(&scope)
+	}
+}
+
+func (a *Agent) markServiceMonitorOwnership(scope serviceMonitorScope) {
+	old := a.serviceMonitorOwner.Load()
+	if old != nil && *old == scope {
+		return
+	}
+	a.serviceMonitorOwner.Store(&scope)
+	path := a.serviceMonitorOwnershipFile()
+	if path == "" {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".service-monitors-owner-")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	// CreateTemp uses mode 0600; the file stores only a scope digest, not a
+	// credential nor the plan. Persisting it prevents falling back on restart
+	// while a previously capable Worker is temporarily unavailable.
+	_, writeErr := io.WriteString(tmp, serviceMonitorScopeDigest(scope)+"\n")
+	closeErr := tmp.Close()
+	if writeErr == nil && closeErr == nil {
+		_ = os.Rename(tmp.Name(), path)
+	}
+}
+
+func (a *Agent) legacyServiceProbesDisabled(cfg Config) bool {
+	owner := a.serviceMonitorOwner.Load()
+	return owner != nil && *owner == serviceMonitorSessionFor(cfg).Scope
+}
+
+type serviceMonitorClient struct{ http *http.Client }
+
+func realServiceMonitorClient() serviceMonitorClient {
+	return serviceMonitorClient{http: &http.Client{
+		Transport: &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, IdleConnTimeout: time.Minute},
+		Timeout:   8 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}
+}
+
+func (c serviceMonitorClient) request(ctx context.Context, method string, session serviceMonitorSession, body []byte, response any) error {
+	if session.Scope.Endpoint == "" {
+		return errServiceMonitorAuth
+	}
+	req, err := http.NewRequestWithContext(ctx, method, session.Scope.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+session.Secret)
+	req.Header.Set("X-Server-ID", session.Scope.Node)
+	req.Header.Set("User-Agent", session.UserAgent)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		// Never surface response contents, destination URLs or credentials.
+		return errors.New("service monitor request failed")
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		return errServiceMonitorUnsupported
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusGone:
+		return errServiceMonitorAuth
+	case http.StatusOK:
+	default:
+		return errors.New("service monitor HTTP request failed")
+	}
+	media, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if media == "text/html" {
+		return errServiceMonitorUnsupported // Older Worker SPA fallback.
+	}
+	if media != "application/json" {
+		return errors.New("service monitor response is not JSON")
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxServiceMonitorPayload+1))
+	if err != nil || len(b) > maxServiceMonitorPayload || json.Unmarshal(b, response) != nil {
+		return errors.New("invalid service monitor response")
+	}
+	return nil
+}
+
+func (c serviceMonitorClient) load(ctx context.Context, session serviceMonitorSession) (serviceMonitorPlan, error) {
+	var plan serviceMonitorPlan
+	if err := c.request(ctx, http.MethodGet, session, nil, &plan); err != nil {
+		return serviceMonitorPlan{}, err
+	}
+	if !validServiceMonitorPlan(plan) {
+		return serviceMonitorPlan{}, errors.New("invalid service monitor plan")
+	}
+	return plan, nil
+}
+
+func (c serviceMonitorClient) send(ctx context.Context, session serviceMonitorSession, results []serviceMonitorResult) (serviceMonitorReceipt, error) {
+	var receipt serviceMonitorReceipt
+	if len(results) == 0 || len(results) > maxServiceMonitorTasks {
+		return receipt, errors.New("invalid service monitor batch size")
+	}
+	body, err := json.Marshal(serviceMonitorBatch{Schema: serviceMonitorProtocol, Results: results})
+	if err != nil {
+		return receipt, err
+	}
+	if err := c.request(ctx, http.MethodPost, session, body, &receipt); err != nil {
+		return serviceMonitorReceipt{}, err
+	}
+	if receipt.Schema != serviceMonitorProtocol || len(receipt.Accepted)+len(receipt.Rejected) > maxServiceMonitorTasks {
+		return serviceMonitorReceipt{}, errors.New("invalid service monitor receipt")
+	}
+	return receipt, nil
+}
+
+func validServiceMonitorPlan(p serviceMonitorPlan) bool {
+	if p.Schema != serviceMonitorProtocol || p.LeaseSeconds < 0 || p.LeaseSeconds > int(serviceMonitorLease/time.Second) ||
+		p.Tasks == nil || len(p.Tasks) > maxServiceMonitorTasks {
+		return false
+	}
+	seen := make(map[string]bool, len(p.Tasks))
+	for _, task := range p.Tasks {
+		if !serviceMonitorSafeTask.MatchString(task.ID) || task.Revision < 1 || seen[task.ID] ||
+			(task.Kind != "http" && task.Kind != "tcp" && task.Kind != "icmp") || len(task.Target) < 1 || len(task.Target) > 512 ||
+			task.IntervalSeconds < 60 || task.IntervalSeconds > 86400 || task.TimeoutSeconds < 1 || task.TimeoutSeconds > 10 {
+			return false
+		}
+		seen[task.ID] = true
+	}
+	return true
+}
+
+type serviceMonitorSlot struct {
+	task   serviceMonitorTask
+	next   time.Time
+	runID  uint64
+	cancel context.CancelFunc
+}
+
+type serviceMonitorCompletion struct {
+	runID  uint64
+	result serviceMonitorResult
+}
+
+type serviceMonitorQueue struct {
+	slots  map[string]*serviceMonitorSlot
+	result map[string]serviceMonitorResult
+	lease  time.Time
+	serial uint64
+	active int
+}
+
+func newServiceMonitorQueue() *serviceMonitorQueue {
+	return &serviceMonitorQueue{
+		slots:  make(map[string]*serviceMonitorSlot),
+		result: make(map[string]serviceMonitorResult),
+	}
+}
+
+func (q *serviceMonitorQueue) remove(id string, slot *serviceMonitorSlot) {
+	if slot.cancel != nil {
+		slot.cancel()
+	}
+	delete(q.slots, id)
+	delete(q.result, id)
+	// Keep the concurrency slot occupied until the actual goroutine returns.
+}
+
+func (q *serviceMonitorQueue) clear() {
+	for id, slot := range q.slots {
+		q.remove(id, slot)
+	}
+	q.lease = time.Time{}
+}
+
+func (q *serviceMonitorQueue) expire(now time.Time) {
+	if !q.lease.IsZero() && !now.Before(q.lease) {
+		q.clear()
+	}
+}
+
+func (q *serviceMonitorQueue) replace(now time.Time, p serviceMonitorPlan) time.Duration {
+	lease := serviceMonitorLease
+	if p.LeaseSeconds > 0 {
+		lease = time.Duration(p.LeaseSeconds) * time.Second
+	}
+	q.expire(now)
+	q.lease = now.Add(lease)
+	want := make(map[string]serviceMonitorTask, len(p.Tasks))
+	for _, task := range p.Tasks {
+		want[task.ID] = task
+	}
+	for id, slot := range q.slots {
+		if task, exists := want[id]; !exists || task != slot.task {
+			q.remove(id, slot)
+		}
+	}
+	for id, task := range want {
+		if q.slots[id] == nil {
+			q.slots[id] = &serviceMonitorSlot{task: task, next: now}
+		}
+	}
+	// Refresh a little ahead of expiry (don't otherwise drift past a 300s lease).
+	if lease <= 30*time.Second {
+		return max(time.Second, lease/2)
+	}
+	return min(serviceMonitorRefresh, lease-15*time.Second)
+}
+
+func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe serviceMonitorProbeDeps, clock *calibratedClock, completions chan<- serviceMonitorCompletion) {
+	q.expire(now)
+	if q.active >= maxServiceMonitorParallel || !now.Before(q.lease) {
+		return
+	}
+	ready := make([]*serviceMonitorSlot, 0, len(q.slots))
+	for _, slot := range q.slots {
+		if slot.cancel == nil && !now.Before(slot.next) {
+			ready = append(ready, slot)
+		}
+	}
+	sort.Slice(ready, func(i, j int) bool {
+		if ready[i].next.Equal(ready[j].next) {
+			return ready[i].task.ID < ready[j].task.ID
+		}
+		return ready[i].next.Before(ready[j].next)
+	})
+	for _, slot := range ready {
+		if q.active >= maxServiceMonitorParallel {
+			break
+		}
+		q.active++
+		q.serial++
+		task, runID := slot.task, q.serial
+		workCtx, cancel := context.WithDeadline(ctx, q.lease)
+		slot.cancel, slot.runID = cancel, runID
+		slot.next = now.Add(time.Duration(task.IntervalSeconds) * time.Second)
+		go func() {
+			duration, code := probe.run(workCtx, task)
+			finished := time.Now()
+			at, _ := clock.timestamp(finished)
+			result := serviceMonitorResult{
+				serviceMonitorResultKey: serviceMonitorResultKey{ID: task.ID, Revision: task.Revision, CheckedAt: at},
+				OK:                      code == "ok", Code: code,
+			}
+			if result.OK {
+				latency := max(int64(0), duration.Milliseconds())
+				result.Latency = &latency
+			}
+			select {
+			case completions <- serviceMonitorCompletion{runID: runID, result: result}:
+			case <-ctx.Done():
+			}
+		}()
+	}
+}
+
+func (q *serviceMonitorQueue) complete(c serviceMonitorCompletion) {
+	q.active--
+	slot := q.slots[c.result.ID]
+	if slot == nil || slot.runID != c.runID {
+		return // Revoked/replaced task or a different Worker/node session.
+	}
+	slot.cancel()
+	slot.cancel = nil
+	if old, exists := q.result[c.result.ID]; !exists || c.result.CheckedAt > old.CheckedAt {
+		q.result[c.result.ID] = c.result
+	}
+}
+
+func (q *serviceMonitorQueue) batch() []serviceMonitorResult {
+	results := make([]serviceMonitorResult, 0, len(q.result))
+	for _, sample := range q.result {
+		results = append(results, sample)
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
+	return results
+}
+
+func (q *serviceMonitorQueue) acknowledge(batch []serviceMonitorResult, receipt serviceMonitorReceipt) {
+	sent := make(map[serviceMonitorResultKey]bool, len(batch))
+	for _, sample := range batch {
+		sent[sample.serviceMonitorResultKey] = true
+	}
+	for _, entries := range [][]serviceMonitorResultKey{receipt.Accepted, receipt.Rejected} {
+		for _, key := range entries {
+			if cur, exists := q.result[key.ID]; exists && sent[key] && cur.serviceMonitorResultKey == key {
+				delete(q.result, key.ID)
+			}
+		}
+	}
+}
+
+func (a *Agent) runServiceMonitors(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	a.runServiceMonitorsWith(ctx, realServiceMonitorClient(), realServiceMonitorProbe(), ticker.C, func() time.Duration {
+		return time.Second + time.Duration(rand.IntN(7))*time.Second
+	})
+}
+
+func serviceMonitorNextBackoff(current time.Duration) time.Duration {
+	return min(serviceMonitorLease, max(serviceMonitorReportEvery, current*2))
+}
+
+func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonitorClient, probe serviceMonitorProbeDeps, ticks <-chan time.Time, jitter func() time.Duration) {
+	q := newServiceMonitorQueue()
+	defer q.clear()
+	var session serviceMonitorSession
+	var nextLoad, nextSend time.Time
+	var loadBackoff, sendBackoff time.Duration
+	completed := make(chan serviceMonitorCompletion, maxServiceMonitorParallel)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case done := <-completed:
+			q.expire(time.Now())
+			q.complete(done)
+		case _, open := <-ticks:
+			if !open {
+				return
+			}
+			now := time.Now()
+			current := serviceMonitorSessionFor(a.configSnapshot())
+			if current.Scope != session.Scope || current.Secret != session.Secret {
+				q.clear()
+				loadBackoff, sendBackoff = 0, 0
+				nextLoad = now.Add(jitter())
+			}
+			session = current
+			if session.Scope.Endpoint == "" {
+				continue
+			}
+			q.expire(now)
+			if !now.Before(nextLoad) {
+				p, err := client.load(ctx, session)
+				now = time.Now()
+				switch {
+				case err == nil:
+					// No probes or reports survive an endpoint/identity/config
+					// change while loading the plan; an empty valid plan still
+					// proves the Worker has assumed ownership.
+					latest := serviceMonitorSessionFor(a.configSnapshot())
+					if latest.Scope != session.Scope || latest.Secret != session.Secret {
+						q.clear()
+						continue
+					}
+					a.markServiceMonitorOwnership(session.Scope)
+					loadBackoff = 0
+					nextLoad = now.Add(q.replace(now, p))
+				case errors.Is(err, errServiceMonitorUnsupported):
+					q.clear()
+					nextLoad = now.Add(serviceMonitorOldRetry)
+				case errors.Is(err, errServiceMonitorAuth):
+					q.clear()
+					nextLoad = now.Add(serviceMonitorLease)
+				default:
+					q.expire(now)
+					loadBackoff = serviceMonitorNextBackoff(loadBackoff)
+					nextLoad = now.Add(loadBackoff)
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			q.start(ctx, now, probe, &a.clock, completed)
+			if len(q.result) > 0 && !now.Before(nextSend) {
+				nextSend = now.Add(serviceMonitorReportEvery)
+				batch := q.batch()
+				receipt, err := client.send(ctx, session, batch)
+				switch {
+				case err == nil:
+					sendBackoff = 0
+					q.acknowledge(batch, receipt)
+				case errors.Is(err, errServiceMonitorUnsupported):
+					q.clear()
+					nextLoad = time.Now().Add(serviceMonitorOldRetry)
+				case errors.Is(err, errServiceMonitorAuth):
+					q.clear()
+					nextLoad = time.Now().Add(serviceMonitorLease)
+				default:
+					// A 5xx, 429, timeout or malformed response confirms no
+					// write; preserve only the newest result of each task.
+					sendBackoff = serviceMonitorNextBackoff(max(sendBackoff, serviceMonitorReportEvery))
+					nextSend = now.Add(sendBackoff)
+				}
+			}
+		}
+	}
+}

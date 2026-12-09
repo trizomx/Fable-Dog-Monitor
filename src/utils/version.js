@@ -1,72 +1,53 @@
+import { readStableAgentTag, UPSTREAM_AGENT_RELEASE_URL } from '../shared/adminVersion.js';
+
 const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/huilang-me/CF-Server-Monitor/refs/heads/main/version.json';
-const AGENT_RELEASE_URL = 'https://api.github.com/repos/huilang-me/cfsm-agent/releases/latest';
 const REMOTE_VERSION_TTL = 10 * 60 * 1000;
 const REMOTE_VERSION_FAILURE_TTL = 30 * 1000;
 const REMOTE_VERSION_FETCH_TIMEOUT_MS = 2000;
 
-let cachedRemoteVersion = null;
-let cachedRemoteVersionAt = 0;
-let cachedRemoteVersionFailureAt = 0;
-let remoteVersionPromise = null;
+const blankCheck = () => ({ version: '', attemptedAt: null, checkedAt: null, failed: false, pending: null });
+const worker = blankCheck();
+const agent = blankCheck();
 
-export async function getRemoteVersion() {
-  const now = Date.now();
-  if (cachedRemoteVersion && now - cachedRemoteVersionAt < REMOTE_VERSION_TTL) {
-    return cachedRemoteVersion;
-  }
-  if (cachedRemoteVersionFailureAt && now - cachedRemoteVersionFailureAt < REMOTE_VERSION_FAILURE_TTL) {
-    return cachedRemoteVersion;
-  }
-  if (remoteVersionPromise) {
-    return remoteVersionPromise;
-  }
-
-  remoteVersionPromise = fetchRemoteVersion(now).finally(() => {
-    remoteVersionPromise = null;
-  });
-
-  return remoteVersionPromise;
+function refresh(check, url, headers, parse) {
+  if (check.pending) return check.pending;
+  const ttl = check.failed ? REMOTE_VERSION_FAILURE_TTL : REMOTE_VERSION_TTL;
+  if (check.attemptedAt !== null && Date.now() - check.attemptedAt < ttl) return;
+  check.pending = (async () => {
+    try {
+      const response = await fetchWithTimeout(url, { headers });
+      const version = response.ok ? parse(await response.json()) : '';
+      if (!version) throw new Error('Version not present');
+      check.version = version;
+      check.checkedAt = Date.now();
+      check.failed = false;
+    } catch (_) {
+      // Preserve the last confirmed value but never label it as a fresh check.
+      check.failed = true;
+    } finally {
+      check.attemptedAt = Date.now();
+      check.pending = null;
+    }
+  })();
+  return check.pending;
 }
 
-async function fetchRemoteVersion(now) {
-  try {
-    const [versionRes, releaseRes] = await Promise.allSettled([
-      fetchWithTimeout(REMOTE_VERSION_URL, { headers: { Accept: 'application/json' } }),
-      fetchWithTimeout(AGENT_RELEASE_URL, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CF-Server-Monitor' } })
-    ]);
+export async function getRemoteVersion() {
+  await Promise.all([
+    refresh(worker, REMOTE_VERSION_URL, { Accept: 'application/json' }, data => typeof data?.workers === 'string' ? data.workers.trim() : ''),
+    refresh(agent, UPSTREAM_AGENT_RELEASE_URL, { Accept: 'application/vnd.github+json', 'User-Agent': 'CF-Server-Monitor' }, readStableAgentTag)
+  ]);
+  if (!worker.version && !agent.version) return null;
+  return { workers: worker.version, agent: agent.version };
+}
 
-    let workers;
-    let agent;
-
-    if (versionRes.status === 'fulfilled' && versionRes.value.ok) {
-      const data = await versionRes.value.json();
-      workers = typeof data.workers === 'string' ? data.workers : '';
-    }
-
-    if (releaseRes.status === 'fulfilled' && releaseRes.value.ok) {
-      const release = await releaseRes.value.json();
-      const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
-      if (tag) {
-        agent = tag;
-      }
-    }
-
-    if (workers === undefined && agent === undefined) {
-      cachedRemoteVersionFailureAt = Date.now();
-      return cachedRemoteVersion;
-    }
-
-    cachedRemoteVersion = {
-      workers: workers !== undefined ? workers : (cachedRemoteVersion?.workers || ''),
-      agent: agent !== undefined ? agent : (cachedRemoteVersion?.agent || '')
-    };
-    cachedRemoteVersionAt = now;
-    cachedRemoteVersionFailureAt = 0;
-    return cachedRemoteVersion;
-  } catch (_) {
-    cachedRemoteVersionFailureAt = Date.now();
-    return cachedRemoteVersion;
-  }
+export function getUpstreamVersionChecks() {
+  const summarize = ({ version, checkedAt, failed }) => ({
+    version: version || null,
+    status: !version ? 'unavailable' : failed ? 'stale' : 'fresh',
+    last_success_at: checkedAt === null ? null : new Date(checkedAt).toISOString()
+  });
+  return { workers: summarize(worker), agent: summarize(agent) };
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = REMOTE_VERSION_FETCH_TIMEOUT_MS) {

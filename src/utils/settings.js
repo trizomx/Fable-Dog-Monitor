@@ -745,7 +745,10 @@ async function ensurePersistedJwtSecret(db, result, siteOptions) {
 }
 
 export async function loadSiteSettings(db, options = {}) {
-  const forceRefresh = options === true || Boolean(options && options.forceRefresh);
+  const requireFresh = options?.requireFresh === true;
+  const forceRefresh = requireFresh || options === true || Boolean(options && options.forceRefresh);
+  // New public monitoring endpoints cannot inherit defaults or stale public state after a failed policy read.
+  if (requireFresh && typeof db.withSession === 'function') db = db.withSession('first-primary');
   const now = Date.now();
   if (!forceRefresh && cachedSiteSettings && now < siteSettingsCacheExpiry) {
     debug('Settings缓存命中');
@@ -762,6 +765,9 @@ export async function loadSiteSettings(db, options = {}) {
     ).first();
     if (siteRow) {
       const parsed = tryParseJSON(siteRow.value);
+      if (requireFresh && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))) {
+        throw new Error('Invalid site settings');
+      }
       if (parsed) {
         siteOptions = parsed;
       }
@@ -797,6 +803,7 @@ export async function loadSiteSettings(db, options = {}) {
     result.ua = sanitizeUserAgent(result.ua);
     result.app_password = normalizeAppPassword(result.app_password);
   } catch (e) {
+    if (requireFresh) throw e;
     console.error('加载站点设置失败:', e);
     if (cachedSiteSettings) {
       // 保留上次配置，避免 D1 抖动把通知等设置重置为默认值。

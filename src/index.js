@@ -1,7 +1,10 @@
+import { pruneMonitorHistory } from './features/monitoring/store.js';
+import { handleMonitorAgent, handleMonitorLatency, MONITOR_LATENCY_PATH } from './features/monitoring/handlers.js';
+import { MONITOR_AGENT_PATH } from './features/monitoring/protocol.js';
 import { fableAgentBootstrapResponse } from './handlers/fableAgentBootstrap.js';
 import { FABLE_AGENT_BOOTSTRAP_PATH } from './shared/fableAgentRelease.js';
 import { handleOfflineHistory } from './handlers/offlineHistory.js';
-import { initDatabase, pruneHistory, getMetricsHistory, clearHistory } from './database/schema.js';
+import { initDatabase, pruneHistory, getMetricsHistory, getLatestMetrics, clearHistory } from './database/schema.js';
 import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
 import { getPublicSiteNotices } from './plugins/store/index.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
@@ -13,12 +16,14 @@ import { handleServerAPI, handleServersAPI } from './handlers/dashboard.js';
 import { handleTheme } from './handlers/theme.js';
 import { isValidThemeOptions, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
 import { omitNullLossProbeFields } from './handlers/dashboard.js';
+import { configuredOffSlots, disabledLegacySlots, projectLegacyHistory } from './features/monitoring/legacyProjection.js';
+import { getWorkerLatestReportUpdates } from './utils/latestReportCache.js';
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from './middleware/auth.js';
 import { getServerDetail, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration } from './utils/cache.js';
 import { AppError, createSuccessResponse, createUnauthorizedResponse, createBadRequestResponse, createNotFoundResponse, createErrorResponse } from './utils/errors.js';
 import { verifyTurnstileToken } from './utils/common.js';
 import { getCorsAllowedOrigins, createOptionsResponse, applyCors } from './utils/cors.js';
-import { getRemoteVersion } from './utils/version.js';
+import { getRemoteVersion, getUpstreamVersionChecks } from './utils/version.js';
 import {
   HISTORY_ALL_QUERY_COLUMNS
 } from './utils/historyFields.js';
@@ -132,6 +137,10 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
   const server = await getServerDetail(env.DB, id, canViewPrivate);
   if (!server) return createNotFoundResponse();
   
+  const explicitOff = configuredOffSlots(server, sys);
+  const disabledSlots = explicitOff.length === 8 ? explicitOff : disabledLegacySlots(
+    server, sys, await getLatestMetrics(env.DB, id, server), getWorkerLatestReportUpdates([id])
+  );
   const clampedHours = hours;
   const cacheDuration = getCacheDuration(clampedHours);
   const longHistoryPoints = clampedHours > 1
@@ -144,7 +153,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     const cachedData = Array.isArray(cached.data)
       ? cached.data.map(omitNullLossProbeFields)
       : cached.data;
-    return createSuccessResponse(cachedData, { ...responseHeaders, 'X-Cache': 'HIT' });
+    return createSuccessResponse(projectLegacyHistory(cachedData, disabledSlots), { ...responseHeaders, 'X-Cache': 'HIT' });
   }
   
   let data;
@@ -185,7 +194,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     : data;
   setMetricsHistoryCache(id, clampedHours, columns, sanitizedData, longHistoryPoints);
   
-  return createSuccessResponse(sanitizedData, { ...responseHeaders, 'X-Cache': 'MISS' });
+  return createSuccessResponse(projectLegacyHistory(sanitizedData, disabledSlots), { ...responseHeaders, 'X-Cache': 'MISS' });
 }
 
 export default {
@@ -207,6 +216,8 @@ export default {
     if (method === 'OPTIONS') {
       return createOptionsResponse(request, corsAllowedOrigins);
     }
+
+    if (path === MONITOR_AGENT_PATH) return handleMonitorAgent(request, env);
 
     if (method === 'GET' && path === '/admin/') {
       const target = new URL(request.url);
@@ -246,11 +257,27 @@ export default {
       return false;
     };
 
+    const isMonitorLatency = path === MONITOR_LATENCY_PATH;
+    if (path === '/api/monitors' || path === '/api/monitor/history') {
+      return applyCors(createNotFoundResponse(), request, corsAllowedOrigins);
+    }
+    if (isMonitorLatency && method !== 'GET') {
+      return applyCors(Response.json({ error: 'Method not allowed', code: 405 }, { status: 405, headers: { Allow: 'GET' } }), request, corsAllowedOrigins);
+    }
+
     let setTurnstileVerified = false;
     let sys = null;
 
     if (isApiRequest && !isTurnstileBypassed(path)) {
-      sys = await loadSiteSettings(env.DB);
+      if (isMonitorLatency) {
+        try {
+          sys = await loadSiteSettings(env.DB, { requireFresh: true });
+        } catch {
+          return applyCors(Response.json({ error: 'monitorUnavailable', code: 503 }, {
+            status: 503, headers: { 'Cache-Control': 'private, no-store' }
+          }), request, corsAllowedOrigins);
+        }
+      } else sys = await loadSiteSettings(env.DB);
       const turnstileEnabled = sys.turnstile_enabled === 'true';
       const turnstileSecretKey = sys.turnstile_secret_key || '';
       
@@ -285,6 +312,8 @@ export default {
       sys = await loadSettings(env.DB);
       return sys;
     }
+
+    if (isMonitorLatency) return applyCors(await handleMonitorLatency(request, env, sys), request, corsAllowedOrigins);
 
     const routes = [
       { method: 'POST', path: '/update/history', handler: () => handleOfflineHistory(request, env) },
@@ -327,10 +356,12 @@ export default {
           version: CURRENT_VERSION,
           ...(isLoggedIn ? {
             last_workers_version: remoteVersion?.workers || null,
-            last_agent_version: remoteVersion?.agent || null
+            last_agent_version: remoteVersion?.agent || null,
+            upstream_version_checks: getUpstreamVersionChecks()
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
+          features: { monitor_latency: true },
           plugins: {
             advanced_history: await getAdvancedHistoryCapabilities(env.DB),
             site_notices: ((sys.is_public === 'true' || isLoggedIn) && (!turnstileEnabled || verified)
@@ -496,6 +527,11 @@ export default {
       await checkOfflineNodes(env.DB, { siteSettings });
       await checkResourceAlerts(env, { siteSettings });
     } else if (cron === '0 * * * *') {
+      try {
+        await pruneMonitorHistory(env.DB, now.getTime());
+      } catch {
+        console.warn('[Monitoring] history cleanup unavailable');
+      }
       if (hour === 0) {
         try {
           await pruneHistory(env.DB, now.getTime());

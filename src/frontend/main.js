@@ -158,6 +158,7 @@ async function fetchConfig() {
       version,
       last_workers_version: lastWorkersVersion,
       last_agent_version: lastAgentVersion,
+      upstream_version_checks: data.upstream_version_checks || null,
       verified,
       is_public: isPublic,
       authorization,

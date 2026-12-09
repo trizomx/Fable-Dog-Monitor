@@ -1,4 +1,12 @@
 export default {
+  adminVersionPanel: "Panel",
+  adminVersionBuild: "Build",
+  adminVersionLocal: "Local build",
+  adminVersionLatest: "Latest version:",
+  adminVersionChecking: "Checking",
+  adminVersionUnverified: "Unverified",
+  adminVersionCheckFailed: "Could not verify the latest version",
+  adminVersionLastConfirmed: "Last verified:",
   passkeyRateLimited: 'Too many attempts. Please wait and try again.',
   passkeyBrowserPrompt: 'Waiting for browser interaction…',
   passkeyPreparing: 'Preparing passkey…',

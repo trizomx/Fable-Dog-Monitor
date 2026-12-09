@@ -38,10 +38,12 @@ import {
 	buildMonitorSeries,
 	type MonitorChartPoint,
 } from "@/features/network-monitor/monitor-series";
+import { appendTaskLatency } from "@/features/network-monitor/task-latency";
 import { useActiveIndicator } from "@/hooks/use-active-indicator";
 import { historyAccess } from "@/lib/history-access";
 import {
 	historyQuery,
+	taskLatencyQuery,
 	monitorOrigin,
 	type SiteConfig,
 	type MonitorRow,
@@ -143,9 +145,21 @@ export function NetworkChart({
 				? previous
 				: undefined,
 	});
+	const taskHistory = useQuery({
+		...taskLatencyQuery(server_id, period, access.scope),
+		enabled: show && config.features?.monitor_latency === true,
+	});
 	const monitors = useMemo(
-		() => toMonitors(rows ?? [], config, server_id, name),
-		[rows, config, name, server_id],
+		() =>
+			appendTaskLatency(
+				toMonitors(rows ?? [], config, server_id, name),
+				config.features?.monitor_latency === true
+					? taskHistory.data
+					: undefined,
+				server_id,
+				name,
+			),
+		[rows, config, name, server_id, taskHistory.data],
 	);
 	const { chartData, formattedData, chartDataKey } = useMemo(
 		() => buildMonitorSeries(monitors),
@@ -175,9 +189,14 @@ export function NetworkChart({
 		</button>
 	);
 
-	if (isPending) return <NetworkChartLoading />;
+	if (
+		monitors.length === 0 &&
+		(isPending ||
+			(config.features?.monitor_latency === true && taskHistory.isLoading))
+	)
+		return <NetworkChartLoading />;
 
-	if (hasError && !hasCachedData) {
+	if (hasError && !hasCachedData && monitors.length === 0) {
 		return (
 			<div
 				role="alert"
@@ -311,6 +330,11 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 			),
 		[selectedCharts, chartDataKey, chartData],
 	);
+	const singleWithLoss =
+		activeCharts.length === 1 &&
+		chartData[activeCharts[0]].some(
+			(point) => typeof point.packet_loss === "number",
+		);
 	const [isPeakEnabled, setIsPeakEnabled] = React.useState(forcePeakCutEnabled);
 
 	// Function to clear all selected charts
@@ -420,16 +444,19 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		// If exactly one chart is selected, show delay line and packet loss area
 		if (activeCharts.length === 1) {
 			const chart = activeCharts[0];
+			if (singleWithLoss)
+				elements.push(
+					<Area
+						key="packet-loss-area"
+						isAnimationActive={false}
+						dataKey="packet_loss"
+						stroke="none"
+						fill="hsl(45, 100%, 60%)"
+						fillOpacity={0.3}
+						yAxisId="packet-loss"
+					/>,
+				);
 			elements.push(
-				<Area
-					key="packet-loss-area"
-					isAnimationActive={false}
-					dataKey="packet_loss"
-					stroke="none"
-					fill="hsl(45, 100%, 60%)"
-					fillOpacity={0.3}
-					yAxisId="packet-loss"
-				/>,
 				<Line
 					key="delay-line"
 					isAnimationActive={false}
@@ -480,7 +507,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		}
 
 		return elements;
-	}, [activeCharts, chartDataKey, getColorByIndex]);
+	}, [activeCharts, chartDataKey, getColorByIndex, singleWithLoss]);
 
 	const processedData = useMemo(() => {
 		// Special handling for single chart selection
@@ -767,7 +794,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									minTickGap={20}
 									tickFormatter={(value) => `${value}ms`}
 								/>
-								{activeCharts.length === 1 && (
+								{singleWithLoss && (
 									<YAxis
 										yAxisId="packet-loss"
 										orientation="right"

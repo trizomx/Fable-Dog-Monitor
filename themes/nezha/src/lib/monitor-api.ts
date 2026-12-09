@@ -15,6 +15,7 @@ export const verificationExpired = "monitor:verification-expired";
 
 export const accessExpired = "monitor:access-expired";
 export type SiteConfig = {
+	features?: { monitor_latency?: boolean };
 	/** Local identity generation; never sent to the Worker. */
 	historySession?: number;
 	plugins?: {
@@ -225,4 +226,41 @@ export function liveUrl(id: string | null) {
 	if (monitorOrigin !== window.location.origin && token)
 		url.searchParams.set("token", token);
 	return url;
+}
+
+export type TaskLatencyResponse = {
+	id: string;
+	hours: number;
+	bucket_seconds: number;
+	series: {
+		task_id: string;
+		name: string;
+		points: { bucket_start: number; avg_latency_ms: number | null }[];
+	}[];
+};
+
+export function taskLatencyQuery(
+	id: string,
+	period: "1d" | "7d" | "30d",
+	scope: string,
+) {
+	const hours = { "1d": "24", "7d": "168", "30d": "720" }[period];
+	return {
+		queryKey: [
+			"monitor-task-latency-v1",
+			monitorOrigin,
+			scope,
+			id,
+			hours,
+		] as const,
+		queryFn: ({ signal }: { signal: AbortSignal }) =>
+			read<TaskLatencyResponse>(
+				`/api/monitor/latency?${new URLSearchParams({ id, hours })}`,
+				signal,
+			),
+		gcTime: period === "1d" ? 60_000 : 0,
+		staleTime: 60_000,
+		refetchInterval: 60_000,
+		retry: false,
+	};
 }

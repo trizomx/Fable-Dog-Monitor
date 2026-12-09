@@ -1,4 +1,12 @@
 export default {
+  adminVersionPanel: "Panel",
+  adminVersionBuild: "Build",
+  adminVersionLocal: "Build lokal",
+  adminVersionLatest: "Versi terbaru:",
+  adminVersionChecking: "Memeriksa",
+  adminVersionUnverified: "Belum terverifikasi",
+  adminVersionCheckFailed: "Tidak dapat memverifikasi versi terbaru",
+  adminVersionLastConfirmed: "Terakhir diverifikasi:",
   passkeyRateLimited: 'Terlalu banyak percobaan. Tunggu sebentar dan coba lagi.',
   passkeyBrowserPrompt: 'Menunggu interaksi di browser…',
   passkeyPreparing: 'Menyiapkan passkey…',

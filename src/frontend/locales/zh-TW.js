@@ -1,4 +1,12 @@
 export default {
+  adminVersionPanel: "面板",
+  adminVersionBuild: "建置",
+  adminVersionLocal: "本機建置",
+  adminVersionLatest: "最新版本：",
+  adminVersionChecking: "檢查中",
+  adminVersionUnverified: "未確認",
+  adminVersionCheckFailed: "暫時無法確認最新版本",
+  adminVersionLastConfirmed: "上次確認：",
   passkeyRateLimited: '嘗試次數過多，請稍後再試。',
   passkeyBrowserPrompt: '等待瀏覽器互動，請在彈出視窗中完成驗證…',
   passkeyPreparing: '正在準備 Passkey…',

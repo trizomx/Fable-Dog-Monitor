@@ -400,6 +400,12 @@ export const fetchAllHistory = async (id, hours, apiIndex = 0) => {
   return Array.isArray(result.data) ? result.data : []
 }
 
+export const fetchTaskLatency = async (id, hours, apiIndex = 0) => {
+  const query = new URLSearchParams({ id: String(id), hours: String(hours) })
+  const result = await http.getByIndex(`/api/monitor/latency?${query}`, apiIndex, { autoRedirect: false })
+  return result.error ? null : result.data
+}
+
 export const adminApi = async (data, apiIndex = 0) => {
   const result = await http.postByIndex('/admin/api', data, apiIndex)
   return result
