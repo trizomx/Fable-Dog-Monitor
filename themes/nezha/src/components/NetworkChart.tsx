@@ -654,6 +654,15 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		});
 	}, [isPeakEnabled, activeCharts, formattedData, chartDataKey, singleSeries, singleLoss]);
 
+	// Peak cutting can draw through empty buckets. Keep the tooltip tied to
+	// actual samples without changing the curve or the single-task diagnostics.
+	const rawTooltipPoints = useMemo(
+		() => isPeakEnabled && !singleSeries
+			? new Map(formattedData.map((point) => [point.created_at, point]))
+			: undefined,
+		[formattedData, isPeakEnabled, singleSeries],
+	);
+
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="flex items-center gap-3 sm:-mt-5 -mt-3 flex-wrap">
@@ -836,60 +845,42 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									/>
 								)}
 								<ChartTooltip
-									filterNull={false}
+									filterNull={!singleLoss}
 									isAnimationActive={false}
-									content={singleLoss ? ({ active, payload }) => (
-										<SingleLatencyTooltip
-											point={active ? payload?.[0]?.payload : undefined}
-										/>
-									) :
-										<ChartTooltipContent
-											indicator={"line"}
-											bodyClassName="dark:bg-transparent sm:dark:bg-black"
-											labelKey="created_at"
-											labelFormatter={(_, payload) => {
-												return payload[0]
-													? formatTime(payload[0].payload.created_at)
-													: "";
-											}}
-											formatter={(value, name) => {
-												let formattedValue: string;
-												let label: string;
-
-												if (name === "packet_loss") {
-													formattedValue =
-														value == null
-															? "—"
-															: `${Number(value).toFixed(2)}%`;
-													label = t("monitor.packetLoss", "Packet Loss");
-												} else if (name === "avg_delay") {
-													formattedValue =
-														value === null
-															? t("cfMonitor.timeout")
-															: `${Number(value).toFixed(2)}ms`;
-													label = t("monitor.avgDelay", "Avg Delay");
-												} else {
-													// For monitor names (in multi-chart view) - delay data
-													formattedValue =
-														value === null
-															? t("cfMonitor.timeout")
-															: `${Number(value).toFixed(2)}ms`;
-													label = name as string;
+									content={({ active, payload }) => {
+										if (singleLoss) {
+											return (
+												<SingleLatencyTooltip
+													point={active ? payload?.[0]?.payload : undefined}
+												/>
+											);
+										}
+										const visiblePayload = rawTooltipPoints
+											? payload.filter(({ dataKey, payload: point }) => {
+												const raw = rawTooltipPoints.get(point?.created_at);
+												return typeof dataKey === "string" && typeof raw?.[dataKey] === "number";
+											})
+											: payload.slice();
+										return (
+											<ChartTooltipContent
+												active={active}
+												payload={visiblePayload}
+												bodyClassName="dark:bg-transparent sm:dark:bg-black"
+												labelKey="created_at"
+												labelFormatter={(_, points) =>
+													points[0] ? formatTime(points[0].payload.created_at) : ""
 												}
-
-												return (
+												formatter={(value, name) => (
 													<div className="flex flex-1 items-center justify-between leading-none">
-														<span className="text-muted-foreground">
-															{label}
-														</span>
+														<span className="text-muted-foreground">{name}</span>
 														<span className="ml-2 font-medium text-foreground tabular-nums">
-															{formattedValue}
+															{Number(value).toFixed(2)}ms
 														</span>
 													</div>
-												);
-											}}
-										/>
-									}
+												)}
+											/>
+										);
+									}}
 								/>
 								{activeCharts.length !== 1 && (
 									<ChartLegend
