@@ -4,9 +4,9 @@
 
 ## 安装与管理
 
-- [发行版 1.1.5k](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5k)
-- [管理脚本 1.1.5k.1](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-script-v1.1.5k.1/fable-dog-agent.sh)
-- [Agent 1.1.5k 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5k/SHA256SUMS) · [脚本 1.1.5k.1 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-script-v1.1.5k.1/SHA256SUMS)
+- [发行版 1.1.5l](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5l)
+- [管理脚本 1.1.5l](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5l/fable-dog-agent.sh)
+- [SHA-256 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5l/SHA256SUMS)
 
 支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils flock`。其他系统、架构和普通用户安装仍使用原版入口。
 
@@ -19,6 +19,8 @@
 管理脚本 1.1.5k.1 增加「彻底删除」：选择菜单 10，或在节点终端以 root 运行 `fable-dog-agent.sh purge`，输入 `DELETE` 确认。它先停止并注销本安装管理的服务，再删除 Agent、已安装管理脚本及本地配置、SQLite 历史和流量统计。不会删除面板节点、已上报历史、系统日志、手动备份或另装的原版 `cf-probe`。普通 `uninstall` 仍保留配置、历史和管理脚本。
 
 从 1.1.5j 起可在后台试迁和下发同部署的上报地址，详见[迁移说明](../docs/agent-endpoint-migration.md)。
+
+从 1.1.5l 起，官方脚本安装的 Linux 节点首次运行 NextTrace 监控任务时会检测依赖，缺少才按需下载固定版本，校验后存到 Agent 数据目录。详见[监控说明](../docs/service-monitoring.md#nexttracemtr延迟)。
 
 ## 发布和独立更新索引
 

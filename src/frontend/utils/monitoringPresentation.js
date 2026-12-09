@@ -2,7 +2,7 @@ import { calculatePacketLoss, normalizeMeasuredPacketLoss } from '../../shared/m
 
 const labels = {
   en: {
-    traceProtocol: 'Probe protocol', traceHelp: 'Requires NextTrace on the assigned Agent. Only destination latency is reported.', trace_unavailable: 'NextTrace unavailable', trace_no_destination: 'No reply from destination',
+    traceProtocol: 'Probe protocol', traceHelp: 'Fable Dog Agent 1.1.5l installs NextTrace when needed. Only destination latency is reported.', trace_unavailable: 'NextTrace unavailable', trace_no_destination: 'No reply from destination',
     reorder: 'Reorder {name}', reorderHint: 'Press and hold, then drag. Or use the Up and Down arrow keys.', dropHere: 'Insert here', orderConflict: 'The monitoring list changed. It has been refreshed; try again.',
     latencyIntro: 'Measure latency from the assigned nodes with ICMP Ping or TCPing.', noLatencySamples: 'No successful latency measurements in this range.',
     loading: 'Loading checks…', latency: 'Latency', sampleTime: 'Time', packetLoss: 'Packet loss', hourlyHistory: 'Hourly history', inspectSample: 'Inspect time and measurements with the left and right arrow keys.', publicTitle: 'Services', publicEmpty: 'No public service checks at this site.', unavailable: 'Unable to load service checks.',
@@ -22,7 +22,7 @@ const labels = {
     invalidTask: 'Enter a name, valid target, display order, interval, and timeout.'
   },
   zh: {
-    traceProtocol: '探测协议', traceHelp: '需在执行节点安装 NextTrace，仅上报终点延迟。', trace_unavailable: 'NextTrace 不可用', trace_no_destination: '终点未回应',
+    traceProtocol: '探测协议', traceHelp: '需使用 Fable Dog Agent 1.1.5l 或更新版本；按需安装 NextTrace，仅上报终点延迟。', trace_unavailable: 'NextTrace 不可用', trace_no_destination: '终点未回应',
     reorder: '调整 {name} 的顺序', reorderHint: '长按后拖动，或用上下方向键调整顺序。', dropHere: '插到这里', orderConflict: '监控列表已更改并刷新，请重新排序。',
     latencyIntro: '由指定的 Agent 通过 ICMP Ping 或 TCPing 测量目标的延迟。', noLatencySamples: '这个时段没有测得有效延迟。',
     loading: '正在加载监控…', latency: '延迟', sampleTime: '时间', packetLoss: '丢包率', hourlyHistory: '小时汇总', inspectSample: '使用左右方向键查看各时间点的测量值。', publicTitle: '服务监控', publicEmpty: '这个站点没有公开的监控服务。', unavailable: '未能加载服务监控。',
@@ -42,7 +42,7 @@ const labels = {
     invalidTask: '请检查名称、目标、排序、间隔与超时。'
   },
   'zh-TW': {
-    traceProtocol: '探測協定', traceHelp: '須在執行節點安裝 NextTrace，僅回報終點延遲。', trace_unavailable: 'NextTrace 無法使用', trace_no_destination: '終點未回應',
+    traceProtocol: '探測協定', traceHelp: '須使用 Fable Dog Agent 1.1.5l 或更新版本；按需安裝 NextTrace，僅回報終點延遲。', trace_unavailable: 'NextTrace 無法使用', trace_no_destination: '終點未回應',
     reorder: '調整 {name} 的順序', reorderHint: '長按後拖曳，或使用上下方向鍵調整順序。', dropHere: '插到這裡', orderConflict: '監控清單已變更並重新載入，請再次排序。',
     latencyIntro: '由指定的 Agent 透過 ICMP Ping 或 TCPing 測量目標的延遲。', noLatencySamples: '此時段未測得有效延遲。',
     loading: '正在載入監控…', latency: '延遲', sampleTime: '時間', packetLoss: '封包遺失率', hourlyHistory: '小時彙總', inspectSample: '使用左右方向鍵查看各時間點的測量值。', publicTitle: '服務監控', publicEmpty: '這個站點沒有公開的監控服務。', unavailable: '無法載入服務監控。',
