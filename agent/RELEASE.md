@@ -4,9 +4,9 @@
 
 ## 安装与管理
 
-- [发行版 1.1.5l](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5l)
-- [管理脚本 1.1.5l](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5l/fable-dog-agent.sh)
-- [SHA-256 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5l/SHA256SUMS)
+- [发行版 1.1.5m](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5m)
+- [管理脚本 1.1.5m](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5m/fable-dog-agent.sh)
+- [SHA-256 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5m/SHA256SUMS)
 
 支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils flock`。其他系统、架构和普通用户安装仍使用原版入口。
 
