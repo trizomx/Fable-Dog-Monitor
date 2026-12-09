@@ -563,7 +563,7 @@
         </div>
       </section>
 
-      <div class="settings-section" data-settings-card="cloudflare-settings" v-show="settingsSubTab === 'advanced'">
+      <div class="settings-section" data-settings-card="cloudflare-settings" v-if="activeTab === 'settings' && settingsSubTab === 'advanced'">
         <div class="section-title"><span>▸</span> {{ trans.cloudflareSettings }}</div>
 
         <div class="form-row">
@@ -590,7 +590,7 @@
         </div>
       </div>
 
-      <div class="settings-section" data-settings-card="account-settings" v-show="settingsSubTab === 'account'">
+      <div class="settings-section" data-settings-card="account-settings" v-if="isSecurityView && settingsSubTab === 'account'">
         <h2 class="section-title">{{ trans.adminLoginSettings }}</h2>
 
         <div class="form-group">
@@ -661,7 +661,7 @@
         </div>
       </div>
 
-      <div class="settings-section" data-settings-card="credential-settings" v-show="settingsSubTab === 'advanced'">
+      <div class="settings-section" data-settings-card="credential-settings" v-if="activeTab === 'settings' && settingsSubTab === 'advanced'">
         <h2 class="section-title">{{ trans.securityCredentials }}</h2>
 
         <div class="form-row">
@@ -736,7 +736,7 @@
 
       <TotpPanel v-if="isSecurityView && securitySubTab === 'totp'" :trans="trans" :api-index="selectedApiIndex" />
 
-      <div class="settings-section" data-settings-card="turnstile-settings" v-show="settingsSubTab === 'turnstile'">
+      <div class="settings-section" data-settings-card="turnstile-settings" v-if="isSecurityView && settingsSubTab === 'turnstile'">
         <h2 class="section-title">Turnstile</h2>
 
         <div class="form-row">
@@ -779,7 +779,7 @@
       </div>
 
       <PasskeyManager
-        v-show="isPasskeyView"
+        v-if="isPasskeyView"
         :trans="trans"
         :api-index="selectedApiIndex"
         :active="isPasskeyView"
