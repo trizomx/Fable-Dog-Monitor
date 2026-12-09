@@ -337,7 +337,7 @@ func testGitHubRelease(tag string, prerelease, draft bool, publishedAt time.Time
 }
 
 func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
-	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "v1.1.6"}
+	versions := []string{"v1.1.5", "1.1.5c", "1.1.5d", "1.1.5e", "1.1.5f", "v1.1.6"}
 	var previous updateVersion
 	for i, raw := range versions {
 		version, err := parseUpdateVersion(raw)
@@ -346,14 +346,19 @@ func TestFableReleaseChannelAndExactPublicVersion(t *testing.T) {
 		}
 		previous = version
 	}
-	if got := agentProductName("1.1.5d"); got != "Fable Dog Agent" {
-		t.Fatalf("unexpected 1.1.5d product name: %q", got)
+	for _, raw := range versions[2 : len(versions)-1] {
+		if got := agentProductName(raw); got != "Fable Dog Agent" {
+			t.Fatalf("unexpected %s product name: %q", raw, got)
+		}
+	}
+	if got := agentProductName(legacyFableReleaseVersion); got != "CF-Server-Monitor Go Probe" {
+		t.Fatalf("legacy product name changed: %q", got)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	upstream, _ := parseUpdateVersion("v1.1.5")
 	const binary = "cf-probe-linux-amd64"
-	for _, raw := range versions[1:4] {
+	for _, raw := range versions[1 : len(versions)-1] {
 		if got := offlineCapableVersion(raw); got != raw {
 			t.Fatalf("public version = %q, want %q", got, raw)
 		}

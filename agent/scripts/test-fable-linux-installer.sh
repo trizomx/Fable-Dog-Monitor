@@ -3,6 +3,10 @@
 set -euo pipefail
 assets=$(realpath -- "${1:?pass the generated release directory}")
 old_assets=$(realpath -- "${2:?pass the pinned 1.1.5c test assets}")
+version=$(jq -er '.version' "$assets/agent-index.json")
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[e-z]$ ]]
+grep -qxF "script_version=$version" "$assets/agent-channel.txt"
+script_next="$version.1"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture"/{mocks,run/systemd/system,run/lock,bin,units,active,enabled}
@@ -95,7 +99,7 @@ test ! -e "$fixture/state/agent.conf"
 if MOCK_CORRUPT_BINARY=1 install_fixture new; then exit 1; fi
 test ! -e "$new_exe"
 install_fixture new
-test "$("$new_exe" version)" = "Fable Dog Agent 1.1.5e"
+test "$("$new_exe" version)" = "Fable Dog Agent $version"
 test -e "$fixture/active/$new_service"
 grep -Fx 'OFFLINE_HISTORY="auto"' "$fixture/state/agent.conf"
 grep -Fx 'AUTO_UPDATE="0"' "$fixture/state/agent.conf"
@@ -116,9 +120,9 @@ test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
 agent_sha=$(sha256sum "$new_exe")
 mkdir "$fixture/script-release"
 # An independently versioned script needs no agent binary release.
-sed "s/^readonly SCRIPT_VERSION=.*/readonly SCRIPT_VERSION='1.1.5e.1'/" "$fixture/new" > "$fixture/script-release/fable-dog-agent.sh"
+sed "s/^readonly SCRIPT_VERSION=.*/readonly SCRIPT_VERSION='$script_next'/" "$fixture/new" > "$fixture/script-release/fable-dog-agent.sh"
 new_digest=$(sha256sum "$fixture/script-release/fable-dog-agent.sh" | cut -d' ' -f1)
-sed -e 's/^script_version=.*/script_version=1.1.5e.1/' -e 's/^script_tag=.*/script_tag=agent-script-v1.1.5e.1/' \
+sed -e "s/^script_version=.*/script_version=$script_next/" -e "s/^script_tag=.*/script_tag=agent-script-v$script_next/" \
     -e "s/^script_sha256=.*/script_sha256=$new_digest/" "$assets/agent-channel.txt" > "$fixture/script-channel"
 ops_before=$(wc -l < "$fixture/systemctl.log")
 if MOCK_CHANNEL="$fixture/script-channel" MOCK_SCRIPT_ASSETS="$fixture/script-release" MOCK_BAD_SCRIPT=1 bash "$manager" update-script; then
@@ -126,7 +130,7 @@ if MOCK_CHANNEL="$fixture/script-channel" MOCK_SCRIPT_ASSETS="$fixture/script-re
 fi
 test "$(sha256sum "$manager")" = "$old_manager_sha"
 MOCK_CHANNEL="$fixture/script-channel" MOCK_SCRIPT_ASSETS="$fixture/script-release" bash "$manager" update-script
-grep -Fx "readonly SCRIPT_VERSION='1.1.5e.1'" "$manager"
+grep -Fx "readonly SCRIPT_VERSION='$script_next'" "$manager"
 test "$(sha256sum "$new_exe")" = "$agent_sha"
 test "$(wc -l < "$fixture/systemctl.log")" -eq "$ops_before"
 
@@ -166,4 +170,4 @@ test "$(sha256sum "$fixture/state/agent.conf" "$fixture/state/offline-history.sq
 test -e "$fixture/active/cf-probe.service"
 ! grep -q 'cf-probe.service' "$fixture/systemctl.log"
 ! grep -q 'latest' "$fixture/curl.log"
-echo 'Verified systemd fresh install, 1.1.5c migration, unchanged state, rollback, 1.1.5c/1.1.5d uninstall, and upstream isolation.'
+echo 'Verified systemd fresh install, 1.1.5c migration, unchanged state, rollback, new and 1.1.5c uninstall, and upstream isolation.'
