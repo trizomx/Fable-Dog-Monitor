@@ -9,6 +9,8 @@
       :api-bases="apiBases"
       :selected-api-index="selectedApiIndex"
       :login-form="loginForm"
+      :totp-step="!!totpChallenge"
+      @cancel-totp="cancelTotpLogin"
       :password-visible="passwordVisible"
       :login-error="loginError"
       :login-loading="loginLoading"
@@ -82,6 +84,7 @@
             <button class="nz-nav-tab" :class="{ active: activeTab === 'database' }" @click="activeTab = 'database'">{{ trans.dbManagement }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'themeStore' }" @click="activeTab = 'themeStore'">{{ trans.themeStore }}</button>
             <button class="nz-nav-tab" :class="{ active: activeTab === 'plugins' }" @click="activeTab = 'plugins'">{{ trans.plugins }}</button>
+            <button class="nz-nav-tab" :aria-pressed="activeTab === 'security'" :class="{ active: activeTab === 'security' }" @click="activeTab = 'security'">{{ trans.securityNav }}</button>
           </nav>
           <span v-if="isMultipleMode" class="nz-admin-nav-meta">{{ selectedApiBase }}</span>
         </div>
@@ -96,7 +99,7 @@
           </div>
         </div>
 
-        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins' && activeTab !== 'monitoring' && activeTab !== 'notifications'" class="nz-page-head">
+        <div v-if="activeTab !== 'settings' && activeTab !== 'plugins' && activeTab !== 'monitoring' && activeTab !== 'notifications' && activeTab !== 'security'" class="nz-page-head">
           <div>
             <h1>{{ activeTabTitle }}</h1>
             <p v-if="isMultipleMode">{{ selectedApiBase }}</p>
@@ -174,6 +177,7 @@
             @toggle-password="togglePassword"
             @toggle-admin-password-change="toggleAdminPasswordChange"
             @save-settings="saveSettings"
+            @save-settings-card="saveSettingsCard"
             @upload-bg="uploadBg"
             @upload-bg-mobile="uploadBgMobile"
             @upload-favicon="uploadFavicon"
@@ -556,7 +560,7 @@
       <AdminToastStack
         :toasts="adminToasts"
         :trans="trans"
-        :raised="activeTab === 'settings' || activeTab === 'notifications'"
+        :raised="activeTab === 'settings' && settingsPanelRef?.showSettingsSave === true"
         @dismiss="toastQueue.dismiss"
         @pause-change="toastQueue.setPaused"
       />
@@ -930,7 +934,10 @@ const syncApiIndexQuery = () => {
 const adminApiForSite = (data) => adminApi(data, selectedApiIndex.value)
 
 const isLoggedIn = ref(false)
-const loginForm = ref({ username: '', password: '' })
+const loginForm = ref({ username: '', password: '', code: '' })
+const totpChallenge = ref('')
+let credentialContext = 0
+watch(selectedApiIndex, () => { credentialContext++; totpChallenge.value=''; loginForm.value.password=''; loginForm.value.code='' }, { flush:'sync' })
 const loginError = ref('')
 const loginLoading = ref(false)
 const adminSiteLoading = ref(false)
@@ -1325,7 +1332,14 @@ const copyServerSpec = async ({ key, text } = {}) => {
   }
 }
 
+const cancelTotpLogin = async () => {
+  totpChallenge.value = ''; loginForm.value.code = ''; loginError.value = ''; clearTurnstile()
+  await nextTick()
+  if (turnstileSiteKey.value) renderTurnstile('#admin-turnstile-container', turnstileSiteKey.value)
+}
+
 const completeLogin = async () => {
+  totpChallenge.value = ''; loginForm.value.code = ''
   loginForm.value.password = ''
   isLoggedIn.value = true
   syncApiIndexQuery()
@@ -1340,28 +1354,45 @@ const handleLogin = async () => {
   loginError.value = ''
   loginLoading.value = true
 
-  if (turnstileLoginEnabled.value && !turnstileToken.value) {
-    loginError.value = 'Please complete the verification'
-    loginLoading.value = false
-    return
-  }
-
-  if (turnstileEnabled.value && !turnstileVerified.value && !turnstileToken.value) {
-    loginError.value = 'Please complete the verification'
-    loginLoading.value = false
-    return
-  }
-
-  const result = await login(loginForm.value.username, loginForm.value.password, turnstileToken.value, selectedApiIndex.value)
-  if (!result.error) {
-    await completeLogin()
-  } else {
-    loginError.value = result.status === 403 ? 'Please complete the verification' : trans.value.errorInvalidUsername
+  const apiIndex = selectedApiIndex.value, context = credentialContext
+  try {
+    if (totpChallenge.value) {
+      const result = await http.postByIndex('/admin/api', {
+        action: 'totp_login_verify', challenge: totpChallenge.value, code: loginForm.value.code
+      }, apiIndex, { autoRedirect: false, includeAuth: false, includeTurnstile: false, includeTurnstileVerified:false, timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS })
+      if (context !== credentialContext) return
+      loginForm.value.code = ''
+      if (!result.error && result.data?.token) {
+        localStorage.setItem(STORAGE.JWT_TOKEN, result.data.token)
+        await completeLogin()
+      } else if (result.status === 410) {
+        await cancelTotpLogin()
+        loginError.value = trans.value.totpExpired
+      } else loginError.value = result.status === 429 ? trans.value.passkeyRateLimited : result.status === 422 ? trans.value.totpInvalid : trans.value.totpUnavailable
+      return
+    }
+    if ((turnstileLoginEnabled.value || (turnstileEnabled.value && !turnstileVerified.value)) && !turnstileToken.value) {
+      loginError.value = 'Please complete the verification'
+      return
+    }
+    const result = await login(loginForm.value.username, loginForm.value.password, turnstileToken.value, apiIndex)
+    if (context !== credentialContext) return
     loginForm.value.password = ''
-    clearTurnstile()
-    resetTurnstile('#admin-turnstile-container')
-  }
-  loginLoading.value = false
+    if (!result.error && result.data?.totpRequired && result.data.challenge) {
+      totpChallenge.value = result.data.challenge
+      clearTurnstile()
+      await nextTick(); document.getElementById('nz-totp-code')?.focus()
+    } else if (!result.error && result.data?.token) {
+      localStorage.setItem(STORAGE.JWT_TOKEN, result.data.token)
+      await completeLogin()
+    } else {
+      loginError.value = result.status === 403 ? 'Please complete the verification' : result.status === 429 ? trans.value.passkeyRateLimited : result.status === 401 ? trans.value.errorInvalidUsername : trans.value.totpUnavailable
+      clearTurnstile()
+      if (turnstileSiteKey.value) resetTurnstile('#admin-turnstile-container')
+    }
+  } catch {
+    if (context === credentialContext) loginError.value = trans.value.totpUnavailable
+  } finally { loginLoading.value = false }
 }
 
 const handlePasskeyLogin = async () => {
@@ -1641,59 +1672,79 @@ watch(
   }
 )
 
+const saveSettingsCard = async (section) => {
+  if (notificationSaving.value || saving.value) return
+  let fields
+  let changedPassword = false
+  if (section === 'account') {
+    const username = String(settings.value.username ?? '').trim()
+    if (!username) return notifyWarning(trans.value.usernameRequired)
+    const { password, confirm_password, password_configured } = settings.value
+    changedPassword = changeAdminPassword.value && Boolean(password || confirm_password)
+    if (!password_configured && !changedPassword) {
+      changeAdminPassword.value = true
+      return notifyWarning(trans.value.passwordRequired)
+    }
+    if (changedPassword && password !== confirm_password) return notifyWarning(trans.value.passwordMismatch)
+    fields = { username, ...(changedPassword && password ? { password } : {}) }
+  } else if (section === 'turnstile') {
+    const current = settings.value
+    if ((current.turnstile_enabled || current.turnstile_login_enabled) && !String(current.turnstile_site_key || '').trim()) {
+      return notifyWarning(trans.value.turnstileSiteKeyRequired)
+    }
+    if ((current.turnstile_enabled || current.turnstile_login_enabled) && !String(current.turnstile_secret_key || '').trim()) {
+      return notifyWarning(trans.value.turnstileSecretKeyRequired)
+    }
+    fields = {
+      turnstile_enabled: current.turnstile_enabled ? 'true' : 'false',
+      turnstile_login_enabled: current.turnstile_login_enabled ? 'true' : 'false',
+      turnstile_site_key: current.turnstile_site_key,
+      turnstile_secret_key: current.turnstile_secret_key
+    }
+  } else if (section === 'credentials') {
+    const jwtSecret = settings.value.jwt_secret
+    if (jwtSecret && jwtSecret.length < 32) return notifyWarning(trans.value.jwtSecretMinLength)
+    if (jwtSecret && /\s/.test(jwtSecret)) return notifyWarning(trans.value.jwtSecretNoWhitespace)
+    fields = {
+      ua: String(settings.value.ua ?? '').trim(),
+      app_password: String(settings.value.app_password ?? '').trim(),
+      ...(jwtSecret ? { jwt_secret: jwtSecret } : {})
+    }
+  } else if (section === 'cloudflare') {
+    fields = { cloudflare_account_id: settings.value.cloudflare_account_id, cloudflare_token: settings.value.cloudflare_token }
+  } else return
+
+  const draft = settings.value
+  const index = selectedApiIndex.value
+  saving.value = true
+  try {
+    const result = await adminApiForSite({ action: 'save_settings', settings: fields })
+    if (settings.value !== draft || index !== selectedApiIndex.value) return
+    if (result.error) return notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
+    if (section === 'account') {
+      if (changedPassword) settings.value.password_configured = true
+      if (settings.value.password === (fields.password || '') && settings.value.confirm_password === (fields.password || '')) {
+        clearAdminPasswordInputs()
+        changeAdminPassword.value = false
+      }
+    }
+    if (section === 'credentials' && settings.value.jwt_secret === fields.jwt_secret) settings.value.jwt_secret = ''
+    notifySuccess(trans.value.saveSuccess)
+  } catch (error) {
+    if (settings.value === draft && index === selectedApiIndex.value) notifyError(error.message)
+  } finally {
+    saving.value = false
+  }
+}
+
 const saveSettings = async () => {
   if (notificationSaving.value) return
   if (saving.value) return
-
-  const jwtSecret = settings.value.jwt_secret
-  if (jwtSecret && jwtSecret.length > 0 && jwtSecret.length < 32) {
-    notifyWarning(trans.value.jwtSecretMinLength)
-    return
-  }
-
-  if (jwtSecret && /\s/.test(jwtSecret)) {
-    notifyWarning(trans.value.jwtSecretNoWhitespace)
-    return
-  }
-
-  if (!settings.value.username || settings.value.username.trim().length === 0) {
-    notifyWarning(trans.value.usernameRequired)
-    return
-  }
 
   const frontendWsTimeoutMinutes = Number(settings.value.frontend_ws_timeout_minutes)
   if (!Number.isInteger(frontendWsTimeoutMinutes) || frontendWsTimeoutMinutes < 0 || frontendWsTimeoutMinutes > FRONTEND_WS_TIMEOUT_MINUTES_MAX) {
     notifyWarning(trans.value.invalidFrontendWsTimeoutMinutes)
     return
-  }
-
-  const shouldChangePassword = changeAdminPassword.value && (
-    settings.value.password.length > 0 ||
-    settings.value.confirm_password.length > 0
-  )
-
-  if (!settings.value.password_configured && !shouldChangePassword) {
-    changeAdminPassword.value = true
-    notifyWarning(trans.value.passwordRequired)
-    return
-  }
-
-  if (shouldChangePassword) {
-    if (settings.value.password !== settings.value.confirm_password) {
-      notifyWarning(trans.value.passwordMismatch)
-      return
-    }
-  }
-
-  if (settings.value.turnstile_enabled || settings.value.turnstile_login_enabled) {
-    if (!settings.value.turnstile_site_key || settings.value.turnstile_site_key.trim().length === 0) {
-      notifyWarning(trans.value.turnstileSiteKeyRequired)
-      return
-    }
-    if (!settings.value.turnstile_secret_key || settings.value.turnstile_secret_key.trim().length === 0) {
-      notifyWarning(trans.value.turnstileSecretKeyRequired)
-      return
-    }
   }
 
   const pingNodeValidation = getPingNodeValidation(settings.value)
@@ -1744,13 +1795,6 @@ const saveSettings = async () => {
       wss_report_hours: normalizeWssReportHoursSetting(settings.value.wss_report_hours),
       frontend_ws_timeout_minutes: String(frontendWsTimeoutMinutes),
       long_history_points: normalizeLongHistoryPointsSetting(settings.value.long_history_points),
-      turnstile_enabled: settings.value.turnstile_enabled ? 'true' : 'false',
-      turnstile_login_enabled: settings.value.turnstile_login_enabled ? 'true' : 'false',
-      turnstile_site_key: settings.value.turnstile_site_key,
-      turnstile_secret_key: settings.value.turnstile_secret_key,
-      cloudflare_account_id: settings.value.cloudflare_account_id,
-      cloudflare_token: settings.value.cloudflare_token,
-      username: settings.value.username,
       custom_ct: pingNodeValidation.values.custom_ct,
       custom_cu: pingNodeValidation.values.custom_cu,
       custom_cm: pingNodeValidation.values.custom_cm,
@@ -1762,18 +1806,8 @@ const saveSettings = async () => {
       custom_bd_name: settings.value.custom_bd_name.trim(),
       node_1_name: settings.value.node_1_name.trim(), node_2_name: settings.value.node_2_name.trim(), node_3_name: settings.value.node_3_name.trim(), node_4_name: settings.value.node_4_name.trim(),
       csp_static: settings.value.csp_static || '',
-      csp_api: settings.value.csp_api || '',
-      ua: String(settings.value.ua ?? '').trim(),
-      app_password: String(settings.value.app_password ?? '').trim()
+      csp_api: settings.value.csp_api || ''
     }
-  }
-
-  if (shouldChangePassword && settings.value.password.length > 0) {
-    data.settings.password = settings.value.password
-  }
-
-  if (jwtSecret && jwtSecret.length > 0) {
-    data.settings.jwt_secret = jwtSecret
   }
 
   try {
@@ -1781,10 +1815,6 @@ const saveSettings = async () => {
     if (!result.error) {
       notifySuccess(trans.value.saveSuccess)
       applyMikusThemeOptions(themeOptionsResult.value)
-      clearAdminPasswordInputs()
-      changeAdminPassword.value = false
-      settings.value.jwt_secret = ''
-      loadSettings()
     } else {
       notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
     }

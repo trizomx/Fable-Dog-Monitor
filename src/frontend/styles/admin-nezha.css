@@ -2442,3 +2442,33 @@ html.admin-theme-fade::view-transition-old(root) {
   border-radius: .5rem;
   background: var(--nz-card, var(--bg-primary));
 }
+
+#admin-content .nz-security-subnav {
+  max-width: 36rem;
+}
+
+#admin-content .nz-security-page .settings-grid {
+  max-width: 42rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#admin-content .nz-advanced-page .settings-grid {
+  max-width: 58rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+
+#admin-content .nz-settings-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .65rem;
+  margin-top: 1rem;
+}
+
+#admin-content .nz-settings-card-actions-split {
+  justify-content: space-between;
+}
+
+#admin-content .nz-security-reserved {
+  min-height: 6rem;
+}

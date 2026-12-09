@@ -113,6 +113,7 @@ async function verifyToken(token, env, sys) {
 
 export async function generateToken(env, sys) {
   const payload = {
+    jti: crypto.randomUUID(),
     sub: 'admin',
     iat: Math.floor(Date.now() / 1000),
     exp: Math.floor(Date.now() / 1000) + 604800

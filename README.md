@@ -880,3 +880,7 @@ echo <CF_CDN_IP> <你的探针域名> | sudo tee -a /etc/hosts
 ## 许可证
 
 MIT License
+
+### 管理员二步验证
+
+可在「安全 → TOTP」配置验证器、保存恢复码以及验证后重置或删除绑定。参见[使用与密钥轮换说明](docs/totp.md)。

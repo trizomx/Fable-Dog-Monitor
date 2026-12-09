@@ -20,6 +20,7 @@ import { THEME_PREVIEW_AUTH_TTL_SECONDS } from '../utils/config.js';
 import { handleGetPlugins, handleInstallPlugin, handleSetImportedPlugin, handleRemovePlugin } from '../plugins/store/index.js';
 import { handleGetPluginCatalog } from '../plugins/store/catalog.js';
 import { handleSetAdvancedHistory } from '../plugins/advancedHistory/index.js';
+import { beginTotpLogin, finishTotpLogin, handleTotpAction } from '../features/totp/handlers.js';
 import { handlePasskeyAction } from './passkey.js';
 
 const PING_NODE_FIELDS = ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4'];
@@ -185,7 +186,7 @@ function buildClearThemePreviewAuthCookie(request) {
 }
 
 function createSuccessResponseWithCookies(data, cookies = []) {
-  const headers = new Headers({ 'Content-Type': 'application/json' });
+  const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' });
   for (const cookie of cookies) {
     if (cookie) headers.append('Set-Cookie', cookie);
   }
@@ -529,6 +530,12 @@ async function handleLoginAction({ request, env, sys, data }) {
     }
   }
 
+  const challenge = await beginTotpLogin({ env, sys });
+  if (challenge) return challenge;
+  return issuePasswordSession(request, env, sys);
+}
+
+async function issuePasswordSession(request, env, sys) {
   try {
     const token = await generateToken(env, sys);
     return createSuccessResponseWithCookies({
@@ -564,6 +571,7 @@ function handleClearThemePreviewAuthAction({ request }) {
 
 const PUBLIC_ADMIN_ACTION_HANDLERS = {
   login: handleLoginAction,
+  totp_login_verify: context => finishTotpLogin(context, () => issuePasswordSession(context.request, context.env, context.sys)),
   passkey_login_options: handlePasskeyAction,
   passkey_login_verify: handlePasskeyAction,
   logout: handleLogoutAction,
@@ -872,6 +880,11 @@ async function handleSaveNotificationCard({ env, data }) {
 const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ...monitorAdminActions,
   ...agentUpgradeAdminActions,
+  totp_status: handleTotpAction,
+  totp_setup: handleTotpAction,
+  totp_confirm: handleTotpAction,
+  totp_reset: handleTotpAction,
+  totp_delete: handleTotpAction,
   passkey_list: handlePasskeyAction,
   passkey_register_options: handlePasskeyAction,
   passkey_register_verify: handlePasskeyAction,

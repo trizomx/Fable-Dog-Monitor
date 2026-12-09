@@ -263,7 +263,8 @@ test('全局 Turnstile 对 App 口令放行，登录处也可由 App 口令绕�
 
 test('登录时携带正确 App 口令可绕过 Turnstile，但凭据仍须正确', async () => {
   resetCaches();
-  const env = { API_SECRET: 'secret' };
+  // This fixture represents a site where TOTP is not enrolled. Real D1 paths live in totp.test.js.
+  const env = { API_SECRET: 'secret', DB: { batch: async () => [], prepare: () => ({ first: async () => ({ gen: '' }) }) } };
   const sys = {
     turnstile_enabled: 'true',
     turnstile_login_enabled: 'true',

@@ -288,11 +288,14 @@ test('WSS ack 的配置协商帧携带 ua', async () => {
   clearSiteSettingsCache();
 });
 
-test('后台保存设置的载荷包含 ua（回归：漏提交导致永远存不进库）', () => {
+test('高级设置的访问凭据卡片独立提交 UA', () => {
   const source = readFileSync(new URL('../src/frontend/views/admin/index.vue', import.meta.url), 'utf8');
-  const start = source.indexOf("action: 'save_settings'");
-  assert.ok(start > 0, '未找到 save_settings 载荷');
-  const end = source.indexOf('if (shouldChangePassword', start);
-  const payload = source.slice(start, end > start ? end : undefined);
-  assert.match(payload, /\bua: String\(settings\.value\.ua/, '保存载荷缺少 ua 字段');
+  const start = source.indexOf('const saveSettingsCard =');
+  const end = source.indexOf('const saveSettings =', start);
+  assert.ok(start > 0 && end > start, '未找到卡片保存逻辑');
+  const cardSave = source.slice(start, end);
+  assert.match(cardSave, /section === 'credentials'[\s\S]*?ua: String\(settings\.value\.ua/, '访问凭据的保存载荷缺少 ua');
+  assert.match(cardSave, /action: 'save_settings', settings: fields/);
+  const generalSave = source.slice(end, source.indexOf('const loadServers =', end));
+  assert.doesNotMatch(generalSave, /\bua:/, '基础设置不应保存其他卡片的草稿');
 });

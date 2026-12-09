@@ -27,7 +27,7 @@
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />
             </svg>
           </span>
-          <h1 id="nz-login-title">{{ trans.login }}</h1>
+          <h1 id="nz-login-title">{{ totpStep ? trans.totpVerification : trans.login }}</h1>
         </div>
 
         <form class="nz-login-form" novalidate @submit.prevent="handleSubmit">
@@ -51,7 +51,7 @@
             </div>
           </div>
 
-          <div class="nz-field">
+          <div v-if="!totpStep" class="nz-field">
             <label class="nz-label" for="nz-username">{{ trans.username }}</label>
             <input
               id="nz-username"
@@ -66,7 +66,7 @@
             />
           </div>
 
-          <div class="nz-field">
+          <div v-if="!totpStep" class="nz-field">
             <label class="nz-label" for="nz-password">{{ trans.password }}</label>
             <div class="nz-password-wrap">
               <input
@@ -89,8 +89,12 @@
             </div>
           </div>
 
+          <div v-if="totpStep" class="nz-field">
+            <label class="nz-label" for="nz-totp-code">{{ trans.totpCode }}</label>
+            <input id="nz-totp-code" v-model.trim="loginForm.code" class="nz-input" type="text" name="code" maxlength="24" autocomplete="one-time-code" required>
+          </div>
           <div
-            v-if="turnstileSiteKey && (turnstileLoginEnabled || (turnstileEnabled && !turnstileVerified))"
+            v-if="!totpStep && turnstileSiteKey && (turnstileLoginEnabled || (turnstileEnabled && !turnstileVerified))"
             class="nz-field"
           >
             <div id="admin-turnstile-container" class="nz-turnstile"></div>
@@ -111,7 +115,9 @@
               <span>{{ trans.login }}</span>
             </button>
 
+            <button v-if="totpStep" type="button" class="nz-button nz-button-outline" :disabled="loginLoading" @click="$emit('cancel-totp')">{{ trans.totpUsePassword }}</button>
             <button
+              v-else
               type="button"
               class="nz-button nz-button-outline"
               :aria-busy="!!passkeyStatus"
@@ -157,6 +163,7 @@ const props = defineProps({
   passwordVisible: { type: Object, required: true },
   loginError: { type: String, default: '' },
   loginLoading: { type: Boolean, default: false },
+  totpStep: { type: Boolean, default: false },
   passkeyAvailable: { type: Boolean, default: false },
   passkeyStatus: { type: String, default: '' },
   turnstileSiteKey: { type: String, default: '' },
@@ -165,10 +172,15 @@ const props = defineProps({
   turnstileVerified: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['login', 'passkey-login', 'toggle-password', 'api-index-change', 'brand-icon-error'])
+const emit = defineEmits(['cancel-totp', 'login', 'passkey-login', 'toggle-password', 'api-index-change', 'brand-icon-error'])
 const submitted = ref(false)
 const handleSubmit = (event) => {
   submitted.value = true
+  if (props.totpStep) {
+    if (!props.loginForm.code) event.currentTarget.elements.namedItem('code')?.focus()
+    else emit('login')
+    return
+  }
   const { username, password } = props.loginForm
   if (!username.trim() || !password) {
     event.currentTarget.elements.namedItem(!username.trim() ? 'username' : 'password')?.focus()

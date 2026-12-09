@@ -1,20 +1,26 @@
 <template>
-  <div id="tab-settings" class="tab-content" :class="{ active: activeTab === 'settings' || isNotificationsView, 'nz-notification-page': isNotificationsView }">
+  <div id="tab-settings" class="tab-content" :class="{ active: activeTab === 'settings' || isNotificationsView || isSecurityView, 'nz-notification-page': isNotificationsView, 'nz-security-page': isSecurityView, 'nz-advanced-page': activeTab === 'settings' && settingsSubTab === 'advanced' }">
     <div v-if="isNotificationsView" class="nz-notification-toolbar">
       <div class="nz-settings-subnav" role="group" :aria-label="trans.notifications">
         <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'delivery'" :class="{ active: notificationSubTab === 'delivery' }" @click="notificationSubTab = 'delivery'">{{ trans.notifications }}</button>
         <button type="button" class="nz-settings-subnav-item" :aria-pressed="notificationSubTab === 'rules'" :class="{ active: notificationSubTab === 'rules' }" @click="notificationSubTab = 'rules'">{{ trans.notificationAlertRules }}</button>
       </div>
     </div>
+    <div v-else-if="isSecurityView" class="nz-settings-subnav nz-security-subnav" role="group" :aria-label="trans.securityNav">
+      <button
+        v-for="section in securitySections"
+        :key="section.key"
+        type="button"
+        class="nz-settings-subnav-item"
+        :aria-pressed="securitySubTab === section.key"
+        :class="{ active: securitySubTab === section.key }"
+        @click="securitySubTab = section.key"
+      >{{ section.label }}</button>
+    </div>
     <div v-else class="nz-settings-subnav" role="group" :aria-label="trans.settings">
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'general'" :class="{ active: settingsSubTab === 'general' }" @click="settingsSubTab = 'general'">{{ trans.basicInfo }}</button>
-      <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'security'" :class="{ active: settingsSubTab === 'security' }" @click="settingsSubTab = 'security'">{{ trans.securitySettings }}</button>
       <button type="button" class="nz-settings-subnav-item" :aria-pressed="settingsSubTab === 'advanced'" :class="{ active: settingsSubTab === 'advanced' }" @click="settingsSubTab = 'advanced'">{{ trans.advancedSettings }}</button>
     </div>
-
-    <datalist id="fable-notification-timezones">
-      <option v-for="timezone in commonNotificationTimezones" :key="timezone" :value="timezone" />
-    </datalist>
 
     <div class="settings-grid">
       <div class="settings-section" v-if="canEditSiteSettings" v-show="settingsSubTab === 'general'">
@@ -309,10 +315,10 @@
             </div>
             <NotificationChannelFields :key="channel.type" :ref="el => setChannelInput(channel.id, el)" :trans="trans" :channel="channel" />
             <div class="form-row nz-notify-preferences">
-              <label class="form-group flex-1">
-                <span class="form-label">{{ trans.notificationTimezone }}</span>
-                <input v-model.trim="channel.notification_timezone" class="form-input" list="fable-notification-timezones" placeholder="Asia/Shanghai" maxlength="64">
-              </label>
+              <div class="form-group flex-1">
+                <label class="form-label" :for="`channel-timezone-${channel.id}`">{{ trans.notificationTimezone }}</label>
+                <NotificationTimezoneInput :id="`channel-timezone-${channel.id}`" v-model="channel.notification_timezone" :label="trans.notificationTimezone" />
+              </div>
               <label class="form-group flex-1">
                 <span class="form-label">{{ trans.notificationLanguage }}</span>
                 <select v-model="channel.notification_language" class="form-select">
@@ -397,10 +403,10 @@
                   <option v-for="hour in expireNotificationHourOptions" :key="hour" :value="hour">{{ hour }}</option>
                 </select>
               </div>
-              <label class="form-group flex-1">
-                <span class="form-label">{{ trans.notificationTimezone }}</span>
-                <input v-model.trim="settings.expire_notification_timezone" class="form-input" list="fable-notification-timezones" placeholder="Asia/Shanghai" maxlength="64">
-              </label>
+              <div class="form-group flex-1">
+                <label class="form-label" for="expiry-timezone">{{ trans.notificationTimezone }}</label>
+                <NotificationTimezoneInput id="expiry-timezone" v-model="settings.expire_notification_timezone" :label="trans.notificationTimezone" />
+              </div>
 
             </div>
             <div v-else-if="category === 'traffic'" class="form-row">
@@ -529,42 +535,106 @@
         </div>
       </section>
 
-      <div class="settings-section" v-show="settingsSubTab === 'security'">
-        <div class="section-title"><span>▸</span> {{ trans.securitySettings }}</div>
+      <div class="settings-section" data-settings-card="cloudflare-settings" v-show="settingsSubTab === 'advanced'">
+        <div class="section-title"><span>▸</span> {{ trans.cloudflareSettings }}</div>
 
         <div class="form-row">
           <div class="form-group flex-1">
-            <div class="checkbox-item">
-              <input type="checkbox" id="cfg_turnstile_enabled" v-model="settings.turnstile_enabled">
-              <label><b>{{ trans.enableTurnstile }}</b></label>
-            </div>
-            </div>
-          <div class="form-group flex-1">
-            <div class="checkbox-item">
-              <input type="checkbox" id="cfg_turnstile_login_enabled" v-model="settings.turnstile_login_enabled">
-              <label>{{ trans.enableTurnstileLogin }}</label>
-              <HelpTooltip :text="trans.turnstileLoginTip" />
-            </div>
+            <label class="form-label">Cloudflare Account ID</label>
+            <input type="text" name="cloudflare_account_id" autocomplete="off" v-model="settings.cloudflare_account_id" class="form-input" :placeholder="trans.cloudflareAccountIdPlaceholder">
           </div>
-        </div>
 
-        <div class="form-row">
           <div class="form-group flex-1">
             <label class="form-label">
-              {{ trans.turnstileSiteKey }}
-              <HelpTooltip :text="trans.turnstileTip" />
+              Cloudflare API Token
+              <HelpTooltip :text="trans.cloudflareTokenTip" />
             </label>
-            <input type="text" name="turnstile_site_key" autocomplete="off" v-model="settings.turnstile_site_key" class="form-input" :placeholder="trans.turnstileSiteKeyPlaceholder">
-          </div>
-
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.turnstileSecretKey }}</label>
             <div class="password-input-wrapper">
-              <input type="text" name="turnstile_secret_key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.turnstile_secret_key" :class="['form-input', { 'secret-input-masked': !passwordVisible.turnstileSecret }]" :placeholder="trans.turnstileSecretKeyPlaceholder">
-              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.turnstileSecret" :label="trans.turnstileSecretKey" @toggle="$emit('toggle-password', 'turnstileSecret')" />
+              <input type="text" name="cloudflare_token" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.cloudflare_token" :class="['form-input', { 'secret-input-masked': !passwordVisible.cloudflareToken }]" :placeholder="trans.cloudflareTokenPlaceholder">
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.cloudflareToken" :label="trans.cloudflareTokenPlaceholder" @toggle="$emit('toggle-password', 'cloudflareToken')" />
             </div>
           </div>
         </div>
+
+        <div class="nz-settings-card-actions nz-settings-card-actions-split">
+          <button type="button" @click="$emit('query-d1-usage')" class="btn btn-sm" :disabled="d1UsageLoading">{{ trans.queryD1Quota }}</button>
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'cloudflare')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
+      </div>
+
+      <div class="settings-section" data-settings-card="account-settings" v-show="settingsSubTab === 'account'">
+        <h2 class="section-title">{{ trans.adminLoginSettings }}</h2>
+
+        <div class="form-group">
+          <label class="form-label">{{ trans.username }}</label>
+          <input
+            type="text"
+            name="settings_admin_user"
+            autocomplete="off"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            v-model="settings.username"
+            class="form-input"
+            placeholder="admin"
+          >
+        </div>
+
+        <div class="inline-help-action mb-3">
+          <button type="button" class="btn btn-sm" @click="$emit('toggle-admin-password-change')">
+            {{ changeAdminPassword ? trans.cancelPasswordChange : trans.changePassword }}
+          </button>
+          <HelpTooltip :text="trans.apiSecretTip" />
+        </div>
+
+        <div v-if="changeAdminPassword" class="form-row">
+          <div class="form-group flex-1">
+            <label class="form-label">{{ trans.password }}</label>
+            <div class="password-input-wrapper">
+              <input
+                :type="passwordVisible.password ? 'text' : 'password'"
+                name="settings_admin_passphrase"
+                autocomplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                v-model="settings.password"
+                class="form-input"
+                :placeholder="settings.password_configured ? '••••••••' : ''"
+              >
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.password" :label="trans.password" @toggle="$emit('toggle-password', 'password')" />
+            </div>
+          </div>
+
+          <div class="form-group flex-1">
+            <label class="form-label">{{ trans.confirmPassword }}</label>
+            <div class="password-input-wrapper">
+              <input
+                :type="passwordVisible.confirmPassword ? 'text' : 'password'"
+                name="settings_admin_passphrase_confirm"
+                autocomplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                v-model="settings.confirm_password"
+                class="form-input"
+                :placeholder="settings.password_configured ? '••••••••' : ''"
+              >
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.confirmPassword" :label="trans.confirmPassword" @toggle="$emit('toggle-password', 'confirmPassword')" />
+            </div>
+          </div>
+        </div>
+
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'account')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
+      </div>
+
+      <div class="settings-section" data-settings-card="credential-settings" v-show="settingsSubTab === 'advanced'">
+        <h2 class="section-title">{{ trans.securityCredentials }}</h2>
 
         <div class="form-row">
           <div class="form-group flex-1">
@@ -631,113 +701,69 @@
           </div>
         </div>
 
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving || userAgentInvalid || appPasswordInvalid" @click="$emit('save-settings-card', 'credentials')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
       </div>
 
-      <div class="settings-section" v-show="settingsSubTab === 'advanced'">
-        <div class="section-title"><span>▸</span> {{ trans.cloudflareSettings }}</div>
+      <TotpPanel v-if="isSecurityView && securitySubTab === 'totp'" :trans="trans" :api-index="selectedApiIndex" />
+
+      <div class="settings-section" data-settings-card="turnstile-settings" v-show="settingsSubTab === 'turnstile'">
+        <h2 class="section-title">Turnstile</h2>
 
         <div class="form-row">
           <div class="form-group flex-1">
-            <label class="form-label">Cloudflare Account ID</label>
-            <input type="text" name="cloudflare_account_id" autocomplete="off" v-model="settings.cloudflare_account_id" class="form-input" :placeholder="trans.cloudflareAccountIdPlaceholder">
+            <div class="checkbox-item">
+              <input type="checkbox" id="cfg_turnstile_enabled" v-model="settings.turnstile_enabled">
+              <label for="cfg_turnstile_enabled"><b>{{ trans.enableTurnstile }}</b></label>
+            </div>
           </div>
+          <div class="form-group flex-1">
+            <div class="checkbox-item">
+              <input type="checkbox" id="cfg_turnstile_login_enabled" v-model="settings.turnstile_login_enabled">
+              <label for="cfg_turnstile_login_enabled">{{ trans.enableTurnstileLogin }}</label>
+              <HelpTooltip :text="trans.turnstileLoginTip" />
+            </div>
+          </div>
+        </div>
 
+        <div class="form-row">
           <div class="form-group flex-1">
             <label class="form-label">
-              Cloudflare API Token
-              <HelpTooltip :text="trans.cloudflareTokenTip" />
+              {{ trans.turnstileSiteKey }}
+              <HelpTooltip :text="trans.turnstileTip" />
             </label>
-            <div class="password-input-wrapper">
-              <input type="text" name="cloudflare_token" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.cloudflare_token" :class="['form-input', { 'secret-input-masked': !passwordVisible.cloudflareToken }]" :placeholder="trans.cloudflareTokenPlaceholder">
-              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.cloudflareToken" :label="trans.cloudflareTokenPlaceholder" @toggle="$emit('toggle-password', 'cloudflareToken')" />
-            </div>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group  flex-1">
-            <button type="button" @click="$emit('query-d1-usage')" class="btn btn-primary btn-lg" :disabled="d1UsageLoading">{{ trans.queryD1Quota }}</button>
-          </div>
-        </div>
-
-      </div>
-
-      <div class="settings-section" v-show="settingsSubTab === 'security'">
-        <div class="section-title"><span>▸</span> {{ trans.adminLoginSettings }}</div>
-
-        <div class="form-group">
-          <label class="form-label">{{ trans.username }}</label>
-          <input
-            type="text"
-            name="settings_admin_user"
-            autocomplete="off"
-            data-lpignore="true"
-            data-1p-ignore="true"
-            data-bwignore="true"
-            data-form-type="other"
-            v-model="settings.username"
-            class="form-input"
-            placeholder="admin"
-          >
-        </div>
-
-        <div class="inline-help-action mb-3">
-          <button type="button" class="btn btn-sm" @click="$emit('toggle-admin-password-change')">
-            {{ changeAdminPassword ? trans.cancelPasswordChange : trans.changePassword }}
-          </button>
-          <HelpTooltip :text="trans.apiSecretTip" />
-        </div>
-
-        <div v-if="changeAdminPassword" class="form-row">
-          <div class="form-group flex-1">
-            <label class="form-label">{{ trans.password }}</label>
-            <div class="password-input-wrapper">
-              <input
-                :type="passwordVisible.password ? 'text' : 'password'"
-                name="settings_admin_passphrase"
-                autocomplete="off"
-                data-lpignore="true"
-                data-1p-ignore="true"
-                data-bwignore="true"
-                data-form-type="other"
-                v-model="settings.password"
-                class="form-input"
-                :placeholder="settings.password_configured ? '••••••••' : ''"
-              >
-              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.password" :label="trans.password" @toggle="$emit('toggle-password', 'password')" />
-            </div>
+            <input type="text" name="turnstile_site_key" autocomplete="off" v-model="settings.turnstile_site_key" class="form-input" :placeholder="trans.turnstileSiteKeyPlaceholder">
           </div>
 
           <div class="form-group flex-1">
-            <label class="form-label">{{ trans.confirmPassword }}</label>
+            <label class="form-label">{{ trans.turnstileSecretKey }}</label>
             <div class="password-input-wrapper">
-              <input
-                :type="passwordVisible.confirmPassword ? 'text' : 'password'"
-                name="settings_admin_passphrase_confirm"
-                autocomplete="off"
-                data-lpignore="true"
-                data-1p-ignore="true"
-                data-bwignore="true"
-                data-form-type="other"
-                v-model="settings.confirm_password"
-                class="form-input"
-                :placeholder="settings.password_configured ? '••••••••' : ''"
-              >
-              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.confirmPassword" :label="trans.confirmPassword" @toggle="$emit('toggle-password', 'confirmPassword')" />
+              <input type="text" name="turnstile_secret_key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model="settings.turnstile_secret_key" :class="['form-input', { 'secret-input-masked': !passwordVisible.turnstileSecret }]" :placeholder="trans.turnstileSecretKeyPlaceholder">
+              <PasswordToggleButton class="password-toggle" :visible="passwordVisible.turnstileSecret" :label="trans.turnstileSecretKey" @toggle="$emit('toggle-password', 'turnstileSecret')" />
             </div>
           </div>
         </div>
 
+        <div class="nz-settings-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'turnstile')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
       </div>
 
-      <PasskeyManager v-show="settingsSubTab === 'security'" :trans="trans" :api-index="selectedApiIndex" :active="activeTab === 'settings'" :available="passkeyAvailable" />
+      <PasskeyManager
+        v-show="isPasskeyView"
+        :trans="trans"
+        :api-index="selectedApiIndex"
+        :active="isPasskeyView"
+        :available="passkeyAvailable"
+      />
 
 
     </div>
 
-    <div v-if="!isNotificationsView" class="settings-save-bar">
+    <div v-if="showSettingsSave" class="settings-save-bar">
       <span class="settings-save-hint">{{ trans.saveHint }}</span>
-      <button @click="$emit('save-settings')" class="btn btn-primary btn-lg" :disabled="saving || userAgentInvalid || appPasswordInvalid">{{ saving ? trans.saving : trans.saveConfig }}</button>
+      <button @click="$emit('save-settings')" class="btn btn-primary btn-lg" :disabled="saving">{{ saving ? trans.saving : trans.saveConfig }}</button>
     </div>
   </div>
 </template>
@@ -745,8 +771,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
+import TotpPanel from './TotpPanel.vue'
 import PasskeyManager from './PasskeyManager.vue'
 import NotificationChannelFields from './NotificationChannelFields.vue'
+import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
 import {
   blankNotificationChannel, MAX_NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES,
   NOTIFICATION_CHANNEL_TYPES, normalizeNotificationDelivery, notificationChannelPreferences
@@ -783,18 +811,28 @@ const props = defineProps({
   d1UsageLoading: { type: Boolean, default: false }
 })
 
-// Keep drafts shared across Settings and Notifications.
+// Keep settings drafts shared across top-level pages.
 const isNotificationsView = computed(() => props.activeTab === 'notifications')
 const generalSubTab = ref('general')
 const notificationSubTab = ref('delivery')
+const isSecurityView = computed(() => props.activeTab === 'security')
+const securitySubTab = ref('account')
+const securitySections = computed(() => [
+  { key: 'account', label: props.trans.securityAccount },
+  { key: 'totp', label: 'TOTP' },
+  { key: 'turnstile', label: 'Turnstile' },
+  { key: 'passkey', label: 'Passkey' }
+])
+const isPasskeyView = computed(() => isSecurityView.value && securitySubTab.value === 'passkey')
+const showSettingsSave = computed(() => props.activeTab === 'settings' && generalSubTab.value === 'general')
 const settingsSubTab = computed({
-  get: () => isNotificationsView.value ? notificationSubTab.value : generalSubTab.value,
+  get: () => isSecurityView.value ? securitySubTab.value : isNotificationsView.value ? notificationSubTab.value : generalSubTab.value,
   set: (value) => { generalSubTab.value = value }
 })
 
 const emit = defineEmits([
   'toggle-password', 'toggle-admin-password-change',
-  'save-settings', 'upload-bg', 'upload-bg-mobile', 'upload-favicon',
+  'save-settings', 'save-settings-card', 'upload-bg', 'upload-bg-mobile', 'upload-favicon',
   'send-test-notification', 'save-notification-card', 'query-d1-usage',
 ])
 
@@ -942,17 +980,6 @@ const canEditSiteSettings = computed(() =>
   isLocalHostname(props.selectedApiBase)
 )
 
-const commonNotificationTimezones = [
-  'UTC',
-  'Asia/Shanghai',
-  'Asia/Hong_Kong',
-  'Asia/Tokyo',
-  'Asia/Singapore',
-  'Europe/London',
-  'Europe/Berlin',
-  'America/New_York',
-  'America/Los_Angeles'
-]
 const EXPIRE_REMINDER_DAYS_MAX = 365
 const CUSTOM_EXPIRE_REMINDER_VALUE = '__custom__'
 const manualCustomExpireReminder = ref(false)
@@ -1340,5 +1367,5 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', closeResourceAlertServerDropdowns)
 })
 
-defineExpose({ validateCspField, cspErrors })
+defineExpose({ validateCspField, cspErrors, showSettingsSave })
 </script>
