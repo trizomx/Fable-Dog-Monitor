@@ -2007,53 +2007,80 @@ body.light #admin-content {
     line-height: 20px;
 }
 
-/* Operation feedback is non-modal. Only the exposed cards take pointer input. */
+/* Keep the same bottom anchor while the cards fan out, like Nezha's Sonner.
+   The inset leaves room for the entrance motion and the existing card shadow. */
 #admin-content .nz-toast-stack {
     --nz-toast-offset: 24px;
+    --nz-toast-air: 20px;
     position: fixed;
-    right: 24px;
-    bottom: calc(var(--nz-toast-offset) + env(safe-area-inset-bottom, 0px));
+    right: 18px;
+    bottom: calc(var(--nz-toast-offset) + env(safe-area-inset-bottom, 0px) - var(--nz-toast-air));
     z-index: 10020;
     display: flex;
     flex-direction: column-reverse;
-    gap: 8px;
-    width: min(356px, calc(100vw - 32px));
+    width: min(368px, calc(100vw - 20px));
+    padding-inline: 6px;
+    pointer-events: none;
+    isolation: isolate;
 }
 
 #admin-content .nz-toast-stack.is-expanded {
-    max-height: calc(100vh - var(--nz-toast-offset) - 20px);
-    max-height: calc(100dvh - var(--nz-toast-offset) - 20px - env(safe-area-inset-bottom, 0px));
-    overflow: auto;
+    max-height: calc(100vh - var(--nz-toast-offset));
+    max-height: calc(100dvh - var(--nz-toast-offset) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
     overscroll-behavior: contain;
+    pointer-events: auto;
+}
+
+#admin-content .nz-toast-track {
+    position: relative;
+    flex: none;
+    height: calc(var(--nz-toast-extent, 66px) + var(--nz-toast-air) + 5px);
 }
 
 #admin-content .nz-toast {
     --nz-toast-accent: var(--nz-info);
-    position: relative;
-    display: flex;
-    flex-shrink: 0;
-    align-items: flex-start;
-    gap: 10px;
+    position: absolute;
+    right: 0;
+    bottom: var(--nz-toast-air);
     width: 100%;
-    padding: 12px 12px 12px 14px;
+    height: var(--nz-toast-height, auto);
     border: 1px solid var(--nz-border);
     border-radius: 8px;
     background: var(--nz-card);
     color: var(--nz-fg);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
-    animation: nz-toast-in 0.18s ease-out;
+    transform-origin: center bottom;
+    transform: translateY(var(--nz-toast-shift, 0px)) scale(var(--nz-toast-scale, 1));
+    pointer-events: auto;
+    transition: transform 340ms cubic-bezier(.22, .8, .24, 1), height 340ms cubic-bezier(.22, .8, .24, 1),
+                opacity 210ms ease, visibility 210ms;
 }
 
-#admin-content .nz-toast-stack:not(.is-expanded) .nz-toast:not(:first-child) {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    height: 100%;
-    transform: translateY(calc(var(--toast-depth) * -9px)) scale(calc(1 - var(--toast-depth) * 0.04));
-    transform-origin: bottom center;
+#admin-content .nz-toast[data-hidden='true'] {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
 }
 
-#admin-content .nz-toast-stack:not(.is-expanded) .nz-toast:not(:first-child) > * {
+/* Only a newly inserted card flies in. Promoting an older card just changes
+   its stack offset instead of replaying its entrance. */
+@starting-style {
+    #admin-content .nz-toast:not([data-hidden='true']) {
+        opacity: 0;
+        transform: translateY(calc(var(--nz-toast-shift, 0px) + 20px)) scale(var(--nz-toast-scale, 1));
+    }
+}
+
+#admin-content .nz-toast-content {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 12px 12px 14px;
+    transition: opacity 210ms ease;
+}
+
+#admin-content .nz-toast-stack:not(.is-expanded) .nz-toast:not(:first-child) .nz-toast-content {
     opacity: 0;
     pointer-events: none;
 }
@@ -2113,13 +2140,11 @@ body.light #admin-content {
     color: var(--nz-fg);
 }
 
-@keyframes nz-toast-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-    #admin-content .nz-toast { animation: none; }
+    #admin-content .nz-toast,
+    #admin-content .nz-toast-content {
+        transition: none;
+    }
 }
 
 /* Stay above settings' sticky save bar. */
@@ -2128,7 +2153,7 @@ body.light #admin-content {
 @media (max-width: 760px) {
     #admin-content .nz-toast-stack {
         --nz-toast-offset: 16px;
-        right: 16px;
+        right: 10px;
     }
 
     #admin-content .nz-toast-stack.nz-toast-stack-raised { --nz-toast-offset: 88px; }
