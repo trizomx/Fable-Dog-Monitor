@@ -210,7 +210,7 @@ https://你的 Worker 域名/admin?edit=<serverId>
 4. 点击复制按钮，选择目标系统与 Agent。原版 Linux 还可选择安装用户。
 5. 在目标服务器上执行复制出的安装命令。
 
-**Fable Dog Agent 1.1.5i** 支持 Linux amd64 / arm64 的 systemd 和 Alpine/OpenRC。后台复制的一行命令通过同源 `/agent/install` 完整下载包装器，包装器再验证 [本仓库固定 Release](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5i) 的脚本后安装。没有把上报密钥放进下载 URL，没有流式交给 shell。对全站使用 Cloudflare 质询规则时，可能需要允许公开读取这个固定下载路径；它不访问节点配置或数据库。也可以手动下载并校验发行版资产。成功后直接运行 `fable-dog-agent.sh`，中文菜单可独立更新脚本或 Agent。原版安装方式照旧。详见 [Agent 管理与发布说明](agent/RELEASE.md)。
+**Fable Dog Agent 1.1.5j** 支持 Linux amd64 / arm64 的 systemd 和 Alpine/OpenRC。后台复制的一行命令通过同源 `/agent/install` 完整下载包装器，包装器再验证 [本仓库固定 Release](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5j) 的脚本后安装。没有把上报密钥放进下载 URL，没有流式交给 shell。对全站使用 Cloudflare 质询规则时，可能需要允许公开读取这个固定下载路径；它不访问节点配置或数据库。也可以手动下载并校验发行版资产。成功后直接运行 `fable-dog-agent.sh`，中文菜单可独立更新脚本或 Agent。原版安装方式照旧。详见 [Agent 管理与发布说明](agent/RELEASE.md)。
 
 如果服务器数量较多，也可以在「设置 → 站点设置」中开启 **自动发现**：安装 Agent 时不传 `-id`，首次上报时服务端会自动创建服务器，名称取 `-name` 参数，未传则使用请求的连接来源 IP（`CF-Connecting-IP`）。若已存在同名服务器则不会新建也不会复用，服务端直接拒绝本次上报（返回 404），Agent 输出提示后直接退出。新建的服务器最多延迟约 2 分钟出现在首页；建号失败、或服务端未开启自动发现（空 `id` 上报只收到普通 404）时，同样只输出一条提示后退出，不重试、不发送通知，也不留下任何标记文件。该开关默认关闭。
 

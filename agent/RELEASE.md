@@ -4,9 +4,9 @@
 
 ## 安装与管理
 
-- [发行版 1.1.5i](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5i)
-- [管理脚本 fable-dog-agent.sh](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5i/fable-dog-agent.sh)
-- [SHA256SUMS](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5i/SHA256SUMS)
+- [发行版 1.1.5j](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5j)
+- [管理脚本 fable-dog-agent.sh](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5j/fable-dog-agent.sh)
+- [SHA256SUMS](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5j/SHA256SUMS)
 
 支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils flock`。其他系统、架构和普通用户安装仍使用原版入口。
 
@@ -15,6 +15,8 @@
 「更新 Agent」会校验同一官方索引里的 Agent 和配套脚本后一起切换；两个组件都无需更新时不重启。也可单独安装与当前 Agent 兼容的脚本修订版。版本不匹配时拒绝更新，切换失败会尝试同时还原两项。旧版 1.1.5c 的标准安装会先停旧服务再迁移，1.1.5d 继续使用相同服务名；新版本启动失败会尝试还原。若另外运行原版探针，请避免使用同一 UUID 同时上报。
 
 卸载只删除 Agent 二进制和服务，保留管理脚本、节点配置和 SQLite 历史。历史仍默认不写盘；后台按节点开启，或本地用 `--offline-history=on` 开启，本地 `off` 优先。没有自动更新。
+
+从 1.1.5j 起可在后台试迁和下发同部署的上报地址，详见[迁移说明](../docs/agent-endpoint-migration.md)。
 
 ## 发布和独立更新索引
 
