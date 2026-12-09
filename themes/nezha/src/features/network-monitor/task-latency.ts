@@ -47,6 +47,8 @@ export function appendTaskLatency(
 		labels.add(label);
 		ids.add(item.task_id);
 		next.push({
+			// The API supplies panel order. Sequential chart IDs preserve it in
+			// both the network buttons and legend without sorting by name.
 			monitor_id: 100 + next.length,
 			monitor_name: label,
 			server_id: id,

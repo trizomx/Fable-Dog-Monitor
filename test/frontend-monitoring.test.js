@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { assignedMonitorNodeIds, currentTaskResult, defaultTaskForm, latencyKinds, monitorLabels, monitorResultState, monitorTaskPayload, taskFormFrom } from '../src/frontend/views/admin/monitoring.js'
+import { assignedMonitorNodeIds, currentTaskResult, defaultTaskForm, latencyKinds, monitorLabels, monitorResultState, monitorTaskPayload, moveMonitorTask, taskFormFrom } from '../src/frontend/views/admin/monitoring.js'
 
 import { monitorAvailability, monitorHistoryPaths, monitorSort, prepareMonitorHistory } from '../src/frontend/utils/monitoringPresentation.js'
 
@@ -83,7 +83,10 @@ test('old probe fields are no longer editable but established serializers remain
   assert.match(admin, /custom_ct:\s*server\.custom_ct\s*\?\?\s*''/)
   assert.match(admin, /ping_mode:\s*server\.ping_mode\s*===\s*'icmp'/)
   assert.match(admin, /value === 0 \|\| value === '0'/)
-  assert.match(admin, /custom_ct_name:\s*settings\.value\.custom_ct_name\.trim\(\)/)
+  assert.match(admin, /custom_ct_name:\s*settingsData\.custom_ct_name\s*\|\|/)
+  const cardSave = admin.match(/const saveSettingsCard =[\s\S]*?\nconst /)?.[0] || ''
+  assert.match(cardSave, /action:\s*'save_settings'/)
+  assert.doesNotMatch(cardSave, /\b(?:custom_ct(?:_name)?|node_1|ping_mode)\s*:/)
   assert.match(admin, /custom_ct:\s*pingNodeValidation\.values\.custom_ct/)
 })
 
@@ -174,4 +177,13 @@ test('monitoring owns a single aligned page header, with visual-only loading and
   assert.equal(monitorLabels('zh').empty, '空')
   assert.equal(monitorLabels('zh-TW').empty, '空')
   assert.match(panel, /\.monitoring-editor input\[type='checkbox'\] \{ accent-color: var\(--nz-primary\)/)
+})
+
+test('moving a task preserves the relative order of all remaining entries', () => {
+  const tasks = ['a','b','c','d'].map(id => ({ id }))
+  assert.deepEqual(moveMonitorTask(tasks, 'a', 'c').map(task => task.id), ['b','c','a','d'])
+  assert.deepEqual(moveMonitorTask(tasks, 'd', 'b').map(task => task.id), ['a','d','b','c'])
+  assert.equal(moveMonitorTask(tasks, 'b', 'b'), tasks)
+  assert.equal(moveMonitorTask(tasks, 'unknown', 'b'), tasks)
+  assert.deepEqual(tasks.map(task => task.id), ['a','b','c','d'])
 })

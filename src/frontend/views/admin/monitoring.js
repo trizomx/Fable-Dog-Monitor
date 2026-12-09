@@ -72,3 +72,14 @@ export function monitorTaskPayload(form) {
   }
   return { action: 'monitorSave', task }
 }
+
+
+export function moveMonitorTask(tasks, fromId, toId) {
+  const from = tasks.findIndex(task => task.id === fromId)
+  const to = tasks.findIndex(task => task.id === toId)
+  if (from < 0 || to < 0 || from === to) return tasks
+  const reordered = [...tasks]
+  const [moved] = reordered.splice(from, 1)
+  reordered.splice(to, 0, moved)
+  return reordered
+}

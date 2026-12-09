@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { buildMonitorSeries } from "@/features/network-monitor/monitor-series";
 import { appendTaskLatency } from "@/features/network-monitor/task-latency";
 import type { NezhaMonitor } from "@/types/nezha-api";
 
@@ -41,4 +42,24 @@ test("new task latency appears alongside legacy history, without inferring packe
 	expect(appendTaskLatency([old], newLatency, "another", "Other Node")).toEqual(
 		[old],
 	);
+});
+
+test("network labels and chart values preserve task order rather than alphabetical or ID order", () => {
+	const labels = ["上海移动", "上海电信", "上海联通"];
+	const result = {
+		id: "test",
+		hours: 24,
+		bucket_seconds: 3600,
+		series: labels.map((name, i) => ({
+			task_id: String(100 - i),
+			name,
+			points: [{ bucket_start: 1000, avg_latency_ms: 20 + i }],
+		})),
+	};
+	const { chartDataKey, chartData, formattedData } = buildMonitorSeries(
+		appendTaskLatency([], result, "test", "Test Node"),
+	);
+	expect(chartDataKey).toEqual(labels);
+	expect(chartDataKey.map((key) => chartData[key]?.[0]?.avg_delay)).toEqual([20, 21, 22]);
+	expect(chartDataKey.map((key) => formattedData[0]?.[key])).toEqual([20, 21, 22]);
 });

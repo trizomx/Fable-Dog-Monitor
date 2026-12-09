@@ -857,7 +857,16 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									}
 								/>
 								{activeCharts.length !== 1 && (
-									<ChartLegend content={<ChartLegendContent />} />
+									<ChartLegend
+										itemSorter={({ dataKey }) => {
+											const index =
+												typeof dataKey === "string"
+													? chartDataKey.indexOf(dataKey)
+													: -1;
+											return index < 0 ? chartDataKey.length : index;
+										}}
+										content={<ChartLegendContent />}
+									/>
 								)}
 								{chartElements}
 							</ComposedChart>

@@ -313,3 +313,64 @@ test('a pre-extension database migrates its selected TCP task without changing e
   assert.equal(await f.db.prepare("SELECT name FROM sqlite_master WHERE name = 'monitor_alert_state'").first(),null);
   assert.equal((await f.db.prepare('SELECT cpu FROM metrics_history WHERE id=1').first()).cpu,70.5);
 });
+
+test('display reorder persists atomically without revising plans or samples and reaches every network history range', async t => {
+  const f = await fixture(t);
+  const create = async overrides => {
+    const response = await f.admin({ action: 'monitorSave', task: validTask(overrides) });
+    assert.equal(response.status, 200, await response.clone().text());
+    return (await response.json()).task;
+  };
+  const list = async () => (await (await f.admin({ action: 'monitorList' })).json()).tasks;
+  const idsOf = tasks => tasks.map(task => task.id);
+  const telecom = await create({ name: '上海电信', sort_order: 0 });
+  const unicom = await create({ name: '上海联通', sort_order: 0 });
+  const mobile = await create({ name: '上海移动', sort_order: 0 });
+  const inactive = await create({ name: '暂停', enabled: false });
+  const other = await create({ name: '不同节点', node_ids: [ID_B] });
+  const removed = await create({ name: '已删除' });
+  assert.equal((await f.admin({ action: 'monitorRemove', id: removed.id, revision: 1 })).status, 200);
+  const when = Date.now() - 60_000;
+  const samples = [telecom, unicom, mobile].map(({ id }, index) => ({
+    id, revision: 1, checked_at: when, ok: true, latency_ms: 20 + index, code: 'ok'
+  }));
+  assert.equal((await (await f.send(ID_A, samples)).json()).accepted.length, 3);
+  const plan = await (await f.plan(ID_A)).json();
+  const tasksBefore = await list();
+  const expected = idsOf(tasksBefore);
+  const publicBefore = expected.filter(id => samples.some(s => s.id === id));
+  const publicSeries = async hours => (await (await f.public('/api/monitor/latency?id=' + ID_A + '&hours=' + hours, f.auth)).json()).series;
+  assert.deepEqual((await publicSeries(1)).map(s => s.task_id), publicBefore, 'old ties use the same sort fallback');
+  const order = [other.id, mobile.id, inactive.id, telecom.id, unicom.id];
+  const payload = { action: 'monitorReorder', ids: order, expected };
+  assert.equal((await f.admin(payload, {})).status, 401);
+  assert.equal((await f.admin({ ...payload, ids: [other.id, other.id, telecom.id, unicom.id, mobile.id] })).status, 400);
+  assert.equal((await f.admin({ ...payload, ids: order.slice(1), expected: expected.filter(id => id !== other.id) })).status, 409);
+  const result = await f.admin(payload);
+  assert.equal(result.status, 200, await result.clone().text());
+  assert.deepEqual(await result.json(), { ids: order });
+  assert.deepEqual(idsOf(await list()), order);
+  for (const hours of [0.167, 0.5, 1, 24, 168, 720]) {
+    const series = await publicSeries(hours);
+    assert.deepEqual(series.map(t => t.name), ['上海移动', '上海电信', '上海联通']);
+    assert.deepEqual(series.map(t => t.points[0].avg_latency_ms), [22, 20, 21]);
+  }
+  assert.deepEqual(await (await f.plan(ID_A)).json(), plan, 'probe plans are unchanged');
+  for (const task of await list()) {
+    const before = tasksBefore.find(old => task.id === old.id);
+    assert.deepEqual({ ...task, sort_order: 0 }, { ...before, sort_order: 0 });
+  }
+  assert.equal((await f.db.prepare('SELECT sort_order FROM monitor_tasks WHERE id=?').bind(removed.id).first()).sort_order, removed.sort_order);
+  assert.equal((await f.admin({ action: 'monitorSave', task: validTask({ id: mobile.id, revision: 1, name: '已改名' }) })).status, 200);
+  assert.deepEqual(idsOf(await list()), order, 'editing preserves the dragged position');
+  const appended = await create({ name: '新任务' });
+  const newOrder = [...order, appended.id];
+  assert.deepEqual(idsOf(await list()), newOrder);
+  assert.equal((await f.admin({ ...payload, expected: order })).status, 409, 'new tasks cannot disappear');
+  const [r1, r2] = await Promise.all([
+    f.admin({ ...payload, ids: [...newOrder].reverse(), expected: newOrder }),
+    f.admin({ ...payload, ids: newOrder.slice(1).concat(newOrder[0]), expected: newOrder })
+  ]);
+  assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
+  assert.deepEqual(idsOf(await list()), (await (r1.status === 200 ? r1 : r2).json()).ids);
+});

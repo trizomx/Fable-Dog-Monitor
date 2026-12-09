@@ -3,10 +3,10 @@ import { checkExtendedMetricHistory } from '../../plugins/advancedHistory/index.
 import { checkAuth, hasAppPasswordAccess } from '../../middleware/auth.js';
 import {
   MONITOR_ID, MONITOR_SCHEMA, MONITOR_LEASE_SECONDS, MonitorInputError,
-  normalizeMonitorTask, normalizeMonitorRemoval, normalizeMonitorHistory, readMonitorResultBatch
+  normalizeMonitorTask, normalizeMonitorRemoval, normalizeMonitorReorder, normalizeMonitorHistory, readMonitorResultBatch
 } from './protocol.js';
 import {
-  listMonitorTasks, saveMonitorTask, removeMonitorTask, isKnownMonitorNode,
+  listMonitorTasks, saveMonitorTask, removeMonitorTask, reorderMonitorTasks, isKnownMonitorNode,
   listMonitorPlan, storeMonitorResults, readMonitorHistory, readNodeLatency
 } from './store.js';
 
@@ -33,6 +33,11 @@ function adminAction(callback) {
 export const monitorAdminActions = {
   monitorList: adminAction(async db => ({ tasks: await listMonitorTasks(db) })),
   monitorSave: adminAction(async (db, data) => ({ task: await saveMonitorTask(db, normalizeMonitorTask(data.task), Date.now()) })),
+  monitorReorder: adminAction(async (db, data) => {
+    const order = normalizeMonitorReorder(data.ids, data.expected);
+    await reorderMonitorTasks(db, order);
+    return { ids: order.ids };
+  }),
   monitorHistory: adminAction((db, data) => readMonitorHistory(db, normalizeMonitorHistory(data.id, data.days, data.node_id ?? null))),
   monitorRemove: adminAction(async (db, data) => {
     const { id, revision } = normalizeMonitorRemoval(data.id, data.revision);

@@ -94,13 +94,15 @@ function assignment(task, node) {
 // visibility metadata deliberately do not publish any samples or node identities.
 const visibleNode = "COALESCE(CAST(s.is_hidden AS TEXT), '0') IN ('0','0.0')";
 const latencyTask = "t.kind IN ('tcp','icmp')";
+// Keep the server authoritative for legacy ties as well as explicit drag order.
+const taskDisplayOrder = 't.sort_order, t.name COLLATE NOCASE, t.id';
 const floorHour = t => Math.floor(t / HOUR_MS) * HOUR_MS;
 
 export async function listMonitorTasks(db) {
   await ensure(db);
   const [taskRows, nodeRows, latestRows] = await db.batch([
     db.prepare(`SELECT id,revision,name,kind,target,interval_seconds,timeout_seconds,enabled,node_mode,sort_order
-      FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask} ORDER BY sort_order ASC,updated_at DESC,id LIMIT ?`).bind(MAX_MONITOR_TASKS),
+      FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask} ORDER BY ${taskDisplayOrder} LIMIT ?`).bind(MAX_MONITOR_TASKS),
     db.prepare(`SELECT n.task_id,n.node_id FROM monitor_task_nodes n
       JOIN monitor_tasks t ON t.id=n.task_id AND t.deleted_at IS NULL AND ${latencyTask} ORDER BY n.node_id`),
     db.prepare(`SELECT r.task_id,r.node_id,r.checked_at,r.ok,r.latency_ms,r.code
@@ -141,11 +143,13 @@ export async function saveMonitorTask(db, task, now) {
   const slotArgs = !task.enabled ? [] : [...(task.node_mode === 'all' ? [] : [JSON.stringify(task.node_ids)]), id, MAX_TASKS_PER_NODE];
   const save = task.id
     ? db.prepare(`UPDATE monitor_tasks SET revision=?,series_id=series_id + CASE WHEN kind<>? OR target<>? THEN 1 ELSE 0 END,
-      name=?,kind=?,target=?,interval_seconds=?,timeout_seconds=?,enabled=?,node_mode=?,sort_order=?,updated_at=?,write_id=?
-      WHERE id=? AND revision=? AND deleted_at IS NULL AND (${enoughSlots})`)
+      name=?,kind=?,target=?,interval_seconds=?,timeout_seconds=?,enabled=?,node_mode=?,sort_order=COALESCE(?,sort_order),updated_at=?,write_id=?
+      WHERE id=? AND revision=? AND deleted_at IS NULL AND (${enoughSlots}) RETURNING sort_order`)
       .bind(revision,task.kind,task.target,...fields,id,task.revision,...slotArgs)
     : db.prepare(`INSERT INTO monitor_tasks (id,revision,name,kind,target,interval_seconds,timeout_seconds,enabled,node_mode,sort_order,updated_at,write_id)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask})<? AND (${enoughSlots})`)
+      SELECT ?,?,?,?,?,?,?,?,?,COALESCE(?,(SELECT COALESCE(MAX(sort_order),-1)+1
+        FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask})),?,?
+      WHERE (SELECT COUNT(*) FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask})<? AND (${enoughSlots}) RETURNING sort_order`)
       .bind(id,revision,...fields,MAX_MONITOR_TASKS,...slotArgs);
   const guard = 'EXISTS (SELECT 1 FROM monitor_tasks WHERE id=? AND write_id=?)';
   const remove = db.prepare(`DELETE FROM monitor_task_nodes WHERE task_id=? AND ${guard}`).bind(id,id,write);
@@ -160,7 +164,23 @@ export async function saveMonitorTask(db, task, now) {
     }
     throw new MonitorInputError('monitorTaskLimit',409);
   }
-  return { ...task, id, revision, results: [] };
+  return { ...task, id, revision, sort_order: saved.results[0].sort_order, results: [] };
+}
+
+export async function reorderMonitorTasks(db, { ids, expected }) {
+  await ensure(db);
+  // A single conditional D1 write avoids harmless concurrent reports changing
+  // the order and prevents stale admin tabs from losing a different reorder or
+  // a newly added task. Do not change revisions, assignments or history series.
+  const result = await db.prepare(`WITH requested(id,position) AS (
+      SELECT value,CAST(key AS INTEGER) FROM json_each(?1)
+    ), current AS MATERIALIZED (
+      SELECT t.id FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask} ORDER BY ${taskDisplayOrder}
+    )
+    UPDATE monitor_tasks SET sort_order=(SELECT position FROM requested WHERE requested.id=monitor_tasks.id)
+    WHERE id IN (SELECT id FROM requested) AND ?2=(SELECT json_group_array(id) FROM current)`)
+    .bind(JSON.stringify(ids), JSON.stringify(expected)).run();
+  if (result.meta?.changes !== ids.length) throw new MonitorInputError('monitorOrderConflict', 409);
 }
 
 export async function removeMonitorTask(db, id, revision, now) {
@@ -255,12 +275,12 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
     ? `${eligibility} SELECT t.id AS task_id,t.name,r.checked_at AS bucket_start,r.latency_ms AS avg_latency_ms
        ${scope} LEFT JOIN monitor_results r ON r.task_id=t.id AND r.revision=t.revision AND r.node_id=s.id
         AND r.ok=1 AND r.latency_ms IS NOT NULL AND r.checked_at BETWEEN ?1 AND ?2
-       WHERE s.id=?3 AND ${nodeFilter} ORDER BY t.sort_order,t.id`
+       WHERE s.id=?3 AND ${nodeFilter} ORDER BY ${taskDisplayOrder}`
     : `${eligibility} SELECT t.id AS task_id,t.name,(h.bucket_start/${size})*${size} AS bucket_start,
          ROUND(SUM(h.latency_sum)/NULLIF(SUM(h.latency_count),0),2) AS avg_latency_ms
        ${scope} LEFT JOIN monitor_hourly h ON h.task_id=t.id AND h.series_id=t.series_id AND h.node_id=s.id
          AND h.bucket_start BETWEEN ?1 AND ?2
-       WHERE s.id=?3 AND ${nodeFilter} GROUP BY t.id,bucket_start ORDER BY t.sort_order,t.id,bucket_start`;
+       WHERE s.id=?3 AND ${nodeFilter} GROUP BY t.id,bucket_start ORDER BY ${taskDisplayOrder},bucket_start`;
   const from = now - hours * HOUR_MS;
   // Keep a partial current bucket for the long charts, but do not pretend a
   // whole hour represents the 10m/30m/1h chart: those report only an exact RTT.

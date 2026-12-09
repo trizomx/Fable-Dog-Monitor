@@ -2372,7 +2372,8 @@ html.admin-theme-fade::view-transition-old(root) {
   gap: .75rem;
 }
 #admin-content .nz-notify-heading { margin-bottom: 1rem; }
-#admin-content .nz-notify-heading .section-title { margin: 0; }
+#admin-content .nz-notify-heading .section-title,
+#admin-content .totp-head .section-title { margin: 0; }
 #admin-content .nz-notify-card {
   border: 1px solid var(--nz-border, var(--border-color));
   border-radius: .65rem;

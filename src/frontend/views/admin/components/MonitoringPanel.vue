@@ -3,8 +3,8 @@
     <header class="nz-page-head monitoring-page-head">
       <h1>{{ labels.title }}</h1>
       <div class="monitoring-actions">
-        <button type="button" class="btn" :disabled="loading || mutating" @click="loadTasks">{{ trans.refresh }}</button>
-        <button type="button" class="btn btn-primary" :disabled="mutating || !nodeOptions.length"
+        <button type="button" class="btn" :disabled="loading || mutating || !!drag" @click="loadTasks">{{ trans.refresh }}</button>
+        <button type="button" class="btn btn-primary" :disabled="mutating || !!drag || !nodeOptions.length"
           :title="nodeOptions.length ? undefined : labels.noNodes" aria-haspopup="dialog" @click="startEdit()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{{ labels.create }}
         </button>
@@ -23,9 +23,19 @@
       <span>{{ labels.empty }}</span>
     </div>
 
-    <ul v-if="tasks.length" class="monitoring-list">
-      <li v-for="task in tasks" :key="task.id">
+    <p id="monitoring-reorder-hint" class="monitoring-sr-only">{{ labels.reorderHint }}</p>
+    <ul v-if="tasks.length" ref="taskList" class="monitoring-list" :class="{ 'is-reordering': drag?.started }">
+      <li v-for="task in tasks" :key="task.id" :data-monitor-task="task.id"
+          :class="dragRowClass(task.id)">
         <div class="monitoring-row">
+          <button type="button" class="monitoring-drag" data-monitor-drag
+            :aria-label="labels.reorder.replace('{name}', task.name)" :title="labels.reorderHint"
+            aria-describedby="monitoring-reorder-hint"
+            :aria-disabled="!canReorder"
+            @pointerdown="startDrag(task.id, $event)" @pointermove="moveDrag" @pointerup="endDrag"
+            @pointercancel="cancelDrag" @lostpointercapture="cancelDrag" @keydown="reorderFromKeyboard(task.id, $event)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
           <span class="monitoring-identity">
             <strong :title="task.name">{{ task.name }}</strong>
             <span class="monitoring-meta">
@@ -39,11 +49,11 @@
           </span>
           <div class="monitoring-actions">
             <button type="button" class="btn monitoring-icon" :aria-label="trans.edit" :title="trans.edit"
-              :disabled="mutating" aria-haspopup="dialog" @click="startEdit(task)">
+              :disabled="mutating || !!drag" aria-haspopup="dialog" @click="startEdit(task)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M10 14l-1 4 4-1L21 9a2.8 2.8 0 0 0-4-4z" /></svg>
             </button>
             <button type="button" class="btn monitoring-icon monitoring-remove" :aria-label="trans.delete"
-              :title="trans.delete" :disabled="mutating" @click="remove(task)">
+              :title="trans.delete" :disabled="mutating || !!drag" @click="remove(task)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v5m4-5v5M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
             </button>
             <button type="button" class="btn monitoring-icon monitoring-chevron"
@@ -143,9 +153,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import MonitorHistory from '../../../components/MonitorHistory.vue'
-import { monitorSort } from '../../../utils/monitoringPresentation.js'
 import { currentLang } from '../../../utils/i18n.js'
-import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
+import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, moveMonitorTask, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -170,6 +179,11 @@ const error = ref('')
 const localTime = ref(Date.now())
 const expandedId = ref(null)
 const historyNodeId = ref('')
+const taskList = ref(null)
+const drag = ref(null)
+const canReorder = computed(() => !loading.value && !mutating.value && !form.value && tasks.value.length > 1)
+let pointerFrame = null
+let lastPointer = null
 let editorLauncher
 let ticker
 let disposed = false
@@ -220,12 +234,122 @@ async function loadTasks() {
     if (disposed || version !== readVersion) return
     if (result?.error) throw new Error(result.error)
     if (!Array.isArray(result?.data?.tasks)) throw new Error(props.trans.operationFailed)
-    tasks.value = monitorSort(result.data.tasks.filter(task => Object.hasOwn(latencyKinds, task.kind)))
+    // The server uses the same ordering for public network series and this list.
+    tasks.value = result.data.tasks.filter(task => Object.hasOwn(latencyKinds, task.kind))
     if (!tasks.value.some(task => task.id === expandedId.value)) expandedId.value = null
   } catch (cause) {
     if (!disposed && version === readVersion) error.value = errorText(cause?.message)
   } finally {
     if (!disposed && version === readVersion) loading.value = false
+  }
+}
+
+function dragRowClass(id) {
+  const current = drag.value
+  if (!current?.started) return {}
+  const from = tasks.value.findIndex(task => task.id === current.from)
+  const to = tasks.value.findIndex(task => task.id === current.to)
+  return {
+    'monitoring-dragging': id === current.from,
+    'monitoring-insert-before': id === current.to && to < from,
+    'monitoring-insert-after': id === current.to && to > from
+  }
+}
+
+function startDrag(id, event) {
+  if (!canReorder.value || drag.value || !event.isPrimary || event.button !== 0) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  drag.value = { pointer: event.pointerId, from: id, to: id, y: event.clientY, started: false }
+}
+
+function updateDragTarget(x, y) {
+  const row = document.elementFromPoint(x, y)?.closest('[data-monitor-task]')
+  if (row && taskList.value?.contains(row)) drag.value.to = row.dataset.monitorTask
+}
+
+function dragScroll() {
+  pointerFrame = null
+  if (!drag.value?.started || !lastPointer) return
+  const { x, y } = lastPointer
+  const edge = 64
+  const velocity = y < edge ? -Math.min(24, (edge-y)/3) :
+    y > window.innerHeight - edge ? Math.min(24, (y-window.innerHeight+edge)/3) : 0
+  if (velocity) {
+    window.scrollBy({ top: velocity, behavior: 'instant' })
+    updateDragTarget(x, y)
+  }
+  pointerFrame = requestAnimationFrame(dragScroll)
+}
+
+function moveDrag(event) {
+  if (drag.value?.pointer !== event.pointerId) return
+  if (!drag.value.started && Math.abs(event.clientY - drag.value.y) < 5) return
+  drag.value.started = true
+  lastPointer = { x: event.clientX, y: event.clientY }
+  updateDragTarget(lastPointer.x, lastPointer.y)
+  if (pointerFrame === null) pointerFrame = requestAnimationFrame(dragScroll)
+}
+
+function cancelDrag(event) {
+  if (event && drag.value?.pointer !== event.pointerId) return
+  if (pointerFrame !== null) cancelAnimationFrame(pointerFrame)
+  pointerFrame = null
+  lastPointer = null
+  drag.value = null
+}
+
+function endDrag(event) {
+  const current = drag.value
+  if (current?.pointer !== event.pointerId) return
+  if (current.started) updateDragTarget(event.clientX, event.clientY)
+  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-monitor-task]')
+  cancelDrag()
+  if (current.started && row && taskList.value?.contains(row)) void persistOrder(current.from, current.to)
+}
+
+function reorderFromKeyboard(id, event) {
+  if (!canReorder.value || drag.value || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const from = tasks.value.findIndex(task => task.id === id)
+  const to = event.key === 'Home' ? 0 : event.key === 'End' ? tasks.value.length - 1 :
+    from + (event.key === 'ArrowUp' ? -1 : 1)
+  const target = tasks.value[to]
+  if (target) void persistOrder(id, target.id, true)
+}
+
+async function persistOrder(from, to, restoreFocus = false) {
+  if (!canReorder.value) return
+  const previous = tasks.value
+  const reordered = moveMonitorTask(previous, from, to)
+  if (previous === reordered) return
+  const ids = reordered.map(task => task.id)
+  error.value = ''
+  mutating.value = true
+  tasks.value = reordered
+  try {
+    const result = await props.request({ action: 'monitorReorder', ids, expected: previous.map(task => task.id) })
+    if (disposed) return
+    if (result?.error || !Array.isArray(result?.data?.ids) ||
+        result.data.ids.length !== ids.length || result.data.ids.some((id, index) => id !== ids[index])) {
+      throw new Error(result?.error || props.trans.operationFailed)
+    }
+  } catch (cause) {
+    if (disposed) return
+    tasks.value = previous
+    // The write may have succeeded before a network failure. Read the latest
+    // server order rather than leaving an optimistic or conflicted view behind.
+    await loadTasks()
+    if (!disposed && !error.value) error.value = cause?.message === 'monitorOrderConflict' ?
+      labels.value.orderConflict : errorText(cause?.message)
+  } finally {
+    if (!disposed) {
+      mutating.value = false
+      if (restoreFocus) {
+        await nextTick()
+        const row = Array.from(taskList.value?.children || []).find(el => el.dataset.monitorTask === from)
+        row?.querySelector('[data-monitor-drag]')?.focus({ preventScroll: true })
+      }
+    }
   }
 }
 
@@ -267,6 +391,8 @@ async function save() {
     formError.value = form.value.node_mode === 'selected' && !form.value.node_ids.length ? labels.value.selectNode : labels.value.invalidTask
     return
   }
+  // Reordering owns sort_order; do not send an old position from the edit dialog.
+  delete payload.task.sort_order
   mutating.value = true
   formError.value = ''
   try {
@@ -307,6 +433,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  cancelDrag()
   clearInterval(ticker)
 })
 </script>
@@ -331,10 +458,30 @@ onBeforeUnmount(() => {
   background: light-dark(#fff, #181818);
   box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
 }
+.monitoring-list > li { position: relative; }
+.monitoring-list.is-reordering { user-select: none; cursor: grabbing; }
+.monitoring-list.is-reordering :deep(*) { cursor: grabbing; }
+.monitoring-list .monitoring-dragging .monitoring-row { opacity: .55; }
+.monitoring-insert-before::before, .monitoring-insert-after::after {
+  content: ""; position: absolute; z-index: 1; pointer-events: none;
+  inset-inline: 4px; height: 2px; border-radius: 2px; background: var(--nz-primary);
+}
+.monitoring-insert-before::before { top: -1px; }
+.monitoring-insert-after::after { bottom: -1px; }
+.monitoring-drag {
+  display: inline-grid; place-items: center; width: 28px; height: 32px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--nz-muted-fg);
+  cursor: grab; touch-action: none; padding: 0;
+}
+.monitoring-drag:hover, .monitoring-drag:focus-visible { background: var(--nz-muted); color: var(--nz-fg); }
+.monitoring-drag:focus-visible { outline: 2px solid var(--nz-primary); outline-offset: 1px; }
+.monitoring-drag[aria-disabled='true'] { opacity: .45; cursor: default; }
+.monitoring-drag svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; pointer-events: none; }
+.monitoring-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .monitoring-list li + li { border-top: 1px solid var(--nz-border); }
 .monitoring-row {
   display: grid; align-items: center; gap: 8px 14px;
-  grid-template-columns: minmax(0, 1fr) 60px max-content max-content;
+  grid-template-columns: auto minmax(0, 1fr) 60px max-content max-content;
   min-width: 0; padding: 8px 12px;
 }
 .monitoring-identity { display: flex; align-items: baseline; gap: 6px 12px; min-width: 0; }
@@ -383,7 +530,7 @@ onBeforeUnmount(() => {
 @media (max-width: 620px) {
   #admin-content .monitoring-editor { padding: 18px; }
   .monitoring-form-grid { gap: 9px 12px; }
-  .monitoring-row { grid-template-columns: minmax(0, 1fr) max-content max-content; gap: 6px; }
+  .monitoring-row { grid-template-columns: auto minmax(0, 1fr) max-content max-content; gap: 6px; }
   .monitoring-identity { display: grid; gap: 2px; }
   .monitoring-identity strong { max-width: 100%; }
   .monitoring-time { display: none; }

@@ -11,7 +11,11 @@
     <template v-else-if="codes.length">
       <p role="status">{{ trans.totpSavedCodes }}</p>
       <ul class="totp-codes"><li v-for="code in codes" :key="code"><code>{{ code }}</code></li></ul>
-      <button class="btn btn-primary" type="button" @click="dismiss">{{ trans.totpDone }}</button>
+      <div class="totp-buttons totp-code-actions">
+        <button class="btn btn-sm" type="button" @click="copyCodes">{{ codesCopied ? trans.copied : trans.copy }}</button>
+        <button class="btn btn-sm" type="button" @click="downloadCodes">{{ trans.save }}</button>
+        <button class="btn btn-primary btn-sm totp-code-done" type="button" @click="dismiss">{{ trans.totpDone }}</button>
+      </div>
     </template>
     <form v-else-if="pending" class="totp-form" @submit.prevent="submit('totp_confirm')">
       <p class="totp-hint">{{ trans.totpScan }}</p>
@@ -46,6 +50,58 @@ import qrcode from 'qrcode-generator'
 import { http, DEFAULT_REQUEST_TIMEOUT_MS } from '../../../utils/http.js'
 const props=defineProps({trans:{type:Object,required:true},apiIndex:{type:Number,default:0}})
 const enabled=ref(false), known=ref(false), busy=ref(false), remaining=ref(0), mode=ref(''), password=ref(''), factor=ref(''), pending=ref(null), codes=ref([]), message=ref('')
+const codesCopied = ref(false)
+const codesText = () => codes.value.length ? codes.value.join('\n') + '\n' : ''
+
+async function copyCodes() {
+  const text = codesText()
+  if (!text) return
+  const v = version
+  let copied = false
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      copied = true
+    } catch (_) {}
+  }
+  if (v !== version || !codes.value.length) return
+  if (!copied) {
+    const previousFocus = document.activeElement
+    const input = document.createElement('textarea')
+    input.value = text
+    input.readOnly = true
+    input.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+    try {
+      document.body.append(input)
+      input.select()
+      copied = document.execCommand('copy')
+    } catch (_) {
+      copied = false
+    } finally {
+      input.remove()
+      previousFocus?.focus?.({ preventScroll: true })
+    }
+  }
+  codesCopied.value = copied
+  message.value = copied ? '' : props.trans.operationFailed
+}
+
+function downloadCodes() {
+  const text = codesText()
+  if (!text) return
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'Fable-Dog-Monitor-TOTP-Recovery-Codes.txt'
+  try {
+    document.body.append(link)
+    link.click()
+  } finally {
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+}
+
 let version=0
 const qr=computed(()=>{
   if (!pending.value) return null
@@ -54,7 +110,7 @@ const qr=computed(()=>{
   for(let y=0;y<q.getModuleCount();y++) for(let x=0;x<q.getModuleCount();x++) if(q.isDark(y,x)) path+='M'+(x+4)+' '+(y+4)+'h1v1h-1z'
   return {path,size:q.getModuleCount()+8}
 })
-function dismiss(){mode.value=''; password.value=''; factor.value=''; pending.value=null; codes.value=[]; message.value=''}
+function dismiss(){mode.value=''; password.value=''; factor.value=''; pending.value=null; codes.value=[]; codesCopied.value=false; message.value=''}
 function invalidate(){version++; dismiss(); known.value=false; enabled.value=false; busy.value=false}
 onScopeDispose(invalidate)
 function describe(err) {
@@ -88,14 +144,28 @@ async function submit(action){
 }
 </script>
 <style scoped>
-.totp-panel{align-self:start;min-width:0}.totp-panel .section-title{margin:0}
+.totp-panel{align-self:start;min-width:0}
 .totp-head,.totp-buttons{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
 .totp-badge{font-size:.75rem;border:1px solid var(--border-color,#8886);border-radius:1rem;padding:.18rem .6rem}
 .totp-hint,.totp-error,.totp-form p{line-height:1.6;font-size:.875rem}.totp-hint{opacity:.76}
 .totp-error{color:var(--danger-color,#d34c4c)}.totp-form{display:grid;gap:.6rem;max-width:29rem}
 .totp-form .form-input{width:100%}.totp-buttons{margin-top:.6rem}
 .totp-qr{width:min(210px,100%);height:auto;border-radius:6px}.totp-seed{overflow-wrap:anywhere;user-select:all}
-.totp-codes{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));list-style:none;padding:0;gap:.5rem}
+.totp-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+  gap: .6rem .8rem;
+  list-style: none;
+  margin: .7rem 0 0;
+  padding: .8rem 1rem;
+  border: 1px solid var(--nz-border);
+  border-radius: .6rem;
+  background: var(--nz-muted);
+  user-select: text;
+}
+.totp-codes code { overflow-wrap: anywhere; }
+.totp-code-actions { margin-top: .8rem; }
+.totp-code-done { margin-inline-start: auto; }
 .totp-spinner{display:inline-block;width:1.1rem;height:1.1rem;border:2px solid #8885;border-top-color:currentColor;border-radius:50%;animation:totp-spin .8s linear infinite}
 @keyframes totp-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.totp-spinner{animation:none}}
 </style>

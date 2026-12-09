@@ -93,8 +93,8 @@ export function normalizeMonitorTask(input) {
     throw new MonitorInputError('monitorInvalidNodes');
   }
   const node_ids = [...new Set(picked)];
-  const sort_order = input.sort_order ?? 0;
-  if (!integer(sort_order, -1_000_000, 1_000_000)) throw new MonitorInputError('monitorInvalidDisplay');
+  const sort_order = input.sort_order ?? null;
+  if (sort_order !== null && !integer(sort_order, -1_000_000, 1_000_000)) throw new MonitorInputError('monitorInvalidDisplay');
   // Older clients may still send visibility/notification fields. Those settings
   // are deliberately ignored in this latency-only release.
   let id = null;
@@ -107,6 +107,15 @@ export function normalizeMonitorTask(input) {
     revision = input.revision;
   }
   return { id, revision, name, kind, target, interval_seconds, timeout_seconds, enabled, node_ids, node_mode, sort_order };
+}
+
+export function normalizeMonitorReorder(ids, expected) {
+  const valid = list => Array.isArray(list) && list.length > 1 && list.length <= MAX_MONITOR_TASKS &&
+    list.every(id => typeof id === 'string' && MONITOR_ID.test(id)) && new Set(list).size === list.length;
+  if (!valid(ids) || !valid(expected) || ids.length !== expected.length) throw new MonitorInputError('monitorInvalidDisplay');
+  const members = new Set(expected);
+  if (!ids.every(id => members.has(id))) throw new MonitorInputError('monitorInvalidDisplay');
+  return { ids, expected };
 }
 
 export function normalizeMonitorRemoval(id, revision) {

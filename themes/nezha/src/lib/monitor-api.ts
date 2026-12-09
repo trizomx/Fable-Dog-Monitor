@@ -260,6 +260,8 @@ export function taskLatencyQuery(
 			),
 		gcTime: period === "1d" ? 60_000 : 0,
 		staleTime: 60_000,
+		// Reopening the network panel should pick up a recent admin reorder.
+		refetchOnMount: "always" as const,
 		refetchInterval: 60_000,
 		retry: false,
 	};
