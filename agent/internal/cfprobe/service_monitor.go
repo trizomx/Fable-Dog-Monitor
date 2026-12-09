@@ -238,7 +238,7 @@ func (c serviceMonitorClient) requestWithHeaders(ctx context.Context, method str
 
 func (c serviceMonitorClient) load(ctx context.Context, session serviceMonitorSession) (serviceMonitorPlan, error) {
 	var plan serviceMonitorPlan
-	if err := c.requestWithHeaders(ctx, http.MethodGet, session, nil, &plan, map[string]string{"X-Monitor-Interval-Schema": "2"}); err != nil {
+	if err := c.requestWithHeaders(ctx, http.MethodGet, session, nil, &plan, map[string]string{"X-Monitor-Interval-Schema": "2", "X-Monitor-NextTrace": "1"}); err != nil {
 		return serviceMonitorPlan{}, err
 	}
 	if !validServiceMonitorPlan(plan) {
@@ -273,8 +273,8 @@ func validServiceMonitorPlan(p serviceMonitorPlan) bool {
 	seen := make(map[string]bool, len(p.Tasks))
 	for _, task := range p.Tasks {
 		if !serviceMonitorSafeTask.MatchString(task.ID) || task.Revision < 1 || seen[task.ID] ||
-			(task.Kind != "http" && task.Kind != "tcp" && task.Kind != "icmp") || len(task.Target) < 1 || len(task.Target) > 512 ||
-			task.IntervalSeconds < 1 || task.IntervalSeconds > maxServiceMonitorIntervalSeconds || task.TimeoutSeconds < 1 || task.TimeoutSeconds > 10 {
+			(task.Kind != "http" && task.Kind != "tcp" && task.Kind != "icmp" && !isNextTraceKind(task.Kind)) || len(task.Target) < 1 || len(task.Target) > 512 ||
+			task.IntervalSeconds < 1 || task.IntervalSeconds > maxServiceMonitorIntervalSeconds || task.TimeoutSeconds < 1 || task.TimeoutSeconds > 45 || (!isNextTraceKind(task.Kind) && task.TimeoutSeconds > 10) {
 			return false
 		}
 		seen[task.ID] = true

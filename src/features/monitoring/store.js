@@ -1,5 +1,5 @@
 import { LEGACY_MONITOR_MIN_INTERVAL_SECONDS, LEGACY_MONITOR_MAX_INTERVAL_SECONDS } from '../../shared/monitorTiming.js';
-import { MAX_MONITOR_TASKS, MAX_TASKS_PER_NODE, MAX_RESULT_AGE_MS, MonitorInputError } from './protocol.js';
+import { MAX_MONITOR_TASKS, MAX_TASKS_PER_NODE, MAX_RESULT_AGE_MS, MonitorInputError, MONITOR_TRACE_KINDS } from './protocol.js';
 
 const schemas = new WeakMap();
 const HOUR_MS = 3600_000;
@@ -151,7 +151,8 @@ function assignment(task, node) {
 // Older installation tables may not have the visibility column yet. With no
 // visibility metadata deliberately do not publish any samples or node identities.
 const visibleNode = "COALESCE(CAST(s.is_hidden AS TEXT), '0') IN ('0','0.0')";
-const latencyTask = "t.kind IN ('tcp','icmp')";
+const classicTask = "t.kind IN ('tcp','icmp')";
+const latencyTask = `(${classicTask} OR t.kind IN (${MONITOR_TRACE_KINDS.map(kind => `'${kind}'`).join(',')}))`;
 // Keep the server authoritative for legacy ties as well as explicit drag order.
 const taskDisplayOrder = 't.sort_order, t.name COLLATE NOCASE, t.id';
 const floorHour = t => Math.floor(t / HOUR_MS) * HOUR_MS;
@@ -260,14 +261,14 @@ export async function isKnownMonitorNode(db, id) {
 const planScope = `WHERE t.enabled=1 AND t.deleted_at IS NULL AND ${latencyTask} AND (${assignment('t','?1')})`;
 const planLimit = `ORDER BY t.id LIMIT ${MAX_TASKS_PER_NODE}`;
 const planEligibility = `${planScope} ${planLimit}`;
-export async function listMonitorPlan(db, node, flexibleInterval = false) {
+export async function listMonitorPlan(db, node, flexibleInterval = false, nextTrace = false) {
   await ensure(db);
   // A single unsupported task made older Agents reject the whole plan.
   // Keep their supported tasks intact until the node advertises the new range.
   const legacyRange = flexibleInterval ? '' :
     `AND t.interval_seconds BETWEEN ${LEGACY_MONITOR_MIN_INTERVAL_SECONDS} AND ${LEGACY_MONITOR_MAX_INTERVAL_SECONDS}`;
   const { results } = await db.prepare(`SELECT t.id,t.revision,t.kind,t.target,t.interval_seconds,t.timeout_seconds
-    FROM monitor_tasks t ${planScope} ${legacyRange} ${planLimit}`).bind(node).all();
+    FROM monitor_tasks t ${planScope} ${legacyRange} ${nextTrace ? '' : `AND ${classicTask}`} ${planLimit}`).bind(node).all();
   return results;
 }
 

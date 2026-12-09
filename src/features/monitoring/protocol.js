@@ -2,6 +2,8 @@ import { validMonitorInterval } from '../../shared/monitorTiming.js';
 
 export const MONITOR_AGENT_PATH = '/update/monitors';
 export const MONITOR_SCHEMA = 1;
+export const MONITOR_TRACE_CAPABILITY_HEADER = 'X-Monitor-NextTrace';
+export const MONITOR_TRACE_KINDS = Object.freeze(['nexttrace_tcp', 'nexttrace_icmp', 'nexttrace_udp']);
 export const MONITOR_LEASE_SECONDS = 300;
 export const MAX_MONITOR_TASKS = 128;
 export const MAX_NODES_PER_TASK = 64;
@@ -12,7 +14,7 @@ export const MONITOR_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 const RESULT_CODES = new Set([
   'ok', 'dns', 'blocked', 'timeout', 'connect', 'http_status', 'icmp_unavailable',
-  'icmp_no_reply', 'tls', 'invalid_target'
+  'icmp_no_reply', 'tls', 'invalid_target', 'trace_unavailable', 'trace_no_destination'
 ]);
 
 export class MonitorInputError extends Error {
@@ -60,8 +62,13 @@ function canonicalHost(value) {
 export function normalizeMonitorTarget(kind, raw) {
   const value = typeof raw === 'string' ? raw.trim() : '';
   if (!value || value.length > 512 || /[\u0000-\u0020\u007f\\]/.test(value)) return '';
-  if (kind === 'icmp') return canonicalHost(value);
-  if (kind !== 'tcp') return '';
+  if (kind === 'icmp' || kind === 'nexttrace_icmp') return canonicalHost(value);
+  if (kind === 'nexttrace_tcp' || kind === 'nexttrace_udp') {
+    const host = canonicalHost(value);
+    const port = kind === 'nexttrace_tcp' ? 443 : 33494;
+    if (host) return `${host.includes(':') ? `[${host}]` : host}:${port}`;
+  }
+  if (kind !== 'tcp' && kind !== 'nexttrace_tcp' && kind !== 'nexttrace_udp') return '';
   const pair = value.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/);
   if (!pair) return '';
   const host = canonicalHost(pair[1] || pair[2]);
@@ -78,10 +85,10 @@ export function normalizeMonitorTask(input) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) throw new MonitorInputError('monitorInvalidName');
   const { kind, interval_seconds, timeout_seconds, enabled } = input;
-  if (kind !== 'tcp' && kind !== 'icmp') throw new MonitorInputError('monitorInvalidKind');
+  if (kind !== 'tcp' && kind !== 'icmp' && !MONITOR_TRACE_KINDS.includes(kind)) throw new MonitorInputError('monitorInvalidKind');
   const target = normalizeMonitorTarget(kind, input.target);
   if (!target) throw new MonitorInputError('monitorInvalidTarget');
-  if (!validMonitorInterval(interval_seconds) || !integer(timeout_seconds, 1, 10) || typeof enabled !== 'boolean') {
+  if (!validMonitorInterval(interval_seconds) || !integer(timeout_seconds, 1, MONITOR_TRACE_KINDS.includes(kind) ? 45 : 10) || typeof enabled !== 'boolean') {
     throw new MonitorInputError('monitorInvalidTiming');
   }
   const node_mode = input.node_mode ?? 'selected';

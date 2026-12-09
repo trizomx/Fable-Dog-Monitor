@@ -23,6 +23,8 @@
           <label class="form-label">{{ trans.serverName }}</label>
           <input
             type="text"
+            name="discovery_node_label"
+            autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other"
             :value="name"
             class="form-input"
             maxlength="100"

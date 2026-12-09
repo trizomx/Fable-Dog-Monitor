@@ -233,13 +233,17 @@ func serviceMonitorICMPOutcome(err error, sent, received int, rtt time.Duration)
 func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTask) (duration time.Duration, code string, icmp *serviceMonitorICMPStats) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(task.TimeoutSeconds)*time.Second)
 	defer cancel()
-	dest, valid := parseServiceMonitorDestination(task.Kind, task.Target)
+	dest, valid := parseServiceMonitorDestination(nextTraceTargetKind(task.Kind), task.Target)
 	if !valid {
 		return 0, "invalid_target", nil
 	}
 	addr, code := d.resolve(ctx, dest.host)
 	if code != "" {
 		return 0, code, nil
+	}
+	if isNextTraceKind(task.Kind) {
+		delay, result := runServiceNextTrace(ctx, task.Kind, addr, dest.port)
+		return delay, result, nil
 	}
 	if task.Kind == "icmp" {
 		return d.echo(ctx, addr)

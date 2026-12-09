@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { assignedMonitorNodeIds, currentTaskResult, defaultTaskForm, latencyKinds, monitorLabels, monitorResultState, monitorTaskPayload, monitorDropSlot, moveMonitorTask, taskFormFrom } from '../src/frontend/views/admin/monitoring.js'
+import { assignedMonitorNodeIds, currentTaskResult, defaultTaskForm, latencyKinds, formKinds, monitorLabels, monitorResultState, monitorTaskPayload, monitorDropSlot, moveMonitorTask, taskFormFrom } from '../src/frontend/views/admin/monitoring.js'
 
 import { monitorAvailability, monitorHistoryPaths, monitorSort, prepareMonitorHistory } from '../src/frontend/utils/monitoringPresentation.js'
 
@@ -150,8 +150,9 @@ test('the admin history route always identifies a node and is available only whe
   assert.doesNotMatch(chart, /failureRate|availability_30d/)
 })
 
-test('only ICMP Ping and TCPing are editable, and the mutation omits retired fields', () => {
-  assert.deepEqual(latencyKinds, { icmp: 'ICMP Ping', tcp: 'TCPing' })
+test('the check picker offers Ping, TCPing and NextTrace and omits retired fields', () => {
+  assert.deepEqual(formKinds, { icmp: 'ICMP Ping', tcp: 'TCPing', nexttrace: 'NextTrace (MTR)' })
+  assert.equal(latencyKinds.nexttrace_tcp, 'NextTrace TCP')
   assert.equal(defaultTaskForm().kind, 'icmp')
   const payload = monitorTaskPayload({
     ...form, kind: 'tcp', target: 'example.com:443', is_public: true,
@@ -197,4 +198,15 @@ test('press-and-drag drop slots use the midpoints of rows that are not lifted', 
   // pointer. It should not keep jumping back and forth across the same boundary.
   assert.equal(monitorDropSlot([120, 190, 260], 192), 2)
   assert.equal(monitorDropSlot([120, 138, 260], 192), 2)
+})
+
+test('NextTrace chooses TCP by default and round-trips the selected protocol', () => {
+  assert.equal(monitorTaskPayload({ ...form, kind: 'nexttrace', timeout_seconds: 20 }).task.kind, 'nexttrace_tcp')
+  for (const trace_protocol of ['icmp', 'tcp', 'udp']) {
+    const payload = monitorTaskPayload({ ...form, kind: 'nexttrace', trace_protocol, timeout_seconds: 20 })
+    const draft = taskFormFrom(payload.task)
+    assert.equal(draft.kind, 'nexttrace')
+    assert.equal(draft.trace_protocol, trace_protocol)
+  }
+  assert.equal(monitorTaskPayload({ ...form, kind: 'nexttrace', trace_protocol: 'other' }), null)
 })

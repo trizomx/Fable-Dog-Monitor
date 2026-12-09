@@ -11,7 +11,7 @@
       <div class="form-row">
         <div class="form-group flex-1">
           <label class="form-label">{{ trans.hostnameLabel }} <span class="required">*</span></label>
-          <input type="text" name="edit_name" autocomplete="off" v-model="editForm.name" class="form-input" placeholder="e.g. My Server">
+          <input type="text" name="edit_node_label" autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other" v-model="editForm.name" class="form-input" placeholder="e.g. My Server">
         </div>
 
         <div class="form-group flex-1">

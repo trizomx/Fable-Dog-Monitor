@@ -37,9 +37,9 @@ async function fixture(t) {
     admin(data, headers = auth) {
       return worker.fetch(new Request(SITE + '/admin/api', { method: 'POST', body: JSON.stringify(data), headers }), env, context);
     },
-    plan(node = ID_A, token = SECRET, flexibleInterval = false) {
+    plan(node = ID_A, token = SECRET, flexibleInterval = false, nextTrace = false) {
       return worker.fetch(new Request(SITE + '/update/monitors', {
-        headers: { Authorization: 'Bearer ' + token, 'X-Server-ID': node, ...(flexibleInterval ? { 'X-Monitor-Interval-Schema': '2' } : {}) }
+        headers: { Authorization: 'Bearer ' + token, 'X-Server-ID': node, ...(flexibleInterval ? { 'X-Monitor-Interval-Schema': '2' } : {}), ...(nextTrace ? { 'X-Monitor-NextTrace': '1' } : {}) }
       }), env, context);
     },
     send(node, data) {
@@ -528,4 +528,43 @@ test('network uses Nezha time buckets without inventing points between 90-second
   assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM monitor_subhour WHERE grain_ms=30000').first()).n, 0);
   assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM monitor_subhour WHERE grain_ms=1800000').first()).n, 1);
   assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM monitor_hourly').first()).n, 1);
+});
+
+test('NextTrace plans are capability-gated and report destination latency without invented loss', async t => {
+  const f = await fixture(t);
+  const classic = await f.admin({ action: 'monitorSave', task: validTask() });
+  assert.equal(classic.status, 200);
+  const created = [];
+  for (const [kind, input, expected] of [
+    ['nexttrace_tcp', 'example.net', 'example.net:443'],
+    ['nexttrace_udp', '[2606:4700::1111]:53', '[2606:4700::1111]:53'],
+    ['nexttrace_icmp', 'example.org', 'example.org'],
+  ]) {
+    const response = await f.admin({ action: 'monitorSave', task: validTask({ kind, target: input, timeout_seconds: 20 }) });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { task } = await response.json();
+    assert.equal(task.target, expected);
+    created.push(task);
+  }
+  assert.equal(normalizeMonitorTarget('nexttrace_udp', '127.0.0.1'), '');
+  assert.deepEqual((await (await f.plan()).json()).tasks.map(t => t.kind), ['tcp']);
+  assert.equal((await (await f.plan(ID_A, SECRET, true, true)).json()).tasks.length, 4);
+  const [task, unreached] = created;
+  const now = Date.now();
+  const report = await (await f.send(ID_A, [
+    { id: task.id, revision: 1, checked_at: now, ok: true, latency_ms: 26, code: 'ok' },
+    { id: unreached.id, revision: 1, checked_at: now, ok: false, latency_ms: null, code: 'trace_no_destination' },
+  ])).json();
+  assert.equal(report.accepted.length, 2);
+  const { tasks } = await (await f.admin({ action: 'monitorList' })).json();
+  assert.deepEqual(tasks.find(t => t.id === task.id).results.map(r => [r.latency_ms, r.packet_loss_pct]), [[26, null]]);
+  assert.deepEqual(tasks.find(t => t.id === unreached.id).results.map(r => [r.latency_ms, r.packet_loss_pct]), [[null, null]]);
+  const publicResult = await f.public('/api/monitor/latency?id=' + ID_A + '&hours=24');
+  assert.equal(publicResult.status, 200);
+  const { series } = await publicResult.json();
+  const successful = series.find(row => row.task_id === task.id);
+  assert.equal(successful.kind, 'nexttrace_tcp');
+  assert.ok(successful.points.some(p => p.avg_latency_ms === 26 && p.packet_loss_pct === null));
+  assert.ok(series.find(row => row.task_id === unreached.id).points.every(p => p.avg_latency_ms === null));
+
 });

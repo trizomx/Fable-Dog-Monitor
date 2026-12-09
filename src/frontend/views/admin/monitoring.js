@@ -1,18 +1,22 @@
 import { validMonitorInterval, LEGACY_MONITOR_MIN_INTERVAL_SECONDS, LEGACY_MONITOR_MAX_INTERVAL_SECONDS } from '../../../shared/monitorTiming.js'
 export { kinds, monitorLabels, monitorCheckedMillis, monitorResultState, currentTaskResult } from '../../utils/monitoringPresentation.js'
 
-export const latencyKinds = Object.freeze({ icmp: 'ICMP Ping', tcp: 'TCPing' })
+export const latencyKinds = Object.freeze({ icmp: 'ICMP Ping', tcp: 'TCPing', nexttrace_tcp: 'NextTrace TCP', nexttrace_icmp: 'NextTrace ICMP', nexttrace_udp: 'NextTrace UDP' })
+export const formKinds = Object.freeze({ icmp: latencyKinds.icmp, tcp: latencyKinds.tcp, nexttrace: 'NextTrace (MTR)' })
+export const traceProtocols = ['tcp', 'icmp', 'udp']
+export const monitorTimeoutMax = kind => kind === 'nexttrace' ? 45 : 10
 
 export const monitorLimits = Object.freeze({ maxTimeout: 10, maxNodes: 64, maxSortOrder: 1000000 })
 export const defaultTaskForm = () => ({
-  name: '', kind: 'icmp', target: '', interval_seconds: 60, timeout_seconds: 5, enabled: true, node_mode: 'selected', node_ids: [], sort_order: 0
+  name: '', kind: 'icmp', trace_protocol: 'tcp', target: '', interval_seconds: 60, timeout_seconds: 5, enabled: true, node_mode: 'selected', node_ids: [], sort_order: 0
 })
 export const taskFormFrom = (task) => ({
   ...defaultTaskForm(),
   id: task.id,
   revision: task.revision,
   name: task.name,
-  kind: task.kind,
+  kind: task.kind.startsWith('nexttrace_') ? 'nexttrace' : task.kind,
+  trace_protocol: task.kind.startsWith('nexttrace_') ? task.kind.slice(10) : 'tcp',
   target: task.target,
   interval_seconds: task.interval_seconds,
   timeout_seconds: task.timeout_seconds,
@@ -39,6 +43,10 @@ export function assignedMonitorNodeIds(task, nodes) {
 
 const validTarget = (kind, target) => {
   if (!target || target.length > 512 || /[\s\\]/.test(target)) return false
+  if (kind === 'nexttrace_tcp' || kind === 'nexttrace_udp') {
+    return validTarget('tcp', target) || validTarget('icmp', target)
+  }
+  if (kind === 'nexttrace_icmp') return validTarget('icmp', target)
   if (kind === 'tcp') {
     const match = target.match(/^(?:\[[^\]]+\]|[^:\[\]]+):([0-9]{1,5})$/)
     return Boolean(match && Number(match[1]) >= 1 && Number(match[1]) <= 65535 && !/[/?#@]/.test(target))
@@ -50,7 +58,7 @@ const validTarget = (kind, target) => {
 export function monitorTaskPayload(form) {
   const task = {
     name: String(form.name ?? '').trim(),
-    kind: form.kind,
+    kind: form.kind === 'nexttrace' && traceProtocols.includes(form.trace_protocol) ? 'nexttrace_' + form.trace_protocol : form.kind,
     target: String(form.target ?? '').trim(),
     interval_seconds: Number(form.interval_seconds),
     timeout_seconds: Number(form.timeout_seconds),
@@ -65,7 +73,7 @@ export function monitorTaskPayload(form) {
       !Number.isInteger(task.sort_order) || Math.abs(task.sort_order) > monitorLimits.maxSortOrder ||
       !validMonitorInterval(task.interval_seconds) ||
       !Number.isInteger(task.timeout_seconds) || task.timeout_seconds < 1 ||
-      task.timeout_seconds > monitorLimits.maxTimeout) return null
+      task.timeout_seconds > monitorTimeoutMax(form.kind)) return null
   if (form.id) {
     task.id = form.id
     task.revision = form.revision

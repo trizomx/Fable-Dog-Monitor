@@ -80,7 +80,7 @@
                 </select>
               </label>
               <div v-if="selectedRow" class="monitoring-latest">
-                <span :class="resultClasses[selectedRow.state]">{{ labels[selectedRow.state] }}</span>
+                <span :class="resultClasses[selectedRow.state]">{{ (selectedRow.state === 'failure' && labels[selectedRow.result?.code]) || labels[selectedRow.state] }}</span>
                 <span v-if="selectedRow.result?.latency_ms != null"><b>{{ selectedRow.result.latency_ms }} ms</b></span>
                 <span v-if="task.kind === 'icmp' && selectedRow.result?.packet_loss_pct != null">{{ labels.packetLoss }} <b>{{ selectedRow.result.packet_loss_pct }}%</b></span>
                 <span v-if="selectedRow.result?.checked_at">{{ labels.checked }} {{ checkedTime(selectedRow.result.checked_at) }}</span>
@@ -110,9 +110,16 @@
             </label>
             <label class="form-group">
               <span class="form-label">{{ labels.kind }}</span>
-              <select v-model="form.kind" class="form-select" :aria-label="labels.kind">
-                <option v-for="(label, id) in latencyKinds" :key="id" :value="id">{{ label }}</option>
+              <select v-model="form.kind" class="form-select" :aria-label="labels.kind" @change="form.timeout_seconds = form.kind === 'nexttrace' ? 20 : Math.min(form.timeout_seconds, 10)">
+                <option v-for="(label, id) in formKinds" :key="id" :value="id">{{ label }}</option>
               </select>
+            </label>
+            <label v-if="form.kind === 'nexttrace'" class="form-group">
+              <span class="form-label">{{ labels.traceProtocol }}</span>
+              <select v-model="form.trace_protocol" class="form-select">
+                <option v-for="protocol in traceProtocols" :key="protocol" :value="protocol">{{ protocol.toUpperCase() }}</option>
+              </select>
+              <small class="text-secondary">{{ labels.traceHelp }}</small>
             </label>
             <label class="form-group monitoring-form-target">
               <span class="form-label">{{ labels.target }}</span>
@@ -125,7 +132,7 @@
             </label>
             <label class="form-group">
               <span class="form-label">{{ labels.timeout }}</span>
-              <input v-model.number="form.timeout_seconds" class="form-input" type="number" min="1" :max="monitorLimits.maxTimeout" step="1" required>
+              <input v-model.number="form.timeout_seconds" class="form-input" type="number" min="1" :max="monitorTimeoutMax(form.kind)" step="1" required>
             </label>
             <label class="form-group monitoring-form-target">
               <span class="form-label">{{ labels.scope }}</span>
@@ -164,7 +171,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import MonitorHistory from '../../../components/MonitorHistory.vue'
 import { currentLang } from '../../../utils/i18n.js'
-import { currentTaskResult, defaultTaskForm, latencyKinds, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, moveMonitorTask, monitorDropSlot, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
+import { currentTaskResult, defaultTaskForm, latencyKinds, formKinds, traceProtocols, monitorTimeoutMax, monitorCheckedMillis, monitorLabels, monitorLimits, monitorResultState, monitorTaskPayload, taskFormFrom, moveMonitorTask, monitorDropSlot, nodeModes, assignedMonitorNodeIds, requiresFlexibleIntervals } from '../monitoring.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -218,7 +225,11 @@ let ticker
 let disposed = false
 let readVersion = 0
 
-const targetExample = computed(() => (form.value?.kind === 'tcp' ? 'example.com:443' : 'example.com'))
+const targetExample = computed(() => {
+  if (form.value?.kind === 'tcp' || (form.value?.kind === 'nexttrace' && form.value.trace_protocol === 'tcp')) return 'example.com:443'
+  if (form.value?.kind === 'nexttrace' && form.value.trace_protocol === 'udp') return 'example.com:33494'
+  return 'example.com'
+})
 const errorText = (code) => props.trans[code] || code || props.trans.operationFailed
 const resultClasses = { success: 'monitoring-ok', failure: 'text-red', stale: 'monitoring-stale', pending: 'text-secondary', disabled: 'text-secondary' }
 const checkedTime = value => {

@@ -2,7 +2,7 @@ import { MONITOR_INTERVAL_CAPABILITY_HEADER } from '../../shared/monitorTiming.j
 import { checkExtendedMetricHistory } from '../../plugins/advancedHistory/index.js';
 import { checkAuth, hasAppPasswordAccess } from '../../middleware/auth.js';
 import {
-  MONITOR_ID, MONITOR_SCHEMA, MONITOR_LEASE_SECONDS, MonitorInputError,
+  MONITOR_ID, MONITOR_SCHEMA, MONITOR_LEASE_SECONDS, MONITOR_TRACE_CAPABILITY_HEADER, MonitorInputError,
   normalizeMonitorTask, normalizeMonitorRemoval, normalizeMonitorReorder, normalizeMonitorHistory, readMonitorResultBatch
 } from './protocol.js';
 import {
@@ -94,7 +94,7 @@ export async function handleMonitorAgent(request, env, now = Date.now()) {
     if (!node || !MONITOR_ID.test(node)) throw new MonitorInputError('monitorInvalidNode');
     if (!await isKnownMonitorNode(env.DB, node)) return completeJSON({ error: 'monitorNodeMissing', code: 404 }, 404);
     if (request.method === 'GET') {
-      return completeJSON({ schema: MONITOR_SCHEMA, lease_seconds: MONITOR_LEASE_SECONDS, tasks: await listMonitorPlan(env.DB, node, request.headers.get(MONITOR_INTERVAL_CAPABILITY_HEADER) === '2') });
+      return completeJSON({ schema: MONITOR_SCHEMA, lease_seconds: MONITOR_LEASE_SECONDS, tasks: await listMonitorPlan(env.DB, node, request.headers.get(MONITOR_INTERVAL_CAPABILITY_HEADER) === '2', request.headers.get(MONITOR_TRACE_CAPABILITY_HEADER) === '1') });
     }
     const data = await readMonitorResultBatch(request);
     return completeJSON({ schema: MONITOR_SCHEMA, ...await storeMonitorResults(env.DB, node, data, now) });
