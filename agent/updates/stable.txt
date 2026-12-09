@@ -1,7 +1,7 @@
 schema=1
-script_version=1.1.5k
-script_tag=agent-v1.1.5k
-script_sha256=be4d067d0f4b9e8a5b761ee37dec7b7386261bfb7385e2bf7ecc77587fcb3895
+script_version=1.1.5k.1
+script_tag=agent-script-v1.1.5k.1
+script_sha256=052e8d0fe6cfd3c24ddebbfae0e577c30fc9d3e8510f5b9f7da9253e424e8bab
 agent_version=1.1.5k
 agent_tag=agent-v1.1.5k
 agent_amd64_sha256=6c49d81299012c3663a465943d266132d9deb78428d4187177e81e7cbaf57397
