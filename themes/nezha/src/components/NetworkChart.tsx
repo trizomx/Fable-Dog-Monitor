@@ -94,7 +94,7 @@ function SingleLatencyTooltip({
 					<div className="text-center text-muted-foreground">{t("monitor.hourlyHistory", "Hourly history")}</div>
 				)}
 			</div>
-			<div className="grid gap-1.5 border-t bg-white px-2.5 py-1.5 dark:bg-black">
+			<div className="grid gap-1.5 border-t bg-white px-2.5 py-1.5 dark:bg-transparent sm:dark:bg-black">
 				<div className="flex items-center justify-between leading-none">
 					<span className="text-muted-foreground">{t("monitor.avgDelay")}</span>
 					<span className="ml-2 font-medium text-foreground tabular-nums">
@@ -511,7 +511,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 						dataKey={chart}
 						stroke={getColorByIndex(chart)}
 						name={chart}
-						connectNulls={false}
+						connectNulls={true}
 						yAxisId="delay"
 					/>
 				)),
@@ -528,7 +528,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 						dot={false}
 						dataKey={key}
 						stroke={getColorByIndex(key)}
-						connectNulls={false}
+						connectNulls={true}
 						yAxisId="delay"
 					/>
 				)),
@@ -763,7 +763,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 						<ChartContainer
 							config={chartConfig}
 							className={cn(
-								"aspect-auto h-62.5 w-full transition-opacity",
+								"aspect-auto h-62.5 w-full transition-opacity [@media(pointer:coarse)]:[-webkit-tap-highlight-color:transparent]",
 								showPeriodLoading && "opacity-60",
 							)}
 						>
@@ -845,6 +845,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									) :
 										<ChartTooltipContent
 											indicator={"line"}
+											bodyClassName="dark:bg-transparent sm:dark:bg-black"
 											labelKey="created_at"
 											labelFormatter={(_, payload) => {
 												return payload[0]

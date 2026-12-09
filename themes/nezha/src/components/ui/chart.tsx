@@ -154,6 +154,7 @@ const ChartTooltipContent = React.forwardRef<
 		) => React.ReactNode;
 		color?: string;
 		labelClassName?: string;
+		bodyClassName?: string;
 	}
 >(
 	(
@@ -167,6 +168,7 @@ const ChartTooltipContent = React.forwardRef<
 			label,
 			labelFormatter,
 			labelClassName,
+			bodyClassName,
 			formatter,
 			color,
 			nameKey,
@@ -237,9 +239,11 @@ const ChartTooltipContent = React.forwardRef<
 				)}
 
 				<div
-					className={cn("grid gap-1.5 bg-white px-2.5 py-1.5 dark:bg-black", {
-						"border-t": !nestLabel,
-					})}
+					className={cn(
+						"grid gap-1.5 bg-white px-2.5 py-1.5 dark:bg-black",
+						{ "border-t": !nestLabel },
+						bodyClassName,
+					)}
 				>
 					{payload.map((item, index) => {
 						const key = `${nameKey || item.name || item.dataKey || "value"}`;
