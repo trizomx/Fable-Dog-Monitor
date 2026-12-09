@@ -7,12 +7,17 @@ const revision = readFileSync(
 	new URL("./.upstream-revision", import.meta.url),
 	"utf8",
 ).trim();
+// Run numbers are scoped to each workflow; only the theme's run number belongs here.
+const buildNumber = process.env.GITHUB_WORKFLOW === "Build Nezha theme"
+	? process.env.GITHUB_RUN_NUMBER ?? ""
+	: "";
 export default defineConfig({
 	base: "./",
 	publicDir: false,
 	plugins: [react()],
 	define: {
 		"import.meta.env.VITE_GIT_HASH": JSON.stringify(revision.slice(0, 7)),
+		"import.meta.env.VITE_THEME_BUILD_NUMBER": JSON.stringify(/^[1-9]\d*$/.test(buildNumber) ? buildNumber : ""),
 	},
 	resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
 	server: {
