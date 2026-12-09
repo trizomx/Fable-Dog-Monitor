@@ -2,7 +2,9 @@ import { expect, test } from "vitest";
 import { buildMonitorSeries } from "@/features/network-monitor/monitor-series";
 import {
 	appendTaskLatency,
+	averageChartPacketLoss,
 	singleChartPacketLoss,
+	withSingleChartLoss,
 } from "@/features/network-monitor/task-latency";
 import type { TaskLatencyResponse } from "@/lib/monitor-api";
 import type { NezhaMonitor } from "@/types/nezha-api";
@@ -150,4 +152,41 @@ test("the Nezha estimate applies only to explicitly identified TCP series", () =
 		estimated: false,
 		loss: [null],
 	});
+});
+
+test("top cards average valid period samples without converting missing loss to zero", () => {
+	const series = (values: (number | null)[], estimate = false) =>
+		values.map((value, index) => ({
+			created_at: index + 1,
+			avg_delay: index === 1 ? null : 15,
+			taskLoss: { estimate, value },
+		}));
+	expect(averageChartPacketLoss(series([0, null, 40]))).toBe(20);
+	expect(averageChartPacketLoss(series([0, null]))).toBe(0);
+	expect(averageChartPacketLoss(series([null, null]))).toBeNull();
+	expect(averageChartPacketLoss([])).toBeNull();
+	const tcp = series([null, null, null], true);
+	const expected = singleChartPacketLoss(tcp).loss.filter((value): value is number => typeof value === "number");
+	expect(averageChartPacketLoss(tcp)).toBeCloseTo(expected.reduce((total, value) => total + value, 0) / expected.length);
+	expect(averageChartPacketLoss([{ created_at: 1, avg_delay: 12, packet_loss: 7 }])).toBe(7);
+});
+
+test("single-chart yellow area and tooltip use the same ICMP or TCP samples", () => {
+	const samples = [
+		{ created_at: 1, avg_delay: 15 },
+		{ created_at: 2, avg_delay: null },
+		{ created_at: 3, avg_delay: 18 },
+	];
+	for (const estimate of [false, true]) {
+		const task = samples.map((point, i) => ({
+			...point,
+			taskLoss: { estimate, value: [0, 35, null][i] },
+		}));
+		const { loss } = singleChartPacketLoss(task);
+		const rows = withSingleChartLoss(task, loss);
+		expect(rows.map((row) => row.packet_loss)).toEqual(loss);
+		expect(rows.map((row) => row.sample_packet_loss)).toEqual(loss);
+		expect(rows.map((row) => row.sample_delay)).toEqual([15, null, 18]);
+		if (!estimate) expect(loss).toEqual([0, 35, null]);
+	}
 });

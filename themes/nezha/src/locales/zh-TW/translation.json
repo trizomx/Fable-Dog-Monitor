@@ -168,7 +168,6 @@
 		"avgDelay": "延遲",
 		"monitorCount": "個監控",
 		"packetLoss": "封包遺失率",
-		"packetLossEstimated": "估算",
 		"clearSelections": "清除",
 		"peakCut": "削峰",
 		"period1d": "1 天",

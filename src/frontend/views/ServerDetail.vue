@@ -402,7 +402,7 @@
 
 <script setup>
 import { normalizeTaskLatency, supportsTaskLatency } from '../utils/taskLatency.js'
-import { monitorLabels, monitorLossLabel } from '../utils/monitoringPresentation.js'
+import { monitorLabels } from '../utils/monitoringPresentation.js'
 import { projectConfiguredLegacyLive } from '../../features/monitoring/legacyProjection.js'
 import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -1140,7 +1140,7 @@ const initCharts = () => {
               if (!kind) return undefined
               const labels = monitorLabels(currentLang.value)
               const loss = context.raw?.taskPacketLoss
-              return monitorLossLabel(labels, kind) + ': ' + (loss == null ? '—' : loss + '%')
+              return labels.packetLoss + ': ' + (loss == null ? '—' : loss + '%')
             }
           }
         }
@@ -1383,7 +1383,7 @@ const latestTaskMonitorTooltip = item => {
   return [
     item.name, labels.sampleTime + ': ' + time,
     labels.latency + ': ' + (point.value == null ? '—' : point.value + ' ms'),
-    monitorLossLabel(labels, item.kind) + ': ' + (point.loss == null ? '—' : point.loss + '%')
+    labels.packetLoss + ': ' + (point.loss == null ? '—' : point.loss + '%')
   ].join(' · ')
 }
 let taskReadGeneration = 0

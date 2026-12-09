@@ -40,6 +40,8 @@ import {
 } from "@/features/network-monitor/monitor-series";
 import {
 	appendTaskLatency,
+	withSingleChartLoss,
+	averageChartPacketLoss,
 	isPacketLoss,
 	singleChartPacketLoss,
 } from "@/features/network-monitor/task-latency";
@@ -77,10 +79,8 @@ const PROBE_NAMES = [
 
 function SingleLatencyTooltip({
 	point,
-	estimated,
 }: {
 	point: MonitorChartPoint | undefined;
-	estimated: boolean;
 }) {
 	const { t } = useTranslation();
 	if (!point) return null;
@@ -105,7 +105,6 @@ function SingleLatencyTooltip({
 				<div className="flex items-center justify-between leading-none">
 					<span className="text-muted-foreground">
 						{t("monitor.packetLoss", "Packet Loss")}
-						{estimated && " (" + t("monitor.packetLossEstimated", "estimated") + ")"}
 					</span>
 					<span className="ml-2 font-medium text-foreground tabular-nums">
 						{isPacketLoss(loss) ? loss.toFixed(2) + "%" : "—"}
@@ -375,11 +374,6 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 			),
 		[selectedCharts, chartDataKey, chartData],
 	);
-	const singleWithLoss =
-		activeCharts.length === 1 &&
-		chartData[activeCharts[0]].some(
-			(point) => typeof point.packet_loss === "number",
-		);
 	const [isPeakEnabled, setIsPeakEnabled] = React.useState(forcePeakCutEnabled);
 
 	// Function to clear all selected charts
@@ -432,18 +426,9 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 				const lastDelay = monitorData[monitorData.length - 1]?.avg_delay;
 				const stats = chartStats[key];
 
-				// Calculate average packet loss if available
-				const packetLossData = monitorData.reduce<number[]>((acc, item) => {
-					if (item.packet_loss != null) {
-						acc.push(item.packet_loss);
-					}
-					return acc;
-				}, []);
-				const avgPacketLoss =
-					packetLossData.length > 0
-						? packetLossData.reduce((sum, loss) => sum + loss, 0) /
-							packetLossData.length
-						: null;
+				const avgPacketLoss = averageChartPacketLoss(monitorData);
+				const showPacketLoss = avgPacketLoss !== null || monitorData[0]?.taskLoss != null;
+				const packetLossValue = avgPacketLoss === null ? "—" : `${avgPacketLoss.toFixed(2)}%`;
 
 				return (
 					<button
@@ -457,22 +442,19 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 						</span>
 						<div className="flex flex-col gap-0.5">
 							<span className="text-md font-semibold leading-none sm:text-xl">
-								{lastDelay === null
-									? t("cfMonitor.timeout")
-									: lastDelay === undefined
-										? "—"
-										: `${lastDelay.toFixed(2)}ms`}
+								{lastDelay == null ? "—" : `${lastDelay.toFixed(2)}ms`}
 							</span>
-							<div className="flex items-center gap-2 text-[12px]">
+							<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
 								<span className="text-green-600 dark:text-green-400">
 									↓{stats.minDelay?.toFixed(0) ?? "—"}
 								</span>
 								<span className="text-red-600 dark:text-red-500">
 									↑{stats.maxDelay?.toFixed(0) ?? "—"}
 								</span>
-								{avgPacketLoss !== null && (
-									<span className="text-muted-foreground flex items-center gap-1">
-										{avgPacketLoss.toFixed(2)}%
+								{showPacketLoss && (
+									<span className="text-muted-foreground whitespace-nowrap">
+										<span className="sr-only">{t("monitor.packetLoss", "Packet Loss")} </span>
+										{packetLossValue}
 									</span>
 								)}
 							</div>
@@ -489,19 +471,16 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		// If exactly one chart is selected, show delay line and packet loss area
 		if (activeCharts.length === 1) {
 			const chart = activeCharts[0];
-			if (singleWithLoss)
-				elements.push(
-					<Area
-						key="packet-loss-area"
-						isAnimationActive={false}
-						dataKey="packet_loss"
-						stroke="none"
-						fill="hsl(45, 100%, 60%)"
-						fillOpacity={0.3}
-						yAxisId="packet-loss"
-					/>,
-				);
 			elements.push(
+				<Area
+					key="packet-loss-area"
+					isAnimationActive={false}
+					dataKey="packet_loss"
+					stroke="none"
+					fill="hsl(45, 100%, 60%)"
+					fillOpacity={0.3}
+					yAxisId="packet-loss"
+				/>,
 				<Line
 					key="delay-line"
 					isAnimationActive={false}
@@ -511,7 +490,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 					dataKey="avg_delay"
 					stroke={getColorByIndex(chart)}
 					yAxisId="delay"
-					connectNulls={false}
+					connectNulls={true}
 				/>,
 			);
 		} else if (activeCharts.length > 1) {
@@ -552,7 +531,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		}
 
 		return elements;
-	}, [activeCharts, chartDataKey, getColorByIndex, singleWithLoss]);
+	}, [activeCharts, chartDataKey, getColorByIndex]);
 
 	const singleSeries = activeCharts.length === 1 ? chartData[activeCharts[0]] : undefined;
 	const singleLoss = useMemo(
@@ -563,14 +542,8 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 	const processedData = useMemo(() => {
 		// Special handling for single chart selection
 		let baseData = formattedData;
-		if (singleSeries) {
-			baseData = singleSeries.map((item, index) => ({
-				created_at: item.created_at,
-				avg_delay: item.avg_delay,
-				packet_loss: item.packet_loss,
-				sample_delay: item.avg_delay,
-				sample_packet_loss: singleLoss?.loss[index],
-			}));
+		if (singleSeries && singleLoss) {
+			baseData = withSingleChartLoss(singleSeries, singleLoss.loss);
 		}
 
 		if (!isPeakEnabled) {
@@ -846,7 +819,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									minTickGap={20}
 									tickFormatter={(value) => `${value}ms`}
 								/>
-								{singleWithLoss && (
+								{activeCharts.length === 1 && (
 									<YAxis
 										yAxisId="packet-loss"
 										orientation="right"
@@ -863,7 +836,6 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									content={singleLoss ? ({ active, payload }) => (
 										<SingleLatencyTooltip
 											point={active ? payload?.[0]?.payload : undefined}
-											estimated={singleLoss.estimated}
 										/>
 									) :
 										<ChartTooltipContent

@@ -35,7 +35,7 @@
             :style="{ left: pointPosition(activePoint) + '%' }">
             <span>{{ labels.sampleTime }}: {{ fullDateLabel(activePoint.time) }}</span>
             <span>{{ labels.latency }}: {{ activePoint.latency === null ? '—' : activePoint.latency + ' ms' }}</span>
-            <span>{{ monitorLossLabel(labels, history.kind) }}: {{ activePoint.loss === null ? '—' : activePoint.loss + '%' }}</span>
+            <span>{{ labels.packetLoss }}: {{ activePoint.loss === null ? '—' : activePoint.loss + '%' }}</span>
           </output>
         </div>
         <div class="service-history-axis service-history-time">
@@ -51,7 +51,7 @@
 import MonitorSpinner from './MonitorSpinner.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { currentLang } from '../utils/i18n.js'
-import { monitorHistoryPaths, monitorLabels, monitorLossLabel, nearestMonitorPoint, prepareMonitorHistory } from '../utils/monitoringPresentation.js'
+import { monitorHistoryPaths, monitorLabels, nearestMonitorPoint, prepareMonitorHistory } from '../utils/monitoringPresentation.js'
 
 const props = defineProps({
   fetchHistory: { type: Function, required: true },

@@ -131,6 +131,7 @@ onBeforeUnmount(closed)
 .migration-nodes li{display:flex;gap:.65rem;align-items:center;justify-content:space-between;padding:.65rem .85rem}
 .migration-nodes li+li{border-top:1px solid var(--nz-border)}.migration-node{display:grid;min-width:0;gap:.25rem;overflow-wrap:anywhere}
 .migration-node-status{display:grid;justify-items:end;text-align:right;font-size:.825rem;gap:.3rem}
+.migration-node-status [data-state=queued]{white-space:nowrap}
 .migration-node-status [data-state=applied],.migration-node-status [data-state=tested]{color:var(--nz-success)}
 .migration-node-status [data-state=failed]{color:var(--nz-danger)}
 .migration-actions{justify-content:flex-end;display:flex;flex-wrap:wrap;gap:.5rem}

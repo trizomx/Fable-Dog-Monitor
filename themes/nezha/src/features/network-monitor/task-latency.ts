@@ -19,6 +19,34 @@ export function singleChartPacketLoss(samples: ServerMonitorChart[string]) {
 	return { estimated, loss };
 }
 
+export function withSingleChartLoss(
+	samples: ServerMonitorChart[string],
+	loss: readonly (number | null | undefined)[],
+) {
+	return samples.map((sample, index) => {
+		const packetLoss = loss[index];
+		return {
+			created_at: sample.created_at,
+			avg_delay: sample.avg_delay,
+			packet_loss: packetLoss,
+			sample_delay: sample.avg_delay,
+			sample_packet_loss: packetLoss,
+		};
+	});
+}
+
+export function averageChartPacketLoss(samples: ServerMonitorChart[string]) {
+	const { loss } = singleChartPacketLoss(samples);
+	let total = 0;
+	let count = 0;
+	for (const value of loss) {
+		if (!isPacketLoss(value)) continue;
+		total += value;
+		count += 1;
+	}
+	return count ? total / count : null;
+}
+
 export function appendTaskLatency(
 	legacy: readonly NezhaMonitor[],
 	result: TaskLatencyResponse | undefined,
@@ -73,7 +101,7 @@ export function appendTaskLatency(
 			server_name: name,
 			created_at: points.map((point) => point.bucket_start),
 			avg_delay: points.map((point) => point.avg_latency_ms),
-			// Keep task loss separate: existing overview/selection badges stay unchanged.
+			// Keep task loss separate from legacy data and the combined chart.
 			packet_loss: [],
 			taskLoss: {
 				estimate: item.kind === "tcp",
