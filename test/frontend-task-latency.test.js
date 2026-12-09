@@ -24,3 +24,25 @@ test('empty or unavailable samples never become zero; explicit gaps remain while
   assert.deepEqual(actual.map(s=>s.name), ['Valid']);
   assert.deepEqual(actual[0].points.map(p=>p.value), [null,51]);
 });
+
+test('measured ICMP zero and failure survive; known TCP follows the fixed Nezha estimate and legacy unknown rows do not', async () => {
+  const { calculatePacketLoss } = await import('../src/shared/monitorPacketLoss.js')
+  const now = Date.now()
+  const fixture = [
+    ['icmp', [11, null, 9], [0, 100, null]],
+    ['tcp', [50, null, 50], [null, null, null]],
+    [undefined, [83, null, 71], [7, 7, 7]]
+  ]
+  const data = { id:'test', hours:1, bucket_seconds:0, series:fixture.map(([kind, values, losses],idx)=>({
+    name:'fixture'+idx, task_id:String(idx), kind,
+    points:values.map((value,i)=>({ bucket_start:now-120000+1000*i, avg_latency_ms:value, packet_loss_pct:losses[i] }))
+  })) }
+  const result = normalizeTaskLatency(data,'test',1,now)
+  assert.deepEqual(result.map(r=>r.points.map(p=>p.loss)), [[0,100,null],[0,30,21],[null,null,null]])
+  for (const [input, output] of [
+    [[10,10,10], [0,0,0]],
+    [[0,10,null,3000,5000,10000,35000], [100,70,79,55.3,41.71,47.2,58.54]],
+    [[50,100,600,70], [0,4.47,7.39,5.17]],
+    [[null,50,50,50], [100,70,49,34.3]]
+  ]) assert.deepEqual(calculatePacketLoss(input),output)
+})

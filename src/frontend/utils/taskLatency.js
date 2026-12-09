@@ -1,3 +1,5 @@
+import { calculatePacketLoss, normalizeMeasuredPacketLoss } from '../../shared/monitorPacketLoss.js';
+
 const hoursAvailable = new Set([0.167, 0.5, 1, 6, 12, 24, 48, 96, 168, 720]);
 
 export function supportsTaskLatency(config, hours) {
@@ -13,11 +15,17 @@ export function normalizeTaskLatency(series, id, hours, now = Date.now()) {
     if (typeof item?.task_id !== 'string' || !item.task_id || used.has(item.task_id) ||
         typeof item.name !== 'string' || !item.name.trim() || !Array.isArray(item.points)) return [];
     used.add(item.task_id);
-    const points = item.points.slice(-800).flatMap(({ bucket_start: ts, avg_latency_ms: value } = {}) =>
+    const kind = item.kind === 'icmp' || item.kind === 'tcp' ? item.kind : null;
+    const points = item.points.slice(-800).flatMap(({ bucket_start: ts, avg_latency_ms: value, packet_loss_pct: loss } = {}) =>
       typeof ts === 'number' && Number.isSafeInteger(ts) && ts >= min && ts <= now + 60000 &&
       (value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0))
-        ? [{ timestamp: ts, value }]
+        ? [{ timestamp: ts, value, loss: kind === 'icmp' ? normalizeMeasuredPacketLoss(loss) : null }]
         : []).sort((a, b) => a.timestamp - b.timestamp);
-    return points.some(point => point.value !== null) ? [{ id: item.task_id, name: item.name, points }] : [];
+    if (kind === 'tcp') {
+      const estimated = calculatePacketLoss(points.map(p => p.value));
+      points.forEach((point, idx) => { point.loss = estimated[idx]; });
+    }
+    return points.some(point => point.value !== null || point.loss !== null)
+      ? [{ id: item.task_id, name: item.name, kind, points }] : [];
   });
 }

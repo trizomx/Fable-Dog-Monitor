@@ -1,6 +1,10 @@
 import { expect, test } from "vitest";
 import { buildMonitorSeries } from "@/features/network-monitor/monitor-series";
-import { appendTaskLatency } from "@/features/network-monitor/task-latency";
+import {
+	appendTaskLatency,
+	singleChartPacketLoss,
+} from "@/features/network-monitor/task-latency";
+import type { TaskLatencyResponse } from "@/lib/monitor-api";
 import type { NezhaMonitor } from "@/types/nezha-api";
 
 test("new task latency appears alongside legacy history, without inferring packet loss or colliding with old names", () => {
@@ -60,6 +64,90 @@ test("network labels and chart values preserve task order rather than alphabetic
 		appendTaskLatency([], result, "test", "Test Node"),
 	);
 	expect(chartDataKey).toEqual(labels);
-	expect(chartDataKey.map((key) => chartData[key]?.[0]?.avg_delay)).toEqual([20, 21, 22]);
-	expect(chartDataKey.map((key) => formattedData[0]?.[key])).toEqual([20, 21, 22]);
+	expect(chartDataKey.map((key) => chartData[key]?.[0]?.avg_delay)).toEqual([
+		20, 21, 22,
+	]);
+	expect(chartDataKey.map((key) => formattedData[0]?.[key])).toEqual([
+		20, 21, 22,
+	]);
+});
+
+test("single-chart loss preserves a true ICMP zero, blank history, and unchanged overview", () => {
+	const base = 1796859600000;
+	const result: TaskLatencyResponse = {
+		id: "test",
+		hours: 24,
+		bucket_seconds: 0,
+		series: [
+			{
+				task_id: "icmp",
+				name: "ICMP sample",
+				kind: "icmp",
+				points: [0, undefined, 12.5, -1, 101, null, 100, NaN].map(
+					(packet_loss_pct, i) => ({
+						bucket_start: base + i * 1000,
+						avg_latency_ms: i === 7 ? null : 82.37,
+						packet_loss_pct,
+					}),
+				),
+			},
+		],
+	};
+	const { chartData, formattedData } = buildMonitorSeries(
+		appendTaskLatency([], result, "test", "Test Node"),
+	);
+	const samples = chartData["ICMP sample"];
+	expect(singleChartPacketLoss(samples)).toEqual({
+		estimated: false,
+		loss: [0, null, 12.5, null, null, null, 100, null],
+	});
+	expect(samples.every((point) => point.packet_loss === undefined)).toBe(true);
+	expect(formattedData[0]).toEqual({
+		created_at: base,
+		"ICMP sample": 82.37,
+		"ICMP sample_packet_loss": undefined,
+	});
+	expect(
+		singleChartPacketLoss([
+			{ created_at: base, avg_delay: 82.37, packet_loss: 0 },
+		]),
+	).toEqual({ estimated: false, loss: [0] });
+});
+
+test("the Nezha estimate applies only to explicitly identified TCP series", () => {
+	const result: TaskLatencyResponse = {
+		id: "test",
+		hours: 24,
+		bucket_seconds: 0,
+		series: [
+			{
+				task_id: "tcp",
+				name: "TCP",
+				kind: "tcp",
+				points: [0, 10, null, 3000, 5000, 10000, 35000].map(
+					(avg_latency_ms, i) => ({
+						bucket_start: 1796859600000 + i * 1000,
+						avg_latency_ms,
+						packet_loss_pct: 5,
+					}),
+				),
+			},
+			{
+				task_id: "old",
+				name: "Unknown protocol",
+				points: [{ bucket_start: 1796859600000, avg_latency_ms: 50 }],
+			},
+		],
+	};
+	const { chartData } = buildMonitorSeries(
+		appendTaskLatency([], result, "test", "Test Node"),
+	);
+	expect(singleChartPacketLoss(chartData.TCP)).toEqual({
+		estimated: true,
+		loss: [100, 70, 79, 55.3, 41.71, 47.2, 58.54],
+	});
+	expect(singleChartPacketLoss(chartData["Unknown protocol"])).toEqual({
+		estimated: false,
+		loss: [null],
+	});
 });

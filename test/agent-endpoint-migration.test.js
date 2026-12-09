@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import worker from '../src/index.js';
 import { initDatabase } from '../src/database/schema.js';
 import { loadSiteSettings } from '../src/utils/settings.js';
@@ -13,6 +14,16 @@ const node='59192745-28a9-4380-ba54-e1d5029185a2', refused='c1adcb5c-ea93-49c7-9
   legacy='ad09b559-3985-42fa-b80d-60e17d79e6fb', cancelNode='de83f6b7-27d6-48dd-aab3-ac8fea056040';
 const fakeSecret='local-migration-fixture-secret';
 const makeNonce=()=>randomBytes(32).toString('hex');
+
+test('migration is placed after cache refresh within the server batch-actions bar', () => {
+  const source = path => readFileSync(new URL('../src/frontend/views/admin/' + path, import.meta.url), 'utf8');
+  const table = source('components/ServerTable.vue');
+  const page = source('index.vue');
+  const panel = source('components/AgentMigrationPanel.vue');
+  assert.match(table, /class="batch-actions">[\s\S]*?trans\.refreshCache[^<]*<\/button>\s*<slot name="batch-actions-end" \/>\s*<\/div>/);
+  assert.match(page, /<template #batch-actions-end>\s*<AgentMigrationPanel[^>]*:selected-ids="selectedServers"/);
+  assert.doesNotMatch(panel, /migration-entry/);
+});
 
 test('explicit HTTPS report URL rejects userinfo, ports, paths, private literals and URL disguises',()=>{
   assert.equal(migrationReportURL(NEXT),NEXT+'/update');

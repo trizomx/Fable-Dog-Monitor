@@ -235,7 +235,12 @@ export type TaskLatencyResponse = {
 	series: {
 		task_id: string;
 		name: string;
-		points: { bucket_start: number; avg_latency_ms: number | null }[];
+		kind?: "tcp" | "icmp";
+		points: {
+			bucket_start: number;
+			avg_latency_ms: number | null;
+			packet_loss_pct?: number | null;
+		}[];
 	}[];
 };
 

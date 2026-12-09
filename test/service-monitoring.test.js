@@ -107,7 +107,7 @@ test('results are isolated by assignment, revision and freshness, and a retry do
   assert.equal((await (await f.send(ID_A, [{ ...first, latency_ms: 9999 }])).json()).rejected.length, 1);
   assert.equal((await (await f.send(ID_A, [{ ...first, checked_at: t0 + 1000 }])).json()).rejected.length, 1);
   let list = await (await f.admin({ action: 'monitorList' })).json();
-  assert.deepEqual(list.tasks[0].results, [{ node_id: ID_A, checked_at: t0, ok: true, latency_ms: 3.5, code: 'ok' }]);
+  assert.deepEqual(list.tasks[0].results, [{ node_id: ID_A, checked_at: t0, ok: true, latency_ms: 3.5, code: 'ok', packet_loss_pct: null }]);
   assert.equal((await f.db.prepare('SELECT count(*) AS n FROM monitor_results').first()).n, 1);
 
   const moved = await f.admin({ action: 'monitorSave', task: { ...task, node_ids: [ID_B] } });
@@ -184,7 +184,7 @@ test('monitor target contract supports only a single ordinary predeclared servic
   assert.equal(normalizeMonitorTarget('icmp', 'example.com:443'), '');
 });
 
-test('latency response covers scoped nodes, short exact RTT, and no target, status or rates', async t => {
+test('latency response covers scoped nodes, short exact time, and no target, status or TCP rate', async t => {
   const f = await fixture(t);
   const create = async overrides => {
     const response = await f.admin({action:'monitorSave',task:validTask(overrides)});
@@ -209,16 +209,16 @@ test('latency response covers scoped nodes, short exact RTT, and no target, stat
     const short=await f.public(path(ID_A,hours));
     assert.equal(short.status,200,await short.clone().text());
     assert.deepEqual(await short.json(),{id:ID_A,hours,bucket_seconds:0,series:[
-      {task_id:b.id,name:b.name,points:[]},
-      {task_id:a.id,name:a.name,points:[{bucket_start:when,avg_latency_ms:12.34}]}
+      {task_id:b.id,name:b.name,kind:'icmp',points:[{bucket_start:when,avg_latency_ms:null,packet_loss_pct:null}]},
+      {task_id:a.id,name:a.name,kind:'tcp',points:[{bucket_start:when,avg_latency_ms:12.34,packet_loss_pct:null}]}
     ]});
   }
   const res=await f.public(path(ID_A,24));
   assert.equal(res.status,200); assert.match(res.headers.get('Cache-Control'),/no-store/);
   const history=await res.json();
   assert.equal(history.bucket_seconds,3600);
-  assert.deepEqual(history.series[1].points,[{bucket_start:Math.floor(when/3_600_000)*3_600_000,avg_latency_ms:12.34}]);
-  assert.deepEqual(history.series[0].points,[{bucket_start:Math.floor(when/3_600_000)*3_600_000,avg_latency_ms:null}]);
+  assert.deepEqual(history.series[1].points,[{bucket_start:Math.floor(when/3_600_000)*3_600_000,avg_latency_ms:12.34,packet_loss_pct:null}]);
+  assert.deepEqual(history.series[0].points,[{bucket_start:Math.floor(when/3_600_000)*3_600_000,avg_latency_ms:null,packet_loss_pct:null}]);
   assert.equal(history.series.some(s=>s.task_id===disabled.id),false);
   assert.equal((await f.public(path(ID_C,24))).status,404);
   const privateRead=await f.public(path(ID_C,24),f.auth);
@@ -234,7 +234,7 @@ test('latency response covers scoped nodes, short exact RTT, and no target, stat
   assert.equal((await f.public('/api/monitor/history')).status,404);
   const inapp=await (await f.admin({action:'monitorHistory',id:a.id,node_id:ID_C,days:30})).json();
   assert.equal(inapp.bucket_seconds,86_400); assert.equal(inapp.points[0].avg_latency_ms,986);
-  assert.deepEqual(Object.keys(inapp.points[0]).sort(),['avg_latency_ms','bucket_start']);
+  assert.deepEqual(Object.keys(inapp.points[0]).sort(),['avg_latency_ms','bucket_start','ok_count','packet_loss_pct','total_count']);
   await f.db.prepare("UPDATE settings SET value=json_set(value,'$.is_public','false') WHERE key='site_options'").run();
   assert.equal((await f.public(path(ID_A,24))).status,401);
   assert.equal((await f.public(path(ID_A,24),f.auth)).status,200);
@@ -288,7 +288,7 @@ test('bounded service retention removes only expired monitoring buckets', async 
   assert.equal(await f.db.prepare("SELECT name FROM sqlite_master WHERE name='monitor_hourly'").first(),null);
   const {task}=await (await f.admin({action:'monitorSave',task:validTask()})).json();
   const now=Date.now(); const bucket=Math.floor(now/3_600_000)*3_600_000;
-  await f.db.prepare(`INSERT INTO monitor_hourly VALUES (?,1,?,?,1,1,5,1),(?,1,?,?,1,1,5,1)`)
+  await f.db.prepare(`INSERT INTO monitor_hourly (task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count) VALUES (?,1,?,?,1,1,5,1),(?,1,?,?,1,1,5,1)`)
     .bind(task.id,bucket-31*86_400_000,ID_A,task.id,bucket,ID_A).run();
   await pruneMonitorHistory(f.db,now);
   const remaining=await f.db.prepare('SELECT bucket_start FROM monitor_hourly').all();
@@ -373,4 +373,124 @@ test('display reorder persists atomically without revising plans or samples and 
   ]);
   assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
   assert.deepEqual(idsOf(await list()), (await (r1.status === 200 ? r1 : r2).json()).ids);
+});
+
+async function initializeLegacyMonitorSchema(db) {
+  const create = [
+    `CREATE TABLE IF NOT EXISTS monitor_tasks (
+      id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision > 0),
+      name TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+      interval_seconds INTEGER NOT NULL, timeout_seconds INTEGER NOT NULL,
+      enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), updated_at INTEGER NOT NULL,
+      deleted_at INTEGER, write_id TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS monitor_task_nodes (
+      task_id TEXT NOT NULL REFERENCES monitor_tasks(id) ON DELETE CASCADE,
+      node_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+      PRIMARY KEY(task_id, node_id)
+    ) WITHOUT ROWID`,
+    `CREATE INDEX IF NOT EXISTS monitor_task_nodes_by_node ON monitor_task_nodes(node_id, task_id)`,
+    `CREATE TABLE IF NOT EXISTS monitor_results (
+      task_id TEXT NOT NULL REFERENCES monitor_tasks(id) ON DELETE CASCADE,
+      node_id TEXT NOT NULL, revision INTEGER NOT NULL,
+      checked_at INTEGER NOT NULL, ok INTEGER NOT NULL CHECK(ok IN (0,1)),
+      latency_ms REAL, code TEXT NOT NULL, PRIMARY KEY(task_id, node_id)
+    ) WITHOUT ROWID`
+  ];
+  const hourly = `CREATE TABLE IF NOT EXISTS monitor_hourly (
+    task_id TEXT NOT NULL REFERENCES monitor_tasks(id) ON DELETE CASCADE,
+    series_id INTEGER NOT NULL,
+    bucket_start INTEGER NOT NULL,
+    node_id TEXT NOT NULL,
+    ok_count INTEGER NOT NULL, total_count INTEGER NOT NULL,
+    latency_sum REAL NOT NULL, latency_count INTEGER NOT NULL,
+    PRIMARY KEY(task_id, series_id, bucket_start, node_id)
+  ) WITHOUT ROWID`;
+  const triggers = ['INSERT', 'UPDATE'].map(event => `
+    CREATE TRIGGER IF NOT EXISTS monitor_hourly_after_${event.toLowerCase()} AFTER ${event} ON monitor_results
+    BEGIN
+      INSERT INTO monitor_hourly (task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count)
+        SELECT new.task_id,series_id,(new.checked_at / 3600000) * 3600000,
+          new.node_id,new.ok,1,CASE WHEN new.ok=1 THEN COALESCE(new.latency_ms,0) ELSE 0 END,
+          CASE WHEN new.ok=1 AND new.latency_ms IS NOT NULL THEN 1 ELSE 0 END
+        FROM monitor_tasks WHERE id=new.task_id AND revision=new.revision
+        ON CONFLICT(task_id,series_id,bucket_start,node_id) DO UPDATE SET
+          ok_count=monitor_hourly.ok_count+excluded.ok_count,
+          total_count=monitor_hourly.total_count+1,
+          latency_sum=monitor_hourly.latency_sum+excluded.latency_sum,
+          latency_count=monitor_hourly.latency_count+excluded.latency_count;
+    END`);
+
+  await db.batch([
+    ...create.map(sql => db.prepare(sql)),
+    db.prepare("ALTER TABLE monitor_tasks ADD COLUMN node_mode TEXT NOT NULL DEFAULT 'selected'"),
+    db.prepare('ALTER TABLE monitor_tasks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0'),
+    db.prepare('ALTER TABLE monitor_tasks ADD COLUMN series_id INTEGER NOT NULL DEFAULT 1'),
+    db.prepare(hourly), ...triggers.map(sql => db.prepare(sql))
+  ]);
+}
+
+test('legacy D1 migrates additively; measured packet loss is weighted, idempotent, and absent for TCP', async t => {
+  const f = await fixture(t);
+  await initializeLegacyMonitorSchema(f.db);
+  // Pin a safe portion of an hour to cover both exact and aggregated windows
+  // reproducibly, including when the test runner starts near midnight.
+  const systemNow = Date.now;
+  const at = Math.floor(systemNow()/86_400_000)*86_400_000+12*3_600_000;
+  Date.now = () => at+540_000;
+  t.after(() => {Date.now=systemNow;});
+  const taskId='f2ccfa62-3bda-46f2-8429-c76b00acb9dd';
+  const path='/api/monitor/latency?id='+ID_A;
+  const get=async hours=>(await (await f.public(path+'&hours='+hours)).json()).series;
+  const success=(time, latency, sent, lost)=>({id:taskId,revision:1,checked_at:time,ok:true,latency_ms:latency,code:'ok',packets_sent:sent,packets_lost:lost});
+  const failure=(time, sent, lost)=>({id:taskId,revision:1,checked_at:time,ok:false,latency_ms:null,code:'icmp_no_reply',packets_sent:sent,packets_lost:lost});
+  await f.db.prepare(`INSERT INTO monitor_tasks(id,revision,name,kind,target,interval_seconds,timeout_seconds,enabled,updated_at,write_id,node_mode)
+    VALUES (?,1,'Legacy ICMP','icmp','example.org',60,5,1,?,?,'all')`).bind(taskId,at,taskId).run();
+  await f.db.prepare('INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code) VALUES (?,?,1,?,1,20,?)')
+    .bind(taskId,ID_A,at,'ok').run();
+  assert.deepEqual((await get(24))[0].points,[{bucket_start:at,avg_latency_ms:20,packet_loss_pct:null}]);
+  const now = Date.now();
+  const latest = now - 6000;
+  const badTime = latest - 60_000;
+  const firstTime = latest - 120_000;
+  for (const bad of [failure(badTime,0,0), failure(badTime,2,1), success(firstTime,10,2,2), success(firstTime,10,1,undefined),
+      success(firstTime,10,99999,0), {...failure(badTime,1,1),code:'dns'}]) {
+    assert.equal((await f.send(ID_A,[bad])).status,400);
+  }
+  for (const frame of [success(firstTime,10,4,1), failure(badTime,1,1), success(latest,30,1,0)]) {
+    assert.equal((await (await f.send(ID_A,[frame])).json()).accepted.length,1);
+    assert.equal((await (await f.send(ID_A,[frame])).json()).accepted.length,0);
+  }
+  const exact=(await get(0.167))[0];
+  assert.deepEqual(exact.points,[{bucket_start:latest,avg_latency_ms:30,packet_loss_pct:0}]);
+  assert.deepEqual((await get(24))[0].points,[{bucket_start:at,avg_latency_ms:20,packet_loss_pct:33.33}]);
+  const summary=(await (await f.admin({action:'monitorHistory',id:taskId,node_id:ID_A,days:7})).json()).points;
+  const measuredSummary=summary.filter(p=>p.packet_loss_pct!==null);
+  assert.equal(measuredSummary.length,1);
+  assert.equal(measuredSummary[0].packet_loss_pct,33.33); // 2/6, not the arithmetic mean of three loss percentages.
+  const all=(await f.db.prepare('SELECT SUM(packets_sent) AS sent,SUM(packets_lost) AS lost,SUM(total_count) AS total FROM monitor_hourly WHERE task_id=?').bind(taskId).first());
+  assert.deepEqual(all,{sent:6,lost:2,total:4});
+  // Simulate an old Worker still writing the earlier set of columns, after
+  // packet fields were populated. It must not reuse the previous packet count.
+  await f.db.prepare("UPDATE monitor_results SET checked_at=?,ok=0,latency_ms=NULL,code='timeout' WHERE task_id=? AND node_id=?")
+    .bind(latest+1,taskId,ID_A).run();
+  assert.deepEqual((await get(0.167))[0].points,[{bucket_start:latest+1,avg_latency_ms:null,packet_loss_pct:null}]);
+  assert.deepEqual(await f.db.prepare('SELECT SUM(packets_sent) AS sent,SUM(packets_lost) AS lost,SUM(total_count) AS total FROM monitor_hourly WHERE task_id=?').bind(taskId).first(),
+    {sent:6,lost:2,total:5});
+  // Older revisions can write the same millisecond upon a task revision change;
+  // a same-time old Worker write must not inherit the previous measurement.
+  const next = latest + 51_000;
+  assert.equal((await (await f.send(ID_A,[success(next,18,1,0)])).json()).accepted.length,1);
+  await f.db.batch([
+    f.db.prepare('UPDATE monitor_tasks SET revision=2 WHERE id=?').bind(taskId),
+    f.db.prepare("UPDATE monitor_results SET revision=2,ok=0,latency_ms=NULL,code='timeout' WHERE task_id=? AND node_id=?").bind(taskId,ID_A)
+  ]);
+  // Advance the test clock past the newest report, which was inside allowed skew.
+  Date.now = () => next+1;
+  assert.deepEqual((await get(0.167))[0].points,[{bucket_start:next,avg_latency_ms:null,packet_loss_pct:null}]);
+  assert.deepEqual(await f.db.prepare('SELECT SUM(packets_sent) AS sent,SUM(packets_lost) AS lost,SUM(total_count) AS total FROM monitor_hourly WHERE task_id=?').bind(taskId).first(),
+    {sent:7,lost:2,total:7});
+  const tcp=(await (await f.admin({action:'monitorSave',task:validTask()})).json()).task;
+  assert.equal((await (await f.send(ID_A,[{...success(latest,10,1,0),id:tcp.id}])).json()).accepted.length,1);
+  assert.equal((await get(0.167)).find(x=>x.kind==='tcp').points[0].packet_loss_pct,null);
 });

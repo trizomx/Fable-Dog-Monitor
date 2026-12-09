@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSeen, readPublicNotices } from "../lib/public-notices";
+import { noticeIsUnread, parseSeen, readPublicNotices } from "../lib/public-notices";
 
 describe("Fable public notice capability", () => {
 	const item = { id: "expiry:demo:2027-01-01", name: "Demo", expires_on: "2027-01-01" };
@@ -10,9 +10,16 @@ describe("Fable public notice capability", () => {
 		expect(readPublicNotices({version:1,items:[item]})).toEqual([item]);
 	});
 	it("rejects incomplete, unrecognized and oversized feeds", () => {
-		for (const invalid of [null, {...item,id:"unknown"}, {...item,name:"  "}, {...item,expires_on:"invalid"}])
+		for (const invalid of [null, {...item,id:"unknown"}, {...item,name:"  "}, {...item,expires_on:"invalid"}, {...item,read:"true"}])
 			expect(readPublicNotices({version:1,items:[item, invalid]})).toBeNull();
 		expect(readPublicNotices({version:1,items:Array(101).fill(item)})).toBeNull();
+	});
+	it("uses backend flags only for a signed-in session", () => {
+		expect(noticeIsUnread({...item,read:false}, true, [item.id])).toBe(true);
+		expect(noticeIsUnread({...item,read:true}, true, [])).toBe(false);
+		expect(noticeIsUnread(item, true, [item.id])).toBe(true);
+		expect(noticeIsUnread({...item,read:true}, false, [])).toBe(true);
+		expect(noticeIsUnread({...item,read:false}, false, [item.id])).toBe(false);
 	});
 	it("treats damaged or inaccessible seen-state as unread and caps its lifetime by entry count", () => {
 		for (const raw of [null, "", "malformed", "false","{}"]) expect(parseSeen(raw)).toEqual([]);

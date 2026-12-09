@@ -31,7 +31,9 @@ const columns = {
     node_mode: "TEXT NOT NULL DEFAULT 'selected' CHECK(node_mode IN ('selected','all','exclude'))",
     sort_order: 'INTEGER NOT NULL DEFAULT 0',
     series_id: 'INTEGER NOT NULL DEFAULT 1'
-  }
+  },
+  monitor_results: { packets_sent: 'INTEGER', packets_lost: 'INTEGER', packet_sample_key: 'TEXT' },
+  monitor_hourly: { packets_sent: 'INTEGER NOT NULL DEFAULT 0', packets_lost: 'INTEGER NOT NULL DEFAULT 0' }
 };
 
 const createBuckets = `CREATE TABLE IF NOT EXISTS monitor_hourly (
@@ -58,11 +60,32 @@ const bucketTriggers = ['INSERT', 'UPDATE'].map(event => `
         latency_count=monitor_hourly.latency_count+excluded.latency_count;
   END`);
 
+// Independent of the original history trigger, possibly still created by an
+// older isolate during rollout. Both are additive no matter which runs first.
+// The packet identity also prevents an older writer from replaying stale counts.
+// A successful old Agent report contributes latency but no measured packets.
+const packetTriggers = ['INSERT', 'UPDATE'].map(event => `
+  CREATE TRIGGER IF NOT EXISTS monitor_packets_after_${event.toLowerCase()} AFTER ${event} ON monitor_results
+  WHEN new.packet_sample_key = (new.revision || ':' || new.checked_at) AND new.packets_sent > 0 AND new.packets_lost BETWEEN 0 AND new.packets_sent
+  BEGIN
+    INSERT INTO monitor_hourly (task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost)
+      SELECT new.task_id,series_id,(new.checked_at / ${HOUR_MS}) * ${HOUR_MS},
+        new.node_id,0,0,0,0,new.packets_sent,new.packets_lost
+      FROM monitor_tasks WHERE id=new.task_id AND revision=new.revision AND kind='icmp'
+      ON CONFLICT(task_id,series_id,bucket_start,node_id) DO UPDATE SET
+        packets_sent=monitor_hourly.packets_sent+excluded.packets_sent,
+        packets_lost=monitor_hourly.packets_lost+excluded.packets_lost;
+  END`);
+
+const packetLoss = (sent, lost) => `ROUND(100.0 * ${lost} / NULLIF(${sent},0),2)`;
+const measuredLatest = packetLoss('r.packets_sent','r.packets_lost');
+const measuredHistory = packetLoss('SUM(h.packets_sent)','SUM(h.packets_lost)');
+
 async function ensure(db) {
   let pending = schemas.get(db);
   if (!pending) {
     pending = (async () => {
-      await db.batch(CREATE_BASE.map(sql => db.prepare(sql)));
+      await db.batch([...CREATE_BASE, createBuckets].map(sql => db.prepare(sql)));
       for (const [table, fieldDefinitions] of Object.entries(columns)) {
         const names = new Set((await db.prepare(`PRAGMA table_info(${table})`).all()).results.map(v => v.name));
         for (const [field, definition] of Object.entries(fieldDefinitions)) {
@@ -72,9 +95,8 @@ async function ensure(db) {
         }
       }
       await db.batch([
-        db.prepare(createBuckets),
         db.prepare('CREATE INDEX IF NOT EXISTS monitor_hourly_by_retention ON monitor_hourly(bucket_start)'),
-        ...bucketTriggers.map(sql => db.prepare(sql))
+        ...[...bucketTriggers, ...packetTriggers].map(sql => db.prepare(sql))
       ]);
     })().catch(error => {
       schemas.delete(db);
@@ -105,7 +127,8 @@ export async function listMonitorTasks(db) {
       FROM monitor_tasks t WHERE deleted_at IS NULL AND ${latencyTask} ORDER BY ${taskDisplayOrder} LIMIT ?`).bind(MAX_MONITOR_TASKS),
     db.prepare(`SELECT n.task_id,n.node_id FROM monitor_task_nodes n
       JOIN monitor_tasks t ON t.id=n.task_id AND t.deleted_at IS NULL AND ${latencyTask} ORDER BY n.node_id`),
-    db.prepare(`SELECT r.task_id,r.node_id,r.checked_at,r.ok,r.latency_ms,r.code
+    db.prepare(`SELECT r.task_id,r.node_id,r.checked_at,r.ok,r.latency_ms,r.code,
+        CASE WHEN t.kind='icmp' AND r.packet_sample_key=(r.revision || ':' || r.checked_at) THEN ${measuredLatest} END AS packet_loss_pct
       FROM monitor_results r JOIN monitor_tasks t ON t.id=r.task_id JOIN servers s ON s.id=r.node_id
       WHERE t.deleted_at IS NULL AND ${latencyTask} AND t.revision=r.revision AND (${assignment('t', 'r.node_id')}) ORDER BY r.node_id`)
   ]);
@@ -213,13 +236,14 @@ export async function listMonitorPlan(db, node, flexibleInterval = false) {
 }
 
 const REPORT_INSERT = `WITH eligible AS (SELECT t.id FROM monitor_tasks t ${planEligibility})
-  INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code)
-  SELECT t.id,?1,?3,?4,?5,?6,?7
+  INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code,packets_sent,packets_lost,packet_sample_key)
+  SELECT t.id,?1,?3,?4,?5,?6,?7,CASE WHEN t.kind='icmp' THEN ?8 END,CASE WHEN t.kind='icmp' THEN ?9 END,CASE WHEN t.kind='icmp' AND ?8 IS NOT NULL THEN (CAST(?3 AS INTEGER) || ':' || CAST(?4 AS INTEGER)) END
     FROM monitor_tasks t JOIN eligible e ON t.id=e.id
     WHERE t.id=?2 AND t.revision=?3 AND EXISTS (SELECT 1 FROM servers WHERE id=?1)
   ON CONFLICT(task_id,node_id) DO UPDATE SET
     revision=excluded.revision,checked_at=excluded.checked_at,ok=excluded.ok,
-    latency_ms=excluded.latency_ms,code=excluded.code
+    latency_ms=excluded.latency_ms,code=excluded.code,
+    packets_sent=excluded.packets_sent,packets_lost=excluded.packets_lost,packet_sample_key=excluded.packet_sample_key
   WHERE excluded.revision>monitor_results.revision OR (
     excluded.revision=monitor_results.revision AND excluded.checked_at >= monitor_results.checked_at +
       COALESCE((SELECT MAX(45000,interval_seconds*750) FROM monitor_tasks WHERE id=excluded.task_id),45000)
@@ -238,7 +262,7 @@ export async function storeMonitorResults(db, node, results, now) {
   }
   if (ready.length) {
     const writes = await db.batch(ready.map(r => db.prepare(REPORT_INSERT)
-      .bind(node,r.id,r.revision,r.checked_at,r.ok ? 1 : 0,r.latency_ms,r.code)));
+      .bind(node,r.id,r.revision,r.checked_at,r.ok ? 1 : 0,r.latency_ms,r.code,r.packets_sent ?? null,r.packets_lost ?? null)));
     for (let i = 0; i < ready.length; i++) {
       const sample = identity(ready[i]);
       if (writes[i]?.meta?.changes) accepted.push(sample);
@@ -272,42 +296,47 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
   )`;
   const scope = `FROM servers s JOIN eligible e JOIN monitor_tasks t ON t.id=e.id`;
   const pointSql = bucket_seconds === 0
-    ? `${eligibility} SELECT t.id AS task_id,t.name,r.checked_at AS bucket_start,r.latency_ms AS avg_latency_ms
+    ? `${eligibility} SELECT t.id AS task_id,t.name,t.kind,r.checked_at AS bucket_start,
+         CASE WHEN r.ok=1 THEN r.latency_ms END AS avg_latency_ms,
+         CASE WHEN t.kind='icmp' AND r.packet_sample_key=(r.revision || ':' || r.checked_at) THEN ${measuredLatest} END AS packet_loss_pct
        ${scope} LEFT JOIN monitor_results r ON r.task_id=t.id AND r.revision=t.revision AND r.node_id=s.id
-        AND r.ok=1 AND r.latency_ms IS NOT NULL AND r.checked_at BETWEEN ?1 AND ?2
+        AND r.checked_at BETWEEN ?1 AND ?2
        WHERE s.id=?3 AND ${nodeFilter} ORDER BY ${taskDisplayOrder}`
-    : `${eligibility} SELECT t.id AS task_id,t.name,(h.bucket_start/${size})*${size} AS bucket_start,
-         ROUND(SUM(h.latency_sum)/NULLIF(SUM(h.latency_count),0),2) AS avg_latency_ms
+    : `${eligibility} SELECT t.id AS task_id,t.name,t.kind,(h.bucket_start/${size})*${size} AS bucket_start,
+         ROUND(SUM(h.latency_sum)/NULLIF(SUM(h.latency_count),0),2) AS avg_latency_ms,
+         CASE WHEN t.kind='icmp' THEN ${measuredHistory} END AS packet_loss_pct
        ${scope} LEFT JOIN monitor_hourly h ON h.task_id=t.id AND h.series_id=t.series_id AND h.node_id=s.id
          AND h.bucket_start BETWEEN ?1 AND ?2
        WHERE s.id=?3 AND ${nodeFilter} GROUP BY t.id,bucket_start ORDER BY ${taskDisplayOrder},bucket_start`;
   const from = now - hours * HOUR_MS;
   // Keep a partial current bucket for the long charts, but do not pretend a
-  // whole hour represents the 10m/30m/1h chart: those report only an exact RTT.
+  // whole hour represents the 10m/30m/1h chart: those report only the latest actual check.
   const { results } = await primary(db).prepare(pointSql)
     .bind(bucket_seconds === 0 ? from : Math.ceil(from/HOUR_MS)*HOUR_MS, now, id).all();
   const byTask = new Map();
   for (const row of results) {
-    if (!byTask.has(row.task_id)) byTask.set(row.task_id, { task_id: row.task_id, name: row.name, points: [] });
-    if (row.bucket_start != null) byTask.get(row.task_id).points.push({ bucket_start: row.bucket_start, avg_latency_ms: row.avg_latency_ms });
+    if (!byTask.has(row.task_id)) byTask.set(row.task_id, { task_id: row.task_id, name: row.name, kind: row.kind, points: [] });
+    if (row.bucket_start != null) byTask.get(row.task_id).points.push({ bucket_start: row.bucket_start, avg_latency_ms: row.avg_latency_ms, packet_loss_pct: row.packet_loss_pct });
   }
   return { id, hours, bucket_seconds, series: [...byTask.values()] };
 }
 
 export async function readMonitorHistory(db, { id, days, node }, now = Date.now()) {
   await ensure(db);
-  const taskCheck = await db.prepare(`SELECT t.id FROM monitor_tasks t WHERE t.id=? AND t.deleted_at IS NULL AND ${latencyTask}`).bind(id).first();
+  const taskCheck = await db.prepare(`SELECT t.id,t.kind FROM monitor_tasks t WHERE t.id=? AND t.deleted_at IS NULL AND ${latencyTask}`).bind(id).first();
   if (!taskCheck) throw new MonitorInputError('monitorTaskMissing', 404);
   const bucket_seconds = groupSizeSeconds(days * 24);
   const cutoff = Math.ceil((now - days * DAY_MS)/HOUR_MS)*HOUR_MS;
   const size = bucket_seconds * 1000;
   const points = await db.prepare(`SELECT (h.bucket_start / ${size}) * ${size} AS bucket_start,
-      ROUND(SUM(h.latency_sum) / NULLIF(SUM(h.latency_count),0),2) AS avg_latency_ms
+      ROUND(SUM(h.latency_sum) / NULLIF(SUM(h.latency_count),0),2) AS avg_latency_ms,
+      SUM(h.total_count) AS total_count, SUM(h.ok_count) AS ok_count,
+      CASE WHEN t.kind='icmp' THEN ${measuredHistory} END AS packet_loss_pct
     FROM monitor_hourly h JOIN monitor_tasks t ON t.id=h.task_id AND t.series_id=h.series_id
     JOIN servers s ON s.id=h.node_id WHERE t.id=? AND t.deleted_at IS NULL AND ${latencyTask} AND h.bucket_start>=?
       AND (${assignment('t','s.id')}) AND (? IS NULL OR h.node_id=?)
     GROUP BY 1 ORDER BY 1 LIMIT ?`).bind(id,cutoff,node,node,Math.ceil(days * DAY_MS / size) + 2).all();
-  return { id, days, bucket_seconds, points: points.results };
+  return { id, days, kind: taskCheck.kind, bucket_seconds, points: points.results };
 }
 
 export async function pruneMonitorHistory(db, now = Date.now()) {

@@ -66,6 +66,7 @@ type serviceMonitorResult struct {
 	OK      bool   `json:"ok"`
 	Latency *int64 `json:"latency_ms"`
 	Code    string `json:"code"`
+	*serviceMonitorICMPStats
 }
 
 type serviceMonitorBatch struct {
@@ -386,12 +387,18 @@ func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe se
 		slot.cancel, slot.runID = cancel, runID
 		slot.next = now.Add(time.Duration(task.IntervalSeconds) * time.Second)
 		go func() {
-			duration, code := probe.run(workCtx, task)
+			duration, code, counts := probe.run(workCtx, task)
+			if workCtx.Err() != nil {
+				// Worker lease expiry/cancellation can truncate the wait;
+				// a canceled check is not evidence of packet loss.
+				counts = nil
+			}
 			finished := time.Now()
 			at, _ := clock.timestamp(finished)
 			result := serviceMonitorResult{
 				serviceMonitorResultKey: serviceMonitorResultKey{ID: task.ID, Revision: task.Revision, CheckedAt: at},
 				OK:                      code == "ok", Code: code,
+				serviceMonitorICMPStats: counts,
 			}
 			if result.OK {
 				latency := max(int64(0), duration.Milliseconds())

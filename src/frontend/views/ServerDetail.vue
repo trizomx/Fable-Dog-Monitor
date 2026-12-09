@@ -338,7 +338,8 @@
                 {{ item.label }} <b>{{ item.value !== null ? item.value + 'ms' : 'Timeout' }}</b>
               </span>
               <span v-for="(item, index) in taskLatency" :key="'task-' + item.id"
-                :style="{ color: TASK_COLORS[index % TASK_COLORS.length] }" data-task-latency>
+                :style="{ color: TASK_COLORS[index % TASK_COLORS.length] }" data-task-latency
+                :title="latestTaskMonitorTooltip(item)" :aria-label="latestTaskMonitorTooltip(item)" tabindex="0">
                 {{ item.name }} <b>{{ item.points.at(-1)?.value == null ? '—' : item.points.at(-1).value + 'ms' }}</b>
               </span>
             </div>
@@ -401,6 +402,7 @@
 
 <script setup>
 import { normalizeTaskLatency, supportsTaskLatency } from '../utils/taskLatency.js'
+import { monitorLabels, monitorLossLabel } from '../utils/monitoringPresentation.js'
 import { projectConfiguredLegacyLive } from '../../features/monitoring/legacyProjection.js'
 import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -413,7 +415,7 @@ import { isAdminLoggedIn } from '../utils/http'
 import { getTrafficUsageBytes } from '../composables/useServerCardData'
 import { getPublicAssetUrl } from '../utils/config.js'
 import Chart from 'chart.js/auto'
-import { t, useTranslation } from '../utils/i18n'
+import { currentLang, t, useTranslation } from '../utils/i18n'
 import { CHART, HISTORY } from '../utils/constants'
 import { formatDateTime, normalizeTimestamp as normalizeMetricTimestamp } from '../utils/time.js'
 import useTheme from '../composables/useTheme'
@@ -1132,6 +1134,13 @@ const initCharts = () => {
                 label += unit
               }
               return '$ ' + label
+            },
+            afterLabel(context) {
+              const kind = context.dataset.taskMonitorKind
+              if (!kind) return undefined
+              const labels = monitorLabels(currentLang.value)
+              const loss = context.raw?.taskPacketLoss
+              return monitorLossLabel(labels, kind) + ': ' + (loss == null ? '—' : loss + '%')
             }
           }
         }
@@ -1366,6 +1375,17 @@ const clearDiskIoChart = () => {
 }
 
 const TASK_COLORS = ['#16a384', '#e87934', '#9176e8', '#2e81d8', '#d75288', '#2b90a8']
+const latestTaskMonitorTooltip = item => {
+  const point = item.points.at(-1)
+  if (!point) return item.name
+  const labels = monitorLabels(currentLang.value)
+  const time = new Date(point.timestamp).toLocaleString(currentLang.value || 'en', { dateStyle: 'short', timeStyle: 'medium' })
+  return [
+    item.name, labels.sampleTime + ': ' + time,
+    labels.latency + ': ' + (point.value == null ? '—' : point.value + ' ms'),
+    monitorLossLabel(labels, item.kind) + ': ' + (point.loss == null ? '—' : point.loss + '%')
+  ].join(' · ')
+}
 let taskReadGeneration = 0
 let taskLatencyTimer = null
 let taskHistoryDisposed = false
@@ -1378,9 +1398,9 @@ const applyTaskLatency = () => {
     let label = item.name
     for (let n = 2; labels.has(label); n++) label = `${item.name} (${n})`
     labels.add(label)
-    const data = item.points.map(point => createChartPoint(point.timestamp, point.value))
+    const data = item.points.map(point => ({ ...createChartPoint(point.timestamp, point.value), taskPacketLoss: point.loss }))
     chart.data.datasets.push(ds(label, TASK_COLORS[i % TASK_COLORS.length], {
-      data, pointRadius: data.filter(point => point.y !== null).length === 1 ? 3 : 0, spanGaps: false
+      data, taskMonitorKind: item.kind, pointRadius: data.filter(point => point.y !== null).length === 1 ? 3 : 0, spanGaps: false
     }))
   }
   syncChartLabels(chart)

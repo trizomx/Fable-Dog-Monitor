@@ -369,7 +369,7 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          features: { monitor_latency: true, ...await publicNoticeFeature(env.DB, sys, mayView) },
+          features: { monitor_latency: true, ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn) },
           plugins: {
             advanced_history: await getAdvancedHistoryCapabilities(env.DB),
             site_notices: mayView ? await getPublicSiteNotices(env.DB) : []

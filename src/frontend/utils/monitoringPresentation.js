@@ -1,8 +1,10 @@
+import { calculatePacketLoss, normalizeMeasuredPacketLoss } from '../../shared/monitorPacketLoss.js'
+
 const labels = {
   en: {
     reorder: 'Reorder {name}', reorderHint: 'Press and hold, then drag. Or use the Up and Down arrow keys.', dropHere: 'Insert here', orderConflict: 'The monitoring list changed. It has been refreshed; try again.',
     latencyIntro: 'Measure latency from the assigned nodes with ICMP Ping or TCPing.', noLatencySamples: 'No successful latency measurements in this range.',
-    loading: 'Loading checks…', latency: 'Latency', publicTitle: 'Services', publicEmpty: 'No public service checks at this site.', unavailable: 'Unable to load service checks.',
+    loading: 'Loading checks…', latency: 'Latency', sampleTime: 'Time', packetLoss: 'Packet loss', estimatedLoss: 'Packet loss (estimated)', inspectSample: 'Inspect time and measurements with the left and right arrow keys.', publicTitle: 'Services', publicEmpty: 'No public service checks at this site.', unavailable: 'Unable to load service checks.',
     scope: 'Node coverage', selected: 'Only selected nodes', all: 'All nodes', exclude: 'All except selected nodes', excluded: 'Excluded nodes',
     hidden: 'Hide from visitors', isPublic: 'Public', isPrivate: 'Private', order: 'Display order', orderHelp: 'Lower values appear first.',
     allHelp: 'Includes currently registered and future nodes.', excludeHelp: 'Includes all other nodes, including future nodes.', history: 'History', closeHistory: 'Close history', aggregated: 'All assigned nodes',
@@ -21,7 +23,7 @@ const labels = {
   zh: {
     reorder: '调整 {name} 的顺序', reorderHint: '长按后拖动，或用上下方向键调整顺序。', dropHere: '插到这里', orderConflict: '监控列表已更改并刷新，请重新排序。',
     latencyIntro: '由指定的 Agent 通过 ICMP Ping 或 TCPing 测量目标的延迟。', noLatencySamples: '这个时段没有测得有效延迟。',
-    loading: '正在加载监控…', latency: '延迟', publicTitle: '服务监控', publicEmpty: '这个站点没有公开的监控服务。', unavailable: '未能加载服务监控。',
+    loading: '正在加载监控…', latency: '延迟', sampleTime: '时间', packetLoss: '丢包率', estimatedLoss: '丢包率（估算）', inspectSample: '使用左右方向键查看各时间点的测量值。', publicTitle: '服务监控', publicEmpty: '这个站点没有公开的监控服务。', unavailable: '未能加载服务监控。',
     scope: '覆盖范围', selected: '仅选中的节点', all: '所有节点', exclude: '排除选中的节点', excluded: '排除节点',
     hidden: '对访客隐藏', isPublic: '公开', isPrivate: '隐藏', order: '排序', orderHelp: '数值越小越靠前。',
     allHelp: '包含现有节点和随后添加的节点。', excludeHelp: '除已勾选的节点外，也包括随后新增的节点。', history: '历史', closeHistory: '收起历史', aggregated: '全部执行节点',
@@ -40,7 +42,7 @@ const labels = {
   'zh-TW': {
     reorder: '調整 {name} 的順序', reorderHint: '長按後拖曳，或使用上下方向鍵調整順序。', dropHere: '插到這裡', orderConflict: '監控清單已變更並重新載入，請再次排序。',
     latencyIntro: '由指定的 Agent 透過 ICMP Ping 或 TCPing 測量目標的延遲。', noLatencySamples: '此時段未測得有效延遲。',
-    loading: '正在載入監控…', latency: '延遲', publicTitle: '服務監控', publicEmpty: '這個站點沒有公開的監控服務。', unavailable: '無法載入服務監控。',
+    loading: '正在載入監控…', latency: '延遲', sampleTime: '時間', packetLoss: '封包遺失率', estimatedLoss: '封包遺失率（估算）', inspectSample: '使用左右方向鍵查看各時間點的測量值。', publicTitle: '服務監控', publicEmpty: '這個站點沒有公開的監控服務。', unavailable: '無法載入服務監控。',
     scope: '覆蓋範圍', selected: '僅選取的節點', all: '所有節點', exclude: '排除選取的節點', excluded: '排除節點',
     hidden: '對訪客隱藏', isPublic: '公開', isPrivate: '隱藏', order: '排序', orderHelp: '數值越小越靠前。',
     allHelp: '包含現有節點和之後新增的節點。', excludeHelp: '除了已選取的節點，也包含之後新增的節點。', history: '歷史', closeHistory: '收合歷史', aggregated: '全部執行節點',
@@ -95,19 +97,41 @@ export function monitorSort(tasks) {
 
 // History carries real counts. Null latency and missing buckets break the line;
 // never plot a non-report as zero, successful, or failed.
-export function prepareMonitorHistory(response) {
+export function prepareMonitorHistory(response, kindHint) {
   const bucket = Number(response?.bucket_seconds) * 1000
-  if (!Number.isFinite(bucket) || bucket <= 0 || !Array.isArray(response?.points)) return { bucket: 0, points: [], total: 0, ok: 0 }
+  const kind = response?.kind ?? kindHint
+  if (!Number.isFinite(bucket) || bucket <= 0 || !Array.isArray(response?.points)) return { bucket: 0, points: [], total: 0, ok: 0, kind }
   const points = response.points.map(row => ({
     time: monitorCheckedMillis(row.bucket_start),
-    total: Number(row.total_count),
-    ok: Number(row.ok_count),
-    latency: Number.isFinite(row.avg_latency_ms) && row.avg_latency_ms >= 0 ? row.avg_latency_ms : null
-  })).filter(row => row.time !== null && Number.isInteger(row.total) && row.total > 0 &&
-    Number.isInteger(row.ok) && row.ok >= 0 && row.ok <= row.total)
+    total: row.total_count == null ? null : Number(row.total_count),
+    ok: row.ok_count == null ? null : Number(row.ok_count),
+    latency: Number.isFinite(row.avg_latency_ms) && row.avg_latency_ms >= 0 ? row.avg_latency_ms : null,
+    loss: kind === 'icmp' ? normalizeMeasuredPacketLoss(row.packet_loss_pct) : null
+  })).filter(row => row.time !== null && ((row.total === null && row.ok === null) ||
+    (Number.isInteger(row.total) && row.total > 0 && Number.isInteger(row.ok) && row.ok >= 0 && row.ok <= row.total)))
     .sort((a, b) => a.time - b.time)
-  return { bucket, points, total: points.reduce((sum, row) => sum + row.total, 0), ok: points.reduce((sum, row) => sum + row.ok, 0) }
+  if (kind === 'tcp') {
+    const estimated = calculatePacketLoss(points.map(p => p.latency))
+    points.forEach((p, i) => { p.loss = estimated[i] })
+  }
+  return { bucket, points, total: points.reduce((sum, row) => sum + (row.total ?? 0), 0),
+    ok: points.reduce((sum, row) => sum + (row.ok ?? 0), 0), kind }
 }
+
+export function nearestMonitorPoint(points, timestamp) {
+  let first = 0
+  let last = points.length
+  while (first < last) {
+    const middle = (first + last) >> 1
+    if (points[middle].time < timestamp) first = middle + 1
+    else last = middle
+  }
+  if (first === points.length) return first - 1
+  if (first > 0 && timestamp - points[first - 1].time < points[first].time - timestamp) return first - 1
+  return first
+}
+
+export const monitorLossLabel = (labels, kind) => kind === 'tcp' ? labels.estimatedLoss : labels.packetLoss
 
 export function monitorHistoryPaths(points, bucket, key, right, width, height) {
   const paths = []

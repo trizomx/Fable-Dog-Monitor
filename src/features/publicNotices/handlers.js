@@ -3,7 +3,7 @@ import { listNoticeItems, parseNoticeStateUpdate, setNoticeState } from './store
 
 async function getNotices({ env, sys }) {
   try {
-    const items = await listNoticeItems(env.DB, sys, true);
+    const items = await listNoticeItems(env.DB, sys, 'management');
     return createSuccessResponse({
       items, enabled: sys.public_notice_enabled === 'true', show_expire: sys.show_expire === 'true'
     }, { 'Cache-Control': 'private, no-store' });

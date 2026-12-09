@@ -126,8 +126,6 @@
         </div>
 
         <div class="nz-content">
-          <AgentMigrationPanel v-if="activeTab === 'servers' && !adminSiteLoading"
-            :selected-ids="selectedServers" :api-index="selectedApiIndex" :trans="trans" />
           <ServerTable
             v-model:new-server-name="newServerName"
             v-model:new-server-group="newServerGroup"
@@ -158,7 +156,12 @@
             @edit="openEditModal"
             @upgrade-agent="agentUpgradeNode = $event"
             @delete="openDeleteModal"
-          />
+          >
+            <template #batch-actions-end>
+              <AgentMigrationPanel v-if="activeTab === 'servers' && !adminSiteLoading"
+                :selected-ids="selectedServers" :api-index="selectedApiIndex" :trans="trans" />
+            </template>
+          </ServerTable>
 
           <SettingsPanel
             ref="settingsPanelRef"

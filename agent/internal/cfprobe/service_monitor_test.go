@@ -88,20 +88,20 @@ func TestServiceMonitorDNSAllAnswersMustBePublicAndDialIsPinned(t *testing.T) {
 		},
 	}
 	task := fixtureMonitorTask("tcp-test", "tcp", "fixture.example:8443")
-	if _, code := deps.run(context.Background(), task); code != "blocked" || dials != 0 {
+	if _, code, _ := deps.run(context.Background(), task); code != "blocked" || dials != 0 {
 		t.Fatalf("mix of public/private addresses was not rejected: %q dials=%d", code, dials)
 	}
 	deps.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return []netip.Addr{ip}, nil }
-	if _, code := deps.run(context.Background(), task); code != "ok" || dials != 1 {
+	if _, code, _ := deps.run(context.Background(), task); code != "ok" || dials != 1 {
 		t.Fatalf("TCP check failed: %s dials=%d", code, dials)
 	}
-	deps.echo = func(_ context.Context, addr netip.Addr) (time.Duration, string) {
+	deps.echo = func(_ context.Context, addr netip.Addr) (time.Duration, string, *serviceMonitorICMPStats) {
 		if addr != ip {
 			t.Fatalf("ICMP was not pinned to the validated address: %s", addr)
 		}
-		return time.Millisecond, "ok"
+		return time.Millisecond, "ok", &serviceMonitorICMPStats{PacketsSent: 1}
 	}
-	if delay, code := deps.run(context.Background(), fixtureMonitorTask("icmp-test", "icmp", "fixture.example")); code != "ok" || delay != time.Millisecond {
+	if delay, code, stats := deps.run(context.Background(), fixtureMonitorTask("icmp-test", "icmp", "fixture.example")); code != "ok" || delay != time.Millisecond || stats == nil || stats.PacketsSent != 1 || stats.PacketsLost != 0 {
 		t.Fatalf("simulated ICMP check failed: %s %s", code, delay)
 	}
 }
@@ -146,13 +146,13 @@ func TestServiceMonitorHTTPDoesNotReadBodyFollowRedirectOrPassCredentials(t *tes
 	}
 	target := "http://fixture.example:" + port
 	started := time.Now()
-	if _, code := deps.run(context.Background(), fixtureMonitorTask("http-test", "http", target+"/slow-body")); code != "ok" || time.Since(started) >= time.Second {
+	if _, code, _ := deps.run(context.Background(), fixtureMonitorTask("http-test", "http", target+"/slow-body")); code != "ok" || time.Since(started) >= time.Second {
 		t.Fatalf("must complete after response headers without reading the delayed body: %s", code)
 	}
-	if _, code := deps.run(context.Background(), fixtureMonitorTask("http-test", "http", target+"/redirect")); code != "http_status" {
+	if _, code, _ := deps.run(context.Background(), fixtureMonitorTask("http-test", "http", target+"/redirect")); code != "http_status" {
 		t.Fatalf("redirect outcome = %s", code)
 	}
-	if _, code := deps.run(context.Background(), fixtureMonitorTask("http-test", "http", target+"/large-headers")); code == "ok" {
+	if _, code, _ := deps.run(context.Background(), fixtureMonitorTask("http-test", "http", target+"/large-headers")); code == "ok" {
 		t.Fatal("oversized response headers were accepted")
 	}
 	if n := requests.Load(); n != 3 {
@@ -183,7 +183,7 @@ func TestServiceMonitorHTTPSUsesOriginalTLSNameAndDoesNotDisableVerification(t *
 			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 		},
 	}
-	if _, code := deps.run(context.Background(), fixtureMonitorTask("https-test", "http", "https://fixture.example:"+port)); code != "tls" {
+	if _, code, _ := deps.run(context.Background(), fixtureMonitorTask("https-test", "http", "https://fixture.example:"+port)); code != "tls" {
 		t.Fatalf("outcome = %s", code)
 	}
 	select {
@@ -397,10 +397,10 @@ func TestServiceMonitorConcurrencyLimitAndCancel(t *testing.T) {
 	}
 	q.replace(now, serviceMonitorPlan{Schema: 1, Tasks: tasks})
 	started := make(chan struct{}, maxServiceMonitorTasks)
-	probe := serviceMonitorProbeDeps{echo: func(ctx context.Context, addr netip.Addr) (time.Duration, string) {
+	probe := serviceMonitorProbeDeps{echo: func(ctx context.Context, addr netip.Addr) (time.Duration, string, *serviceMonitorICMPStats) {
 		started <- struct{}{}
 		<-ctx.Done()
-		return 0, "timeout"
+		return 0, "timeout", nil
 	}}
 	results := make(chan serviceMonitorCompletion, maxServiceMonitorParallel)
 	q.start(ctx, now, probe, &calibratedClock{}, results)
@@ -540,8 +540,8 @@ func TestServiceMonitorSchedulesAThirtySecondInterval(t *testing.T) {
 	q := newServiceMonitorQueue()
 	q.replace(now, serviceMonitorPlan{Schema: 1, LeaseSeconds: 300, Tasks: []serviceMonitorTask{task}})
 	results := make(chan serviceMonitorCompletion, 2)
-	probe := serviceMonitorProbeDeps{echo: func(context.Context, netip.Addr) (time.Duration, string) {
-		return time.Millisecond, "ok"
+	probe := serviceMonitorProbeDeps{echo: func(context.Context, netip.Addr) (time.Duration, string, *serviceMonitorICMPStats) {
+		return time.Millisecond, "ok", &serviceMonitorICMPStats{PacketsSent: 1}
 	}}
 	check := func(at time.Time) {
 		q.start(ctx, at, probe, &calibratedClock{}, results)
@@ -558,4 +558,47 @@ func TestServiceMonitorSchedulesAThirtySecondInterval(t *testing.T) {
 		t.Fatal("check was started before 30 seconds")
 	}
 	check(now.Add(30 * time.Second))
+}
+
+func TestServiceMonitorICMPPacketMeasurement(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		sent, recv int
+		want       string
+		lost       int
+	}{
+		{"reply", nil, 1, 1, "ok", 0},
+		{"no reply", nil, 1, 0, "icmp_no_reply", 1},
+		{"sent before task deadline", context.DeadlineExceeded, 1, 0, "icmp_no_reply", 1},
+		{"deadline before socket sent", context.DeadlineExceeded, 0, 0, "timeout", -1},
+		{"local permission error", os.ErrPermission, 0, 0, "icmp_unavailable", -1},
+		{"read failure after send", errors.New("socket error"), 1, 0, "icmp_unavailable", -1},
+		{"local cancellation", context.Canceled, 1, 0, "icmp_unavailable", -1},
+		{"no send", nil, 0, 0, "icmp_no_reply", -1},
+		{"invalid impossible count", nil, 1, 2, "icmp_no_reply", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, code, counts := serviceMonitorICMPOutcome(tc.err, tc.sent, tc.recv, 12*time.Millisecond)
+			if code != tc.want {
+				t.Fatalf("code = %q, want %q", code, tc.want)
+			}
+			if tc.lost < 0 && counts != nil || tc.lost >= 0 && (counts == nil || counts.PacketsLost != tc.lost || counts.PacketsSent != tc.sent) {
+				t.Fatalf("unexpected ICMP counters %+v, want sent %d lost %d", counts, tc.sent, tc.lost)
+			}
+			wire, err := json.Marshal(serviceMonitorResult{serviceMonitorICMPStats: counts})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var payload map[string]json.RawMessage
+			if err := json.Unmarshal(wire, &payload); err != nil {
+				t.Fatal(err)
+			}
+			_, sent := payload["packets_sent"]
+			_, lost := payload["packets_lost"]
+			if sent != (tc.lost >= 0) || lost != sent {
+				t.Fatalf("optional counters not correctly serialized: %s", wire)
+			}
+		})
+	}
 }

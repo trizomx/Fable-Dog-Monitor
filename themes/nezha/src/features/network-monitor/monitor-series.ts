@@ -6,7 +6,9 @@ export interface MonitorChartPoint {
 }
 
 /**
- * Helper method to calculate packet loss from delay data
+ * Nezha Dash v2.7.0's delay-based estimate (Apache-2.0).
+ * https://github.com/hamster1963/nezha-dash-v2/blob/1dd038bea8f6c5143c3e8fb4077fead24994fe4e/src/features/network-monitor/monitor-series.ts#L11-L76
+ * This is not a TCP packet-loss measurement.
  */
 export const calculatePacketLoss = (
 	delays: readonly (number | null | undefined)[],
@@ -110,6 +112,12 @@ export function buildMonitorSeries(rawData: readonly NezhaMonitor[]) {
 				created_at: time,
 				avg_delay: item.avg_delay[index],
 				packet_loss: packetLoss[index],
+				...(item.taskLoss && {
+					taskLoss: {
+						estimate: item.taskLoss.estimate,
+						value: item.taskLoss.values[index] ?? null,
+					},
+				}),
 			});
 		});
 

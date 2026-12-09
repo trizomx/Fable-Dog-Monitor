@@ -1,5 +1,5 @@
 <template>
-  <div class="migration-entry"><button class="btn" type="button" aria-haspopup="dialog" @click="open">{{ l.title }}</button></div>
+  <button class="btn" type="button" aria-haspopup="dialog" @click="open">{{ l.title }}</button>
   <dialog ref="dialog" class="modal-dialog migration-dialog" aria-labelledby="migration-title" @close="closed">
     <header class="modal-header">
       <h2 id="migration-title" class="modal-title">{{ l.title }}</h2>
@@ -122,7 +122,6 @@ watch(()=>props.apiIndex,()=>dialog.value?.close())
 onBeforeUnmount(closed)
 </script>
 <style scoped>
-.migration-entry{display:flex;justify-content:flex-end;margin:14px 0 8px}
 .migration-dialog{position:fixed;inset:0;margin:auto;width:min(700px,calc(100vw - 24px));max-height:calc(100dvh - 28px)}
 .migration-body{display:grid;gap:.75rem}.migration-body p{margin:0;line-height:1.55}
 .migration-scope{display:flex;flex-wrap:wrap;gap:1rem;border:1px solid var(--nz-border);border-radius:.55rem;padding:.55rem .9rem .75rem}

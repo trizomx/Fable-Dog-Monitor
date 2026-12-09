@@ -168,6 +168,7 @@
 		"avgDelay": "延迟",
 		"monitorCount": "个监控服务",
 		"packetLoss": "丢包率",
+		"packetLossEstimated": "估算",
 		"clearSelections": "清除",
 		"peakCut": "削峰",
 		"loginRequired": "请登录后查看",

@@ -24,7 +24,7 @@ type serviceMonitorDestination struct {
 type serviceMonitorProbeDeps struct {
 	lookup func(context.Context, string, string) ([]netip.Addr, error)
 	dial   func(context.Context, string, string) (net.Conn, error)
-	echo   func(context.Context, netip.Addr) (time.Duration, string)
+	echo   func(context.Context, netip.Addr) (time.Duration, string, *serviceMonitorICMPStats)
 }
 
 func realServiceMonitorProbe() serviceMonitorProbeDeps {
@@ -189,40 +189,57 @@ func serviceMonitorErrorCode(err error, fallback string) string {
 	return fallback
 }
 
-func serviceMonitorICMPEcho(ctx context.Context, ip netip.Addr) (time.Duration, string) {
+type serviceMonitorICMPStats struct {
+	PacketsSent int `json:"packets_sent"`
+	PacketsLost int `json:"packets_lost"`
+}
+
+func serviceMonitorICMPEcho(ctx context.Context, ip netip.Addr) (time.Duration, string, *serviceMonitorICMPStats) {
 	deadline, ok := ctx.Deadline()
-	if !ok || ctx.Err() != nil || time.Until(deadline) <= 0 {
-		return 0, "timeout"
+	remaining := time.Until(deadline)
+	if !ok || ctx.Err() != nil || remaining <= 0 {
+		return 0, "timeout", nil
 	}
 	p, err := ping.NewPinger(ip.String()) // a vetted, canonical IP literal only
 	if err != nil {
-		return 0, "icmp_unavailable"
+		return 0, "icmp_unavailable", nil
 	}
 	p.Count = 1
-	p.Timeout = time.Until(deadline)
+	p.Timeout = remaining
 	p.SetPrivileged(true)
-	// The library also enforces its timeout; cancellation is bounded even on
-	// platforms which cannot interrupt the receive loop immediately.
-	if err := p.RunWithContext(ctx); err != nil {
-		return 0, serviceMonitorErrorCode(err, "icmp_unavailable")
-	}
+	// A library timeout or a task deadline can end an actual probe. Statistics
+	// count successful socket writes, not attempted writes or setup failures.
+	err = p.RunWithContext(ctx)
 	stats := p.Statistics()
-	if stats.PacketsRecv == 0 {
-		return 0, "icmp_no_reply"
-	}
-	return stats.AvgRtt, "ok"
+	return serviceMonitorICMPOutcome(err, stats.PacketsSent, stats.PacketsRecv, stats.AvgRtt)
 }
 
-func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTask) (duration time.Duration, code string) {
+func serviceMonitorICMPOutcome(err error, sent, received int, rtt time.Duration) (time.Duration, string, *serviceMonitorICMPStats) {
+	// Non-deadline errors can represent local setup/send/receive failure; they
+	// cannot tell us what the remote endpoint did. Don't infer loss from them.
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return 0, serviceMonitorErrorCode(err, "icmp_unavailable"), nil
+	}
+	if sent <= 0 || received < 0 || received > sent {
+		return 0, serviceMonitorErrorCode(err, "icmp_no_reply"), nil
+	}
+	counts := &serviceMonitorICMPStats{PacketsSent: sent, PacketsLost: sent - received}
+	if received == 0 {
+		return 0, "icmp_no_reply", counts
+	}
+	return rtt, "ok", counts
+}
+
+func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTask) (duration time.Duration, code string, icmp *serviceMonitorICMPStats) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(task.TimeoutSeconds)*time.Second)
 	defer cancel()
 	dest, valid := parseServiceMonitorDestination(task.Kind, task.Target)
 	if !valid {
-		return 0, "invalid_target"
+		return 0, "invalid_target", nil
 	}
 	addr, code := d.resolve(ctx, dest.host)
 	if code != "" {
-		return 0, code
+		return 0, code, nil
 	}
 	if task.Kind == "icmp" {
 		return d.echo(ctx, addr)
@@ -232,10 +249,10 @@ func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTas
 	if task.Kind == "tcp" {
 		conn, err := d.dial(ctx, "tcp", pinned)
 		if err != nil {
-			return 0, serviceMonitorErrorCode(err, "connect")
+			return 0, serviceMonitorErrorCode(err, "connect"), nil
 		}
 		_ = conn.Close()
-		return time.Since(started), "ok"
+		return time.Since(started), "ok", nil
 	}
 
 	tr := &http.Transport{
@@ -258,16 +275,16 @@ func (d serviceMonitorProbeDeps) run(ctx context.Context, task serviceMonitorTas
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dest.url.String(), nil)
 	if err != nil {
-		return 0, "invalid_target"
+		return 0, "invalid_target", nil
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, serviceMonitorErrorCode(err, "connect")
+		return 0, serviceMonitorErrorCode(err, "connect"), nil
 	}
 	// Do not fetch or retain body content, certificates, redirects or headers.
 	_ = res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return 0, "http_status"
+		return 0, "http_status", nil
 	}
-	return time.Since(started), "ok"
+	return time.Since(started), "ok", nil
 }

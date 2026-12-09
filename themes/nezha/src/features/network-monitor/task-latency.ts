@@ -1,5 +1,23 @@
 import type { TaskLatencyResponse } from "@/lib/monitor-api";
-import type { NezhaMonitor } from "@/types/nezha-api";
+import { calculatePacketLoss } from "./monitor-series";
+import type { NezhaMonitor, ServerMonitorChart } from "@/types/nezha-api";
+
+export const isPacketLoss = (value: unknown): value is number =>
+	typeof value === "number" &&
+	Number.isFinite(value) &&
+	value >= 0 &&
+	value <= 100;
+
+export function singleChartPacketLoss(samples: ServerMonitorChart[string]) {
+	// Do not generate missing buckets or turn unknown legacy/ICMP points into zero.
+	const estimated = samples[0]?.taskLoss?.estimate === true;
+	const loss = estimated
+		? calculatePacketLoss(samples.map((point) => point.avg_delay))
+		: samples.map((point) =>
+				point.taskLoss ? point.taskLoss.value : point.packet_loss,
+			);
+	return { estimated, loss };
+}
 
 export function appendTaskLatency(
 	legacy: readonly NezhaMonitor[],
@@ -55,8 +73,16 @@ export function appendTaskLatency(
 			server_name: name,
 			created_at: points.map((point) => point.bucket_start),
 			avg_delay: points.map((point) => point.avg_latency_ms),
-			// Empty prevents the legacy renderer from inferring loss from delay gaps.
+			// Keep task loss separate: existing overview/selection badges stay unchanged.
 			packet_loss: [],
+			taskLoss: {
+				estimate: item.kind === "tcp",
+				values: points.map((point) =>
+					item.kind !== "tcp" && isPacketLoss(point.packet_loss_pct)
+						? point.packet_loss_pct
+						: null,
+				),
+			},
 		});
 	}
 	return next;

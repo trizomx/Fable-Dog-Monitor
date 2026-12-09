@@ -176,9 +176,16 @@ export async function readMonitorResultBatch(request) {
           latency_ms >= 0 && latency_ms <= 10_000)) || (ok && latency_ms === null)) {
       throw new MonitorInputError('monitorInvalidResults');
     }
+    const { packets_sent = null, packets_lost = null } = result;
+    if (packets_sent !== null || packets_lost !== null) {
+      if (!integer(packets_sent, 1, 64) || !integer(packets_lost, 0, packets_sent) ||
+        (ok ? packets_lost >= packets_sent : packets_lost !== packets_sent || !['icmp_no_reply','timeout'].includes(code))) {
+        throw new MonitorInputError('monitorInvalidResults');
+      }
+    }
     ids.add(id);
     // Keep parsing compatible with schema-1 Agents that include cert expiry.
     // It is never stored, returned, or used to schedule certificate checks.
-    return { id, revision, checked_at, ok, latency_ms, code };
+    return { id, revision, checked_at, ok, latency_ms, code, packets_sent, packets_lost };
   });
 }

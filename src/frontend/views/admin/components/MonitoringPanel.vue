@@ -82,10 +82,11 @@
               <div v-if="selectedRow" class="monitoring-latest">
                 <span :class="resultClasses[selectedRow.state]">{{ labels[selectedRow.state] }}</span>
                 <span v-if="selectedRow.result?.latency_ms != null"><b>{{ selectedRow.result.latency_ms }} ms</b></span>
+                <span v-if="task.kind === 'icmp' && selectedRow.result?.packet_loss_pct != null">{{ labels.packetLoss }} <b>{{ selectedRow.result.packet_loss_pct }}%</b></span>
                 <span v-if="selectedRow.result?.checked_at">{{ labels.checked }} {{ checkedTime(selectedRow.result.checked_at) }}</span>
               </div>
             </div>
-            <MonitorHistory v-if="historyNodeId" :key="task.id + ':' + task.revision + ':' + historyNodeId" :fetch-history="loadHistory" />
+            <MonitorHistory v-if="historyNodeId" :key="task.id + ':' + task.revision + ':' + historyNodeId" :fetch-history="loadHistory" :kind="task.kind" />
             <p v-else class="text-secondary">{{ labels.noAssigned }}</p>
           </section>
         </li>

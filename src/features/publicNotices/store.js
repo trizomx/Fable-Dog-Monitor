@@ -47,20 +47,25 @@ const upcoming = `
   ORDER BY expire_date, id LIMIT ${NOTICE_LIMIT}
 `;
 
-export async function listNoticeItems(db, settings, administrator = false, now = Date.now()) {
+export async function listNoticeItems(db, settings, view = 'visitor', now = Date.now()) {
+  // The authenticated front page may know its read state, but its display
+  // scope is identical to the visitor feed, not the management inventory.
+  const management = view === 'management';
+  const includeRead = management || view === 'signed-in';
   await ensureNoticeState(db);
   const { results } = await db.prepare(`
-    SELECT s.id, s.name, s.expire_date${administrator ? ', state.is_read, state.is_hidden' : ''}
+    SELECT s.id, s.name, s.expire_date${includeRead ? ', state.is_read' : ''}${management ? ', state.is_hidden' : ''}
     FROM (${upcoming}) AS s
     LEFT JOIN fable_notice_state AS state ON state.server_id = s.id AND state.expires_on = s.expire_date
-    ${administrator ? '' : 'WHERE COALESCE(state.is_hidden, 0) = 0'}
+    ${management ? '' : 'WHERE COALESCE(state.is_hidden, 0) = 0'}
     ORDER BY s.expire_date, s.id
   `).bind(...noticeRange(settings, now)).all();
   return results.map(s => ({
     id: `expiry:${s.id}:${s.expire_date}`,
     name: s.name,
     expires_on: s.expire_date,
-    ...(administrator ? { read: s.is_read === 1, hidden: s.is_hidden === 1 } : {})
+    ...(includeRead ? { read: s.is_read === 1 } : {}),
+    ...(management ? { hidden: s.is_hidden === 1 } : {})
   }));
 }
 

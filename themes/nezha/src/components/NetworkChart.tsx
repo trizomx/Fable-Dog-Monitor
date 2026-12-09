@@ -38,7 +38,11 @@ import {
 	buildMonitorSeries,
 	type MonitorChartPoint,
 } from "@/features/network-monitor/monitor-series";
-import { appendTaskLatency } from "@/features/network-monitor/task-latency";
+import {
+	appendTaskLatency,
+	isPacketLoss,
+	singleChartPacketLoss,
+} from "@/features/network-monitor/task-latency";
 import { useActiveIndicator } from "@/hooks/use-active-indicator";
 import { historyAccess } from "@/lib/history-access";
 import {
@@ -70,6 +74,47 @@ const PROBE_NAMES = [
 	["node_3", "node_3_name", "Node 3"],
 	["node_4", "node_4_name", "Node 4"],
 ] as const;
+
+function SingleLatencyTooltip({
+	point,
+	estimated,
+}: {
+	point: MonitorChartPoint | undefined;
+	estimated: boolean;
+}) {
+	const { t } = useTranslation();
+	if (!point) return null;
+	const delay = point.sample_delay;
+	const loss = point.sample_packet_loss;
+	return (
+		<div className="grid min-w-32 items-start gap-1.5 overflow-hidden rounded-sm border border-border/50 bg-stone-100 text-xs dark:bg-stone-900">
+			<div className="mx-auto -mb-1 px-2.5 pt-1 font-medium">
+				{formatTime(point.created_at)}
+			</div>
+			<div className="grid gap-1.5 border-t bg-white px-2.5 py-1.5 dark:bg-black">
+				<div className="flex items-center justify-between leading-none">
+					<span className="text-muted-foreground">{t("monitor.avgDelay")}</span>
+					<span className="ml-2 font-medium text-foreground tabular-nums">
+						{delay === null
+							? t("cfMonitor.timeout")
+							: typeof delay === "number"
+								? delay.toFixed(2) + "ms"
+								: "—"}
+					</span>
+				</div>
+				<div className="flex items-center justify-between leading-none">
+					<span className="text-muted-foreground">
+						{t("monitor.packetLoss", "Packet Loss")}
+						{estimated && " (" + t("monitor.packetLossEstimated", "estimated") + ")"}
+					</span>
+					<span className="ml-2 font-medium text-foreground tabular-nums">
+						{isPacketLoss(loss) ? loss.toFixed(2) + "%" : "—"}
+					</span>
+				</div>
+			</div>
+		</div>
+	);
+}
 
 function toMonitors(
 	rows: MonitorRow[],
@@ -509,15 +554,22 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		return elements;
 	}, [activeCharts, chartDataKey, getColorByIndex, singleWithLoss]);
 
+	const singleSeries = activeCharts.length === 1 ? chartData[activeCharts[0]] : undefined;
+	const singleLoss = useMemo(
+		() => (singleSeries ? singleChartPacketLoss(singleSeries) : undefined),
+		[singleSeries],
+	);
+
 	const processedData = useMemo(() => {
 		// Special handling for single chart selection
 		let baseData = formattedData;
-		if (activeCharts.length === 1) {
-			const selectedChart = activeCharts[0];
-			baseData = chartData[selectedChart].map((item) => ({
+		if (singleSeries) {
+			baseData = singleSeries.map((item, index) => ({
 				created_at: item.created_at,
 				avg_delay: item.avg_delay,
 				packet_loss: item.packet_loss,
+				sample_delay: item.avg_delay,
+				sample_packet_loss: singleLoss?.loss[index],
 			}));
 		}
 
@@ -622,7 +674,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 
 			return smoothed;
 		});
-	}, [isPeakEnabled, activeCharts, formattedData, chartData, chartDataKey]);
+	}, [isPeakEnabled, activeCharts, formattedData, chartDataKey, singleSeries, singleLoss]);
 
 	return (
 		<div className="flex flex-col gap-3">
@@ -808,7 +860,12 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 								<ChartTooltip
 									filterNull={false}
 									isAnimationActive={false}
-									content={
+									content={singleLoss ? ({ active, payload }) => (
+										<SingleLatencyTooltip
+											point={active ? payload?.[0]?.payload : undefined}
+											estimated={singleLoss.estimated}
+										/>
+									) :
 										<ChartTooltipContent
 											indicator={"line"}
 											labelKey="created_at"

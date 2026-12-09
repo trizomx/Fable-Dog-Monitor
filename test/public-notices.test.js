@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
 import worker from '../src/index.js';
-import { generateToken } from '../src/middleware/auth.js';
+import { AUTH_COOKIE_NAME, generateToken } from '../src/middleware/auth.js';
 import { clearSiteSettingsCache, loadSiteSettings } from '../src/utils/settings.js';
 import { publicNoticeFeature } from '../src/features/publicNotices/feed.js';
 import { validNoticeDays } from '../src/features/publicNotices/store.js';
@@ -13,11 +13,19 @@ test('public notices opt in, respect visibility, survive reload and do not modif
   const DB = await mf.getD1Database('DB');
   const env = { DB, API_SECRET: 'synthetic-testing-only' };
   const ctx = { waitUntil() {} };
-  const get = () => worker.fetch(new Request('https://local.invalid/api/config'), env, ctx);
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (input, ...args) => {
+    const url = new URL(typeof input === 'string' ? input : input.url || input);
+    if (['github.com','api.github.com','raw.githubusercontent.com'].includes(url.hostname)) {
+      return Promise.resolve(new Response('{}', {status:503}));
+    }
+    return originalFetch(input, ...args);
+  });
+  const get = (headers) => worker.fetch(new Request('https://local.invalid/api/config', { headers }), env, ctx);
   clearSiteSettingsCache();
   await get(); // Initialize a real blank schema, including all other dashboard plugins.
   const settings = { is_public:'true', show_expire:'true', notification_timezone:'UTC', expire_notification_timezone:'UTC',
-    password:'fixture-hash', jwt_secret:'a'.repeat(32), tg_bot_token:'secret-only-in-admin', expire_reminder:'15' };
+    app_password:'test-app-only-password', password:'fixture-hash', jwt_secret:'a'.repeat(32), tg_bot_token:'secret-only-in-admin', expire_reminder:'15' };
   await DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('site_options',?)").bind(JSON.stringify(settings)).run();
   clearSiteSettingsCache();
   const token = await generateToken(env, await loadSiteSettings(DB));
@@ -25,8 +33,8 @@ test('public notices opt in, respect visibility, survive reload and do not modif
     method:'POST', headers:{ 'Content-Type':'application/json', ...(auth ? {Authorization:'Bearer ' + token}: {}) },
     body:JSON.stringify({action:'save_settings',settings})
   }),env,ctx);
-  const cap = async () => {
-    const res = await get();
+  const cap = async (headers) => {
+    const res = await get(headers);
     assert.equal(res.status,200);assert.match(res.headers.get('Cache-Control'),/no-store/);
     const json = await res.text();
     assert.doesNotMatch(json,/secret-only-in-admin|private-node|internal note/);
@@ -60,8 +68,14 @@ test('public notices opt in, respect visibility, survive reload and do not modif
   assert.deepEqual(concurrent.map(r=>r.status),[200,200]);
   assert.deepEqual((await list()).find(x=>x.id===tomorrow),{...initial.items[1],read:true,hidden:true});
   assert.deepEqual((await cap()).items,[initial.items[0],initial.items[2]]);
+  assert.deepEqual((await cap({Authorization:'Bearer '+token})).items, [initial.items[0],initial.items[2]].map(x=>({...x,read:false})));
   assert.equal((await change(tomorrow,{hidden:false})).status,200);
   assert.deepEqual((await cap()).items,initial.items);
+  const signedIn = await cap({Authorization:'Bearer '+token});
+  assert.deepEqual(signedIn.items, initial.items.map(x=>({...x,read:x.id===tomorrow})));
+  assert.deepEqual(await cap({Cookie:AUTH_COOKIE_NAME+'='+token}),signedIn);
+  assert.deepEqual(await cap({'X-App-Password':'test-app-only-password'}),initial);
+  assert.deepEqual(await cap({Authorization:'Bearer invalid'}),initial);
   assert.equal((await list()).find(x=>x.id===tomorrow).read,true);
   assert.equal((await change(tomorrow,{read:false})).status,200);
   assert.equal((await list()).find(x=>x.id===tomorrow).read,false);
