@@ -1,16 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import type { VisitorFeed } from "@/context/websocket-context";
 import { fetchOnlineVisitors } from "@/lib/monitor-api";
 
 const refreshInterval = 60_000;
 const requestTimeout = 10_000;
 
-/** The original Nezha badge counts front-end connections, not online nodes. */
-export function useOnlineVisitors(connected: boolean, enabled = true) {
+/** Use HTTP only after the first socket outcome is known, or with old Workers. */
+export function useOnlineVisitors(feed: VisitorFeed, enabled = true) {
 	const [onlineVisitors, setOnlineVisitors] = useState<number | null>(null);
-	const refreshAfterConnect = useRef<() => void>(() => {});
+	const [fallbackFinished, setFallbackFinished] = useState(false);
+	const useFallback = enabled && feed === "fallback";
 
 	useEffect(() => {
-		if (!enabled) return;
+		if (typeof feed === "number" || feed === null) setOnlineVisitors(feed);
+	}, [feed]);
+
+	useEffect(() => {
+		if (!useFallback) {
+			setFallbackFinished(false);
+			return;
+		}
 		let active = true;
 		let pending: AbortController | undefined;
 		let timer: number | undefined;
@@ -34,10 +43,15 @@ export function useOnlineVisitors(connected: boolean, enabled = true) {
 			const timeout = window.setTimeout(() => request.abort(), requestTimeout);
 			try {
 				const count = await fetchOnlineVisitors(request.signal);
-				if (pending === request && canRun())
+				if (pending === request && canRun()) {
 					setOnlineVisitors(request.signal.aborted ? null : count);
+					setFallbackFinished(true);
+				}
 			} catch {
-				if (pending === request && canRun()) setOnlineVisitors(null);
+				if (pending === request && canRun()) {
+					setOnlineVisitors(null);
+					setFallbackFinished(true);
+				}
 			} finally {
 				window.clearTimeout(timeout);
 				if (pending === request) {
@@ -56,11 +70,6 @@ export function useOnlineVisitors(connected: boolean, enabled = true) {
 			stop();
 			setOnlineVisitors(null);
 		};
-		refreshAfterConnect.current = () => {
-			// A pre-handshake response may not include our new connection yet.
-			stop();
-			void refresh();
-		};
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		window.addEventListener("online", onOnline);
 		window.addEventListener("offline", onOffline);
@@ -69,16 +78,23 @@ export function useOnlineVisitors(connected: boolean, enabled = true) {
 		return () => {
 			active = false;
 			stop();
-			refreshAfterConnect.current = () => {};
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 			window.removeEventListener("online", onOnline);
 			window.removeEventListener("offline", onOffline);
 		};
-	}, [enabled]);
+	}, [useFallback]);
 
-	useEffect(() => {
-		if (enabled && connected) refreshAfterConnect.current();
-	}, [connected, enabled]);
-
-	return enabled ? onlineVisitors : null;
+	const count =
+		!enabled || feed === null
+			? null
+			: typeof feed === "number"
+				? feed
+				: onlineVisitors;
+	return {
+		count,
+		waiting:
+			enabled &&
+			count === null &&
+			(feed === "waiting" || (useFallback && !fallbackFinished)),
+	};
 }

@@ -11,6 +11,7 @@ import {
 	liveUrl,
 	type MonitorNode,
 	type MonitorUpdate,
+	parseOnlineVisitors,
 } from "@/lib/monitor-api";
 import {
 	keepNewerMeasurements,
@@ -20,12 +21,13 @@ import {
 	updateNodes,
 } from "@/lib/monitor-metrics";
 import type { NezhaWebsocketResponse } from "@/types/nezha-api";
-import { WebSocketContext } from "./websocket-context";
+import { type VisitorFeed, WebSocketContext } from "./websocket-context";
 
 const heartbeatInterval = 20_000;
 const maxRetryDelay = 30_000;
 const requestTimeout = 15_000;
 const resumeStatusGrace = 15_000;
+const visitorHelloTimeout = 3_000;
 
 function retryDelay(attempt: number) {
 	return Math.min(maxRetryDelay, 1000 * 2 ** attempt);
@@ -48,6 +50,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const [frame, setFrame] = useState<NezhaWebsocketResponse | null>(null);
 	const [frames, setFrames] = useState<NezhaWebsocketResponse[]>([]);
 	const [connected, setConnected] = useState(false);
+	const [visitorFeed, setVisitorFeed] = useState<VisitorFeed>("waiting");
 	const [loadError, setLoadError] = useState<Error | null>(null);
 	const resume = useRef<() => void>(() => {});
 	const history = useQuery({
@@ -85,6 +88,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			};
 		}
 		if (!scope) return;
+		setVisitorFeed(navigator.onLine === false ? null : "waiting");
 
 		let active = true;
 		let expired = false;
@@ -95,6 +99,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		let snapshotRetry: number | undefined;
 		let heartbeatTimer: number | undefined;
 		let handshakeTimer: number | undefined;
+		let visitorTimer: number | undefined;
 		let publishTimer: number | undefined;
 		let lifetimeTimer: number | undefined;
 		let statusTimer: number | undefined;
@@ -170,8 +175,13 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		function closeSocket() {
 			window.clearTimeout(lifetimeTimer);
 			window.clearTimeout(handshakeTimer);
+			window.clearTimeout(visitorTimer);
 			window.clearInterval(heartbeatTimer);
-			lifetimeTimer = handshakeTimer = heartbeatTimer = undefined;
+			lifetimeTimer =
+				handshakeTimer =
+				heartbeatTimer =
+				visitorTimer =
+					undefined;
 			subscription = "";
 			if (ws) {
 				ws.onclose = ws.onopen = ws.onmessage = null;
@@ -200,6 +210,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		function retrySocket() {
 			freezeOnlineStatus();
 			closeSocket();
+			if (canRun()) setVisitorFeed("fallback");
 			if (!canRun() || socketRetry !== undefined) return;
 			socketRetry = window.setTimeout(() => {
 				socketRetry = undefined;
@@ -242,11 +253,16 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			ws = socket;
 			handshakeTimer = window.setTimeout(retrySocket, requestTimeout);
 			let unanswered = 0;
+			let hasVisitorFeed = false;
 			socket.onopen = () => {
 				window.clearTimeout(handshakeTimer);
 				syncSubscription();
 				if (ws !== socket) return;
 				setConnected(true);
+				setVisitorFeed("waiting");
+				visitorTimer = window.setTimeout(() => {
+					if (ws === socket && !hasVisitorFeed) setVisitorFeed("fallback");
+				}, visitorHelloTimeout);
 				if (keepOnlineUntil === Infinity) {
 					resumeOnlineStatus();
 					publish();
@@ -261,16 +277,35 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					lifetimeTimer = window.setTimeout(() => {
 						expired = true;
 						stop();
+						setVisitorFeed("fallback");
 					}, config.frontend_ws_timeout_minutes * 60_000);
 				}
 			};
 			socket.onclose = retrySocket;
 			socket.onmessage = ({ data }) => {
-				if (typeof data !== "string" || !cached) return;
-				let message: { type?: string; updates?: MonitorUpdate[] };
+				if (ws !== socket || typeof data !== "string" || !cached) return;
+				let message: {
+					type?: string;
+					updates?: MonitorUpdate[];
+					onlineVisitors?: unknown;
+				} | null;
 				try {
 					message = JSON.parse(data);
 				} catch {
+					return;
+				}
+				if (!message || typeof message !== "object") return;
+				if (message.type === "hello" || message.type === "visitorCount") {
+					const count = parseOnlineVisitors(message.onlineVisitors);
+					if (count !== null) {
+						hasVisitorFeed = true;
+						window.clearTimeout(visitorTimer);
+						setVisitorFeed(count);
+					} else if (!hasVisitorFeed && message.type === "hello") {
+						// An old Worker sends hello without an online visitor count.
+						window.clearTimeout(visitorTimer);
+						setVisitorFeed("fallback");
+					}
 					return;
 				}
 				if (message.type === "pong") {
@@ -306,6 +341,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				publish();
 				if (nodes.size === 0) {
 					closeSocket();
+					setVisitorFeed("fallback");
 				} else if (ws) syncSubscription();
 				else if (socketRetry === undefined) connect();
 			} catch (cause) {
@@ -320,11 +356,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					snapshots.current.scopes.delete(scope!);
 					setFrame(null);
 					setFrames([]);
+					setVisitorFeed("fallback");
 					setLoadError(cause);
 					if (cause.status === 401) window.location.assign(adminUrl);
 					return;
 				}
-				if (!cached && cause instanceof Error) setLoadError(cause);
+				if (!cached && cause instanceof Error) {
+					setLoadError(cause);
+					setVisitorFeed("fallback");
+				}
 				snapshotRetry = window.setTimeout(() => {
 					snapshotRetry = undefined;
 					void refreshSnapshot();
@@ -355,11 +395,13 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			if (document.hidden) {
 				freezeOnlineStatus();
 				stop();
+				setVisitorFeed("waiting");
 			} else start();
 		};
 		const onOffline = () => {
 			freezeOnlineStatus();
 			stop();
+			setVisitorFeed(null);
 		};
 		document.addEventListener("visibilitychange", onVisibility);
 		window.addEventListener("online", start);
@@ -384,6 +426,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		<WebSocketContext.Provider
 			value={{
 				lastData: frame,
+				visitorFeed,
 				connected,
 				messageHistory:
 					frames.length < 30

@@ -64,10 +64,10 @@ function Header({
 
 	const { site_title } = useSiteConfig();
 	const siteName = site_title || document.title;
-	const { connected, reconnect } = useWebSocketContext();
+	const { connected, reconnect, visitorFeed } = useWebSocketContext();
 	const detail = !!useMatch("/server/:id");
-	const onlineVisitors = useOnlineVisitors(
-		connected,
+	const { count: onlineVisitors, waiting: visitorsLoading } = useOnlineVisitors(
+		visitorFeed,
 		pathname === "/" || detail,
 	);
 	const visitorLabel = `${t("onlineVisitors")}: ${onlineVisitors ?? "—"}`;
@@ -192,6 +192,7 @@ function Header({
 						aria-label={
 							connected ? visitorLabel : `${visitorLabel} · ${t("retry")}`
 						}
+						aria-busy={visitorsLoading || undefined}
 						title={visitorLabel}
 						className={cn(
 							"hover:bg-white dark:hover:bg-black cursor-default rounded-full flex items-center px-[9px] bg-white dark:bg-black",
@@ -200,7 +201,11 @@ function Header({
 							},
 						)}
 					>
-						<NumericText value={onlineVisitors ?? "—"} />
+						{visitorsLoading ? (
+							<SkeletonBar className="h-4 w-4" />
+						) : (
+							<NumericText value={onlineVisitors ?? "—"} />
+						)}
 						<p className="text-muted-foreground">{t("online")}</p>
 						<span
 							className={cn("h-2 w-2 rounded-full", {

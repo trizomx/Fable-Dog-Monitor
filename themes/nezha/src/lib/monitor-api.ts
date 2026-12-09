@@ -130,6 +130,12 @@ export async function fetchConfig(signal?: AbortSignal, challenge?: string) {
 	}
 }
 
+export function parseOnlineVisitors(value: unknown): number | null {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+		? value
+		: null;
+}
+
 export async function fetchOnlineVisitors(
 	signal: AbortSignal,
 ): Promise<number | null> {
@@ -139,14 +145,8 @@ export async function fetchOnlineVisitors(
 		new URL("/__do/health", monitorOrigin).href,
 		{ signal, credentials: "omit", cache: "no-store" },
 	);
-	const count = result?.subscribers;
 	// "sockets" includes agents; a missing/unhealthy count is not zero.
-	return result?.ok === true &&
-		typeof count === "number" &&
-		Number.isSafeInteger(count) &&
-		count >= 0
-		? count
-		: null;
+	return result?.ok === true ? parseOnlineVisitors(result.subscribers) : null;
 }
 
 export async function fetchNodes(

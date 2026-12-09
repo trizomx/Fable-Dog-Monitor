@@ -950,8 +950,12 @@ Sec-WebSocket-Version: 13
 
 1. 连接成功（Hello）
    ```json
-   { "type": "hello", "ts": 1737638400000, "subscribed": "all" }
+   { "type": "hello", "ts": 1737638400000, "subscribed": "all", "onlineVisitors": 1 }
    ```
+   `onlineVisitors` 是登记当前连接后的前台 WebSocket 总数，排除探针上报连接、不按浏览器或账号去重。
+   此后在已有前台连接进入或离开时，其他客户端收到 `{ "type": "visitorCount", "onlineVisitors": 2 }`。
+   心跳响应保持不变；此计数不等于订阅确认中的 `count`（订阅的节点数）。
+
 2. 指标更新（统一使用 `batchUpdate`，`subscribe=all` 和 `subscribe=<serverId>` 均支持）
    ```json
    {
@@ -2030,7 +2034,8 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
 
 | `type`   | 方向    | Payload                                            |
 | -------- | ----- | -------------------------------------------------- |
-| `hello`  | S → C | `{ ts: number, subscribed: string }`               |
+| `hello`  | S → C | `{ ts: number, subscribed: string, onlineVisitors: number }` |
+| `visitorCount` | S → C | `{ onlineVisitors: number }` |
 | `subscribe` | C → S | `{ scope: string, ids: string[] }`              |
 | `subscribed` | S → C | `{ ts: number, subscribed: string, count: number }` |
 | `ping`   | C → S | 精确文本 `{"type":"ping"}`                       |

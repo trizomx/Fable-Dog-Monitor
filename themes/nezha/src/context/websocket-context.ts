@@ -1,7 +1,11 @@
 import { createContext } from "react";
 import type { NezhaWebsocketResponse } from "@/types/nezha-api";
 
+/** Number = received on the frontend socket. Null = network unavailable. */
+export type VisitorFeed = number | null | "waiting" | "fallback";
+
 export interface WebSocketContextType {
+	visitorFeed: VisitorFeed;
 	lastData: NezhaWebsocketResponse | null;
 	connected: boolean;
 	messageHistory: NezhaWebsocketResponse[];
@@ -11,6 +15,7 @@ export interface WebSocketContextType {
 
 export const WebSocketContext = createContext<WebSocketContextType>({
 	lastData: null,
+	visitorFeed: "waiting",
 	connected: false,
 	messageHistory: [],
 	reconnect: () => {},

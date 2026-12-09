@@ -30,6 +30,57 @@ function makeBroadcaster(webSockets = [], env = { DB: {} }) {
   }, env);
 }
 
+test('the first frontend frame includes its connection; visitor updates exclude agents and closing sockets', async t => {
+  function socket(attachment, readyState = WebSocket.OPEN) {
+    return {
+      attachment,
+      readyState,
+      frames: [],
+      deserializeAttachment() { return this.attachment; },
+      serializeAttachment(next) { this.attachment = next; },
+      send(message) { this.frames.push(JSON.parse(message)); }
+    };
+  }
+  const existing = socket({ scope: 'all', serverIds: ['demo'] });
+  const agent = socket({ kind: 'agent-report' });
+  const closing = socket({ scope: 'all' }, WebSocket.CLOSING);
+  const accepted = socket();
+  const sockets = [existing, agent, closing];
+  const broadcaster = makeBroadcaster(sockets);
+  broadcaster.state.acceptWebSocket = ws => sockets.push(ws);
+  const originalPair = globalThis.WebSocketPair;
+  const NativeResponse = globalThis.Response;
+  t.after(() => {
+    if (originalPair === undefined) delete globalThis.WebSocketPair;
+    else globalThis.WebSocketPair = originalPair;
+    globalThis.Response = NativeResponse;
+  });
+  globalThis.WebSocketPair = class { constructor() { this[0] = {}; this[1] = accepted; } };
+  globalThis.Response = class {
+    constructor(body, options) {
+      if (options?.status === 101) Object.assign(this, options);
+      else return new NativeResponse(body, options);
+    }
+  };
+  const response = await broadcaster.fetch(makeWebSocketUpgradeRequest('https://example.com/ws?subscribe=all'));
+  assert.equal(response.status, 101);
+  assert.equal(accepted.frames.length, 1);
+  assert.equal(accepted.frames[0].type, 'hello');
+  assert.equal(accepted.frames[0].subscribed, 'all');
+  assert.equal(accepted.frames[0].onlineVisitors, 2);
+  assert.deepEqual(existing.frames, [{ type: 'visitorCount', onlineVisitors: 2 }]);
+
+  broadcaster.webSocketClose(agent, 1000, '');
+  assert.equal(existing.frames.length, 1);
+
+  // Some runtimes still enumerate the departing connection for this callback.
+  assert.ok(sockets.includes(accepted));
+  broadcaster.webSocketClose(accepted, 1000, '');
+  assert.deepEqual(existing.frames[1], { type: 'visitorCount', onlineVisitors: 1 });
+  assert.deepEqual(agent.frames, []);
+  assert.deepEqual(closing.frames, []);
+});
+
 function makeSettingsDb(settingsSource) {
   const readSettings = typeof settingsSource === 'function'
     ? settingsSource

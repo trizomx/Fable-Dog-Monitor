@@ -453,6 +453,22 @@ export class MetricsBroadcaster {
     });
   }
 
+  _getOnlineVisitorSockets(closingSocket = null) {
+    // getWebSockets can still contain CLOSING sockets during a close event.
+    return this._getFrontendWebSockets().filter(ws =>
+      ws !== closingSocket && ws.readyState === WebSocket.OPEN
+    );
+  }
+
+  _publishOnlineVisitors(sockets, newSocket = null) {
+    if (sockets.length === 0) return;
+    const frame = JSON.stringify({ type: 'visitorCount', onlineVisitors: sockets.length });
+    for (const ws of sockets) {
+      if (ws === newSocket) continue; // The new socket already gets its count in hello.
+      try { ws.send(frame); } catch (_) {}
+    }
+  }
+
   _getFrontendSubscriberCount() {
     return this._getFrontendWebSockets().length;
   }
@@ -1580,15 +1596,18 @@ export class MetricsBroadcaster {
       // 将订阅 scope 和空 serverIds 附加到 WebSocket（休眠后仍保留）
       server.serializeAttachment({ scope, serverIds: [] });
 
-      // 立即发送 hello 让客户端确认连接成功
+      // Count the newly accepted browser before sending its first frame.
+      const visitors = this._getOnlineVisitorSockets();
       try {
         server.send(JSON.stringify({
           type: 'hello',
           ts: Date.now(),
-          subscribed: scope
+          subscribed: scope,
+          onlineVisitors: visitors.length
         }));
       } catch (_) {
       }
+      this._publishOnlineVisitors(visitors, server);
 
       const responseHeaders = new Headers();
       if (origin && allowedOrigins.length > 0) {
@@ -1771,7 +1790,7 @@ export class MetricsBroadcaster {
 
     // ── 3) 健康检查 ────────────────────────────────────
     if (method === 'GET' && (path === '/health' || path.endsWith('/health'))) {
-      const subscribers = this._getFrontendSubscriberCount();
+      const subscribers = this._getOnlineVisitorSockets().length;
       const agentSockets = this.standardAgentWebSocketCount;
       const sockets = this.state.getWebSockets().length + agentSockets;
       return new Response(JSON.stringify({ ok: true, subscribers, sockets, agentSockets }), {
@@ -2210,8 +2229,12 @@ export class MetricsBroadcaster {
     } catch (_) {}
   }
 
-  // WebSocket 关闭 — DO 自动清理，无需手动移除
-  webSocketClose(ws, code, reason) {}
+  // The DO cleans up the socket; only frontend departures change the badge.
+  webSocketClose(ws, code, reason) {
+    if (ws.deserializeAttachment()?.kind !== AGENT_REPORT_KIND) {
+      this._publishOnlineVisitors(this._getOnlineVisitorSockets(ws));
+    }
+  }
 
   // WebSocket 错误 — DO 自动处理
   webSocketError(ws, error) {}
