@@ -10,8 +10,8 @@
         <div class="form-group flex-1">
           <label class="form-label">{{ trans.targetOs }}</label>
           <select :value="targetOs" class="form-select" @change="$emit('update:target-os', $event.target.value)">
-            <option :value="FABLE_AGENT_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Linux (systemd, amd64/arm64)</option>
-            <option :value="FABLE_AGENT_ALPINE_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Alpine (OpenRC, amd64/arm64)</option>
+            <option :value="FABLE_AGENT_INSTALL_TARGET">Fable Dog Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Linux (systemd, amd64/arm64)</option>
+            <option :value="FABLE_AGENT_ALPINE_INSTALL_TARGET">Fable Dog Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Alpine (OpenRC, amd64/arm64)</option>
             <option value="linux">Linux (systemd) · Upstream</option>
             <option value="unix">OpenWrt/Alpine/Synology DSM/FreeBSD · Upstream</option>
             <option value="mac">macOS</option>
@@ -98,6 +98,9 @@
       </div>
 
       <p v-if="fableInstall" class="text-secondary text-sm">{{ trans.fableAgentInstallTip }}</p>
+      <p v-if="targetOs === FABLE_AGENT_ALPINE_INSTALL_TARGET" class="text-secondary text-sm">
+        {{ trans.fableAgentAlpineTip }} <code>{{ FABLE_AGENT_ALPINE_PREREQUISITES }}</code>
+      </p>
 
       <div class="config-list">
         <div class="config-row">
@@ -183,7 +186,7 @@
 </template>
 
 <script setup>
-import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_INSTALL_TARGET, FABLE_AGENT_RELEASE_VERSION, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
+import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_ALPINE_PREREQUISITES, FABLE_AGENT_INSTALL_TARGET, FABLE_AGENT_RELEASE_VERSION, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
 import { computed, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { hasInvalidInstanceChars } from '../../../utils/instance-command.js'

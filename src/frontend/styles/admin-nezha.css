@@ -2257,23 +2257,36 @@ html.nz-admin-route {
     overflow-y: scroll;
 }
 
-/* Hide the page scrollbar while the server editor is open, without shifting
-   the admin layout on systems that reserve space for classic scrollbars. */
-html.nz-admin-route.nz-edit-server-open {
+/* A modal owns vertical scrolling while open. Retain the classic gutter's
+   space behind the overlay and restore normal page scrolling when it closes. */
+html.nz-admin-route.nz-admin-dialog-open {
     overflow-y: hidden;
 }
 
-html.nz-admin-route.nz-edit-server-open body,
-html.nz-admin-route.nz-edit-server-open #admin-content #editModal.active {
-    padding-inline-end: var(--nz-edit-scrollbar-gap, 0px);
+html.nz-admin-route.nz-admin-dialog-open body,
+html.nz-admin-route.nz-admin-dialog-open #admin-content .modal-overlay.active {
+    padding-inline-end: var(--nz-admin-dialog-scrollbar-gap, 0px);
 }
 
-#admin-content #editModal .edit-server-modal {
+html.nz-admin-route.nz-admin-dialog-open #admin-content dialog[open] {
+    inset-inline-end: var(--nz-admin-dialog-scrollbar-gap, 0px);
+}
+
+/* Hide only dialog chrome; keep wheel, keyboard and touch scrolling intact. */
+#admin-content .modal-dialog,
+#admin-content .plugin-dialog,
+#admin-content .theme-config-drawer .drawer-body {
     scrollbar-width: none;
     overscroll-behavior-y: contain;
 }
 
-#admin-content #editModal .edit-server-modal::-webkit-scrollbar {
+#admin-content .plugin-dialog {
+    overflow-y: auto;
+}
+
+#admin-content .modal-dialog::-webkit-scrollbar,
+#admin-content .plugin-dialog::-webkit-scrollbar,
+#admin-content .theme-config-drawer .drawer-body::-webkit-scrollbar {
     display: none;
 }
 

@@ -24,7 +24,7 @@
       @api-index-change="handleApiIndexChange"
     />
 
-    <div v-else class="nz-admin" id="admin-content">
+    <div v-else ref="adminRoot" class="nz-admin" id="admin-content">
       <header class="nz-admin-header">
         <div class="nz-admin-header-inner">
           <a class="nz-admin-brand" href="/">
@@ -550,6 +550,7 @@ import { ref, computed, onBeforeMount, onMounted, onUnmounted, onScopeDispose, w
 import { startAuthentication, WebAuthnAbortService } from '@simplewebauthn/browser'
 import { useRoute, useRouter } from 'vue-router'
 import '../../styles/admin-nezha.css'
+import { observeAdminDialogs } from './adminDialogScroll.js'
 import TerminalHeader from '../../components/TerminalHeader.vue'
 import Footer from '../../components/Footer.vue'
 import HelpTooltip from '../../components/HelpTooltip.vue'
@@ -2554,6 +2555,11 @@ watch(() => route.query.apiIndex, async (value) => {
     await loadTurnstileConfig()
   }
 })
+
+const adminRoot = ref(null)
+watch(adminRoot, (root, _, onCleanup) => {
+  if (root) onCleanup(observeAdminDialogs(root))
+}, { flush: 'post' })
 
 onBeforeMount(() => {
   document.documentElement.classList.add('nz-admin-route')

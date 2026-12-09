@@ -23,8 +23,8 @@
         <div class="form-group flex-1 mb-3">
           <label class="form-label">{{ trans.targetOs }}</label>
           <select :value="deleteTargetOs" class="form-select" @change="$emit('update:delete-target-os', $event.target.value)">
-            <option :value="FABLE_AGENT_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Linux (systemd, amd64/arm64)</option>
-            <option :value="FABLE_AGENT_ALPINE_INSTALL_TARGET">Fable Agent {{ FABLE_AGENT_RELEASE_VERSION }} · Alpine (OpenRC, amd64/arm64)</option>
+            <option :value="FABLE_AGENT_INSTALL_TARGET">Fable Dog Agent · Linux (systemd, amd64/arm64)</option>
+            <option :value="FABLE_AGENT_ALPINE_INSTALL_TARGET">Fable Dog Agent · Alpine (OpenRC, amd64/arm64)</option>
             <option value="linux">Linux (systemd) · Upstream</option>
             <option value="unix">OpenWrt/Alpine/Synology DSM/FreeBSD · Upstream</option>
             <option value="mac">macOS</option>
@@ -105,6 +105,11 @@
         </div>
       </div>
 
+      <p v-if="fableInstall" class="text-secondary text-sm">{{ trans.fableAgentUninstallTip }}</p>
+      <p v-if="deleteTargetOs === FABLE_AGENT_ALPINE_INSTALL_TARGET" class="text-secondary text-sm">
+        {{ trans.fableAgentAlpineTip }} <code>{{ FABLE_AGENT_ALPINE_PREREQUISITES }}</code>
+      </p>
+
       <div class="cmd-input-wrapper mb-3" :class="{ copied: uninstallCopied }">
         <span class="cmd-prompt">{{ deleteTargetOs === 'windows' ? 'PS' : '$' }}</span>
         <textarea
@@ -127,7 +132,7 @@
 </template>
 
 <script setup>
-import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_INSTALL_TARGET, FABLE_AGENT_RELEASE_VERSION, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
+import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_ALPINE_PREREQUISITES, FABLE_AGENT_INSTALL_TARGET, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
 import { computed, ref, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { hasInvalidInstanceChars } from '../../../utils/instance-command.js'

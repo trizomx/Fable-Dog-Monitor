@@ -7,7 +7,7 @@ import {
   buildUninstallScopeFlag
 } from './instance-command.js'
 
-import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_INSTALL_URL, isFableAgentInstallTarget } from '../../shared/fableAgentRelease.js'
+import { FABLE_AGENT_INSTALL_SHA256, FABLE_AGENT_INSTALL_URL, isFableAgentInstallTarget } from '../../shared/fableAgentRelease.js'
 
 export const buildGhRawUrl = (proxy, path) => {
   const base = 'https://raw.githubusercontent.com'
@@ -79,7 +79,7 @@ export function buildInstallAsCfsmCommand(command, runStep, trans = {}) {
 
 // Download the pinned script completely before executing it. Unlike a pipe,
 // a failed or truncated download never passes a partial script to the shell.
-export function buildFableAgentCommand(operation, { host = '', serverId = '', secret = '', ua = '', pingSource = '', name = '', targetOs = '' } = {}) {
+export function buildFableAgentCommand(operation, { host = '', serverId = '', secret = '', ua = '', pingSource = '', name = '' } = {}) {
   const params = [operation]
   if (operation === 'install') {
     params.push(`--url=${quotePosixShellArg(`${String(host).replace(/\/+$/, '')}/update`)}`, `--secret=${quotePosixShellArg(secret)}`)
@@ -88,20 +88,9 @@ export function buildFableAgentCommand(operation, { host = '', serverId = '', se
     if (pingSource) params.push(`--ping-source=${quotePosixShellArg(pingSource)}`)
     if (name) params.push(`--name=${quotePosixShellArg(name)}`)
   }
-  return [
-    '(',
-    'set -eu',
-    'if [ "$(id -u)" -eq 0 ]; then as_root() { "$@"; }; elif command -v sudo >/dev/null 2>&1; then as_root() { sudo "$@"; }; elif command -v doas >/dev/null 2>&1; then as_root() { doas "$@"; }; else echo "Run as root (sudo or doas is not available)." >&2; exit 1; fi',
-    ...(targetOs === FABLE_AGENT_ALPINE_INSTALL_TARGET ? [
-      'if ! command -v apk >/dev/null 2>&1 || [ ! -x /sbin/openrc-run ]; then echo "Alpine with OpenRC is required." >&2; exit 1; fi',
-      'if ! apk info -e bash ca-certificates curl coreutils flock >/dev/null 2>&1; then as_root apk add --no-cache bash ca-certificates curl coreutils flock; fi'
-    ] : []),
-    'fable_installer=$(mktemp)',
-    'trap \'rm -f -- "$fable_installer"\' EXIT',
-    `curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 65536 ${quotePosixShellArg(FABLE_AGENT_INSTALL_URL)} -o "$fable_installer"`,
-    `as_root bash "$fable_installer" ${params.join(' ')}`,
-    ')'
-  ].join('\n')
+  // Run in a root shell; setup instructions are shown beside the copy button.
+  // Even if a server closes a partial response with success, the digest must match.
+  return `(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL --proto =https --proto-redir =https --max-time 60 --max-filesize 65536 ${quotePosixShellArg(FABLE_AGENT_INSTALL_URL)} -o "$f" && printf '%s  %s\\n' ${FABLE_AGENT_INSTALL_SHA256} "$f" | sha256sum -c && bash "$f" ${params.join(' ')})`
 }
 
 export function buildUninstallCommand({
@@ -114,7 +103,7 @@ export function buildUninstallCommand({
   all = false,
   trans = {}
 } = {}) {
-  if (isFableAgentInstallTarget(targetOs)) return buildFableAgentCommand('uninstall', { targetOs })
+  if (isFableAgentInstallTarget(targetOs)) return buildFableAgentCommand('uninstall')
   const isGo = version === 'go'
   const proxy = isGo ? String(ghProxy || '').trim() : ''
   if (isGo) {
@@ -159,7 +148,7 @@ export function buildCustomInstallCommand({
   const safeVersion = String(version || '').trim()
   const safePingSource = String(pingSource || '').trim()
   if (isFableAgentInstallTarget(targetOs)) {
-    return buildFableAgentCommand('install', { host, serverId, secret, ua, pingSource: safePingSource, targetOs })
+    return buildFableAgentCommand('install', { host, serverId, secret, ua, pingSource: safePingSource })
   }
   const instanceFlag = buildInstallInstanceFlag(instance)
   const isDedicatedUserInstall = targetOs === 'linux' && installMode === 'cfsm-user'
@@ -235,7 +224,7 @@ export function buildAutoDiscoveryInstallCommand({
     .slice(0, 100)
 
   if (isFableAgentInstallTarget(targetOs)) {
-    return buildFableAgentCommand('install', { host, name: serverName, secret, ua, targetOs })
+    return buildFableAgentCommand('install', { host, name: serverName, secret, ua })
   }
 
   if (targetOs === 'windows') {
