@@ -82,7 +82,7 @@
       </div>
 
       <div class="form-row mobile-two-row">
-        <label class="form-group flex-1">
+        <label class="form-group flex-1 renewal-rule-field">
           <span class="form-label">{{ trans.renewalRule }} <HelpTooltip :text="trans.renewalRuleHint" /></span>
           <select name="renewal_mode" :value="editForm.renewal_mode || 'legacy'" class="form-select" @change="changeRenewalRule">
             <option value="legacy">{{ trans.renewalLegacy }}</option>
@@ -91,14 +91,6 @@
             <option value="months">{{ trans.renewalMonths }}</option>
           </select>
         </label>
-        <div class="form-group flex-1">
-          <label class="checkbox-item no-margin">
-            <input type="checkbox" name="edit_auto_renewal"
-              :checked="editForm.renewal_mode !== 'manual' && editForm.auto_renewal" :disabled="editForm.renewal_mode === 'manual'"
-              @change="editForm.auto_renewal = $event.target.checked">
-            <b>{{ trans.autoRenewal }}</b>
-          </label>
-        </div>
         <div v-if="['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
           <label for="fable-renewal-interval" class="form-label">{{ editForm.renewal_mode === 'days' ? trans.renewalIntervalDays : trans.renewalIntervalMonths }}</label>
           <SuggestionInput v-if="editForm.renewal_mode === 'months'" id="fable-renewal-interval" name="renewal_interval" type="number"
@@ -111,7 +103,17 @@
           <input name="renewal_day" v-model.number="editForm.renewal_day" type="number" min="1" max="31" step="1" :placeholder="trans.renewalFromExpiryDay" class="form-input">
         </label>
       </div>
-      <p v-if="renewalPreview" class="text-muted text-sm">{{ trans.renewalPreview }}：{{ renewalPreview }}</p>
+      <div class="form-row">
+        <div class="checkbox-item renewal-summary">
+          <label class="renewal-summary-control">
+            <input type="checkbox" name="edit_auto_renewal"
+              :checked="editForm.renewal_mode !== 'manual' && editForm.auto_renewal" :disabled="editForm.renewal_mode === 'manual'"
+              @change="editForm.auto_renewal = $event.target.checked">
+            <b>{{ trans.autoRenewal }}</b>
+          </label>
+          <p v-if="renewalPreview" class="renewal-summary-preview text-muted text-sm">{{ trans.renewalPreview }}：{{ renewalPreview }}</p>
+        </div>
+      </div>
 
       <div class="form-row mobile-two-row">
         <div class="form-group flex-1">
@@ -437,3 +439,30 @@ const handleAutoUpdateChange = (event) => {
   emit('toggle-auto-update', nextValue)
 }
 </script>
+
+
+<style scoped>
+.renewal-rule-field {
+  grid-column: 1 / -1;
+}
+
+#admin-content .renewal-summary {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  cursor: default;
+  background: var(--nz-card);
+}
+
+#admin-content .renewal-summary-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+}
+
+.renewal-summary-preview {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+</style>
