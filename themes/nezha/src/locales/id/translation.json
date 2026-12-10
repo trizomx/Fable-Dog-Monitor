@@ -1,5 +1,13 @@
 {
 	"publicNotice": {
+		"billing": "Pengingat tagihan (kedaluwarsa {{date}})",
+		"recovery_offline": "Node kembali daring",
+		"recovery_traffic": "Peringatan trafik selesai",
+		"recovery_resource": "Peringatan sumber daya selesai",
+		"pinned": "Disematkan",
+		"more": "Lihat pemberitahuan sebelumnya",
+		"loading": "Memuat",
+		"retry": "Coba lagi",
 		"title": "Pemberitahuan",
 		"unread": "Ada pemberitahuan belum dibaca",
 		"empty": "Belum ada pemberitahuan.",

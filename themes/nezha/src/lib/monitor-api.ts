@@ -15,7 +15,7 @@ export const verificationExpired = "monitor:verification-expired";
 
 export const accessExpired = "monitor:access-expired";
 export type SiteConfig = {
-	features?: { monitor_latency?: boolean; fable_public_notices?: unknown };
+	features?: { monitor_latency?: boolean; fable_public_notices?: unknown; fable_notice_events?: unknown };
 	/** Local identity generation; never sent to the Worker. */
 	historySession?: number;
 	plugins?: {
@@ -114,6 +114,10 @@ async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
 			);
 		throw error;
 	}
+}
+
+export function fetchNoticePage(page: number, signal?: AbortSignal) {
+	return read<SiteConfig>(`/api/config?notice_page=${page}`, signal);
 }
 
 export async function fetchConfig(signal?: AbortSignal, challenge?: string) {

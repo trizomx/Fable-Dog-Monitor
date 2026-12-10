@@ -1,5 +1,13 @@
 {
 	"publicNotice": {
+		"billing": "账单提醒（{{date}} 到期）",
+		"recovery_offline": "节点恢复在线",
+		"recovery_traffic": "流量告警已恢复",
+		"recovery_resource": "资源告警已恢复",
+		"pinned": "置顶",
+		"more": "查看更多通知",
+		"loading": "加载中",
+		"retry": "重试",
 		"title": "通知",
 		"unread": "通知，有未读提醒",
 		"empty": "暂无提醒",

@@ -1,5 +1,13 @@
 {
 	"publicNotice": {
+		"billing": "請求の通知（{{date}} に期限切れ）",
+		"recovery_offline": "ノードが復旧しました",
+		"recovery_traffic": "トラフィックの警告が解消されました",
+		"recovery_resource": "リソースの警告が解消されました",
+		"pinned": "固定済み",
+		"more": "過去の通知を表示",
+		"loading": "読み込み中",
+		"retry": "再試行",
 		"title": "お知らせ",
 		"unread": "未読のお知らせがあります",
 		"empty": "通知はありません。",

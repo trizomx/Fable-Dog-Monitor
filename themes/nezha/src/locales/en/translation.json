@@ -1,5 +1,13 @@
 {
 	"publicNotice": {
+		"billing": "Bill reminder (expires {{date}})",
+		"recovery_offline": "Node back online",
+		"recovery_traffic": "Traffic alert resolved",
+		"recovery_resource": "Resource alert resolved",
+		"pinned": "Pinned",
+		"more": "Show older notices",
+		"loading": "Loading",
+		"retry": "Retry",
 		"title": "Notifications",
 		"unread": "Notifications, unread items",
 		"empty": "No notices.",

@@ -1,3 +1,4 @@
+import { collectDateNotices } from '../features/publicNotices/events.js';
 import { discardAlertScope } from '../features/publicNotices/alerts.js';
 import { OFFLINE_HISTORY_BATCH_LIMIT } from '../shared/offline-history-settings.js';
 import { publicNoticeAdminActions } from '../features/publicNotices/handlers.js';
@@ -811,11 +812,17 @@ function validateNotificationCardTimezone(value) {
 async function handleSaveNotificationCard({ env, data }) {
   const { kind, category, channel, id, rule, ids, value, hour, timezone } = data;
   const invalid = () => { throw new Error('invalidNotificationChannel'); };
-  if (!['channel', 'delete-channel', 'category', 'resource-rule', 'delete-resource-rule'].includes(kind)) {
+  if (!['channel', 'delete-channel', 'category', 'resource-rule', 'delete-resource-rule', 'billing-rule'].includes(kind)) {
     return createBadRequestResponse('invalidNotificationChannel');
   }
   try {
     let revoked;
+    if (kind === 'billing-rule') {
+      if (!/^\d{1,3}$/.test(String(value ?? '')) || normalizeExpireReminder(value) !== String(Number(value))) invalid();
+      await saveSiteOptions(env.DB, {billing_notice_days:normalizeExpireReminder(value)});
+      try { await collectDateNotices(env.DB, await loadSiteSettings(env.DB)); } catch { /* scheduled retry */ }
+      return createSuccessResponse({success:true,message:'saveSuccess'});
+    }
     await saveSiteOptions(env.DB, previous => {
       revoked = null; // saveSiteOptions may retry this callback after a concurrent save
       const delivery = notificationDeliveryDraft(previous, normalizeNotificationLanguage(previous.notification_language) === 'zh' ? '原有渠道' : 'Default channel');
@@ -896,6 +903,9 @@ async function handleSaveNotificationCard({ env, data }) {
       return updates;
     });
     if (revoked) await discardAlertScope(env.DB, revoked);
+    if (kind === 'category' && category === 'expiry') {
+      try { await collectDateNotices(env.DB, await loadSiteSettings(env.DB)); } catch { /* scheduled retry */ }
+    }
     return createSuccessResponse({ success: true, message: 'saveSuccess' });
   } catch (error) {
     if (['invalidNotificationChannel', 'invalidNotificationTimezone', 'settingsWriteConflict'].includes(error?.message)) {

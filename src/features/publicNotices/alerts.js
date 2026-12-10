@@ -1,3 +1,5 @@
+import { appendTransition, ensureEventLog } from './events.js';
+
 // Separate from delivery/dedup history: opening or hiding the bell must never suppress a real notification.
 const schemas = new WeakMap();
 const LIMIT = 100;
@@ -20,6 +22,17 @@ function schema(db) {
     PRIMARY KEY(scope, server_id)
   )`).run().catch(e => { schemas.delete(db); throw e; }));
   return schemas.get(db);
+}
+
+const seeded = new WeakMap();
+
+// Import still-active pre-upgrade episodes with their original IDs, dates and moderation.
+export async function seedNoticeEvents(db, settings) {
+  if (!scopesFor(settings).length) return;
+  if (!seeded.has(db)) seeded.set(db, Promise.all([schema(db), ensureEventLog(db)])
+    .then(() => appendTransition(db, null, 'notice', Date.now()).run())
+    .catch(e => { seeded.delete(db); throw e; }));
+  return seeded.get(db);
 }
 
 export function scopesFor(settings) {
@@ -45,10 +58,12 @@ export async function applyAlertObservations(db, observations, now = Date.now())
   if (!observations.length) return;
   try {
     await schema(db);
+    await ensureEventLog(db);
     for (let offset = 0; offset < observations.length; offset += 250) {
       const batch = observations.slice(offset, offset + 250);
       const up = batch.filter(x => x[2]), down = batch.filter(x => !x[2]);
       const stmts = [];
+      if (down.length) stmts.push(appendTransition(db, down, 'notice', now), appendTransition(db, down, 'recovery', now));
       if (down.length) stmts.push(db.prepare(`DELETE FROM fable_active_notices
         WHERE (scope,server_id) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`).bind(JSON.stringify(down)));
       if (up.length) stmts.push(db.prepare(`INSERT INTO fable_active_notices(scope,server_id,started_at)
@@ -56,6 +71,7 @@ export async function applyAlertObservations(db, observations, now = Date.now())
         WHERE s.is_hidden = '0' AND trim(s.name) != '' AND json_extract(j.value,'$[0]') IN (
           SELECT permission.value FROM (SELECT value FROM settings WHERE key = 'site_options') options, json_each(options.value,'$.notification_delivery.publicAlerts') permission
         ) ON CONFLICT(scope,server_id) DO NOTHING`).bind(now,JSON.stringify(up)));
+      if (up.length) stmts.push(appendTransition(db, up, 'notice', now));
       await db.batch(stmts);
     }
   } catch { console.warn('[PublicNotices] Could not update active alerts'); } // leave existing external alert transport unaffected

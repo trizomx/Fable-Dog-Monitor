@@ -1,5 +1,13 @@
 {
 	"publicNotice": {
+		"billing": "Rappel de facturation (expire le {{date}})",
+		"recovery_offline": "Nœud de nouveau en ligne",
+		"recovery_traffic": "Alerte de trafic résolue",
+		"recovery_resource": "Alerte de ressources résolue",
+		"pinned": "Épinglé",
+		"more": "Voir les notifications précédentes",
+		"loading": "Chargement",
+		"retry": "Réessayer",
 		"title": "Notifications",
 		"unread": "Notifications non lues",
 		"empty": "Aucune notification.",

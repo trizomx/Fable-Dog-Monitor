@@ -1,4 +1,5 @@
-import { listActiveAlertPage } from './alerts.js';
+import { collectDateNotices, listNoticeEvents, updateNoticeEvent } from './events.js';
+import { listActiveAlertPage, seedNoticeEvents } from './alerts.js';
 import { createBadRequestResponse, createSuccessResponse } from '../../utils/errors.js';
 import { listNoticeItems, parseNoticeStateUpdate, setNoticeState } from './store.js';
 
@@ -11,6 +12,12 @@ async function getNotices({ env, sys, data }) {
   const page = noticePage(data);
   if (page === null) return createBadRequestResponse('operationFailed');
   try {
+    if (data?.ledger === true) {
+      await Promise.all([collectDateNotices(env.DB, sys), seedNoticeEvents(env.DB, sys)]);
+      const {events, more} = await listNoticeEvents(env.DB, 'management', page);
+      return createSuccessResponse({items:events, alert_page:page, more_alerts:more,
+        enabled:sys.public_notice_enabled === 'true'}, {'Cache-Control':'private, no-store'});
+    }
     const [alerts, expiry] = await Promise.all([listActiveAlertPage(env.DB, sys, 'management', page), page === 0 ? listNoticeItems(env.DB, sys, 'management') : []]);
     const items = [...alerts.items,...expiry];
     return createSuccessResponse({
@@ -24,6 +31,15 @@ async function getNotices({ env, sys, data }) {
 export const publicNoticeAdminActions = {
   list_public_notices: getNotices,
   async set_public_notice_state(context) {
+    if (context.data?.ledger === true) {
+      try {
+        if (noticePage(context.data) === null || !await updateNoticeEvent(context.env.DB, context.data.id, context.data))
+          return createBadRequestResponse('publicNoticeRefreshNeeded');
+        return getNotices(context);
+      } catch {
+        return createBadRequestResponse('operationFailed');
+      }
+    }
     const update = parseNoticeStateUpdate(context.data);
     if (!update || noticePage(context.data) === null) return createBadRequestResponse('operationFailed');
     try {

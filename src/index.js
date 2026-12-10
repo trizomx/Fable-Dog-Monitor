@@ -364,6 +364,8 @@ export default {
         const mayView = ((sys.is_public === 'true' || isLoggedIn) && (!turnstileEnabled || verified))
           || hasAppPasswordAccess(request, sys);
 
+        const noticePageParam = url.searchParams.get('notice_page') ?? '0';
+        const noticePage = /^\d{1,5}$/.test(noticePageParam) ? Number(noticePageParam) : 0;
         return createSuccessResponse({
           version: CURRENT_VERSION,
           ...(isLoggedIn ? {
@@ -373,7 +375,7 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          features: { monitor_latency: true, ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn) },
+          features: { monitor_latency: true, ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
           plugins: {
             advanced_history: await getAdvancedHistoryCapabilities(env.DB),
             site_notices: mayView ? await getPublicSiteNotices(env.DB) : []

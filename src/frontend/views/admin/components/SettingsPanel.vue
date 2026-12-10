@@ -377,10 +377,10 @@
           <button type="button" class="nz-notify-item nz-notify-list-row" :aria-expanded="selectedAlert === category" @click="selectedAlert = selectedAlert === category ? '' : category">
             <span class="nz-notify-caret" aria-hidden="true">{{ selectedAlert === category ? '▾' : '▸' }}</span>
             <strong>{{ alertTypeNames[category] }}</strong>
-            <span class="nz-notify-badge">{{ channelSummary(category) }}</span>
+            <span class="nz-notify-badge">{{ category === 'billing' ? trans.publicNotices : channelSummary(category) }}</span>
           </button>
           <div v-show="selectedAlert === category" class="nz-notify-card-body">
-            <fieldset class="nz-notify-targets">
+            <fieldset v-if="category !== 'billing'" class="nz-notify-targets">
               <legend>{{ trans.notificationSendTo }}</legend>
               <div v-if="!savedChannels.length" class="text-muted text-sm">{{ trans.notificationNoChannels }}</div>
               <label v-for="channel in savedChannels" :key="channel.id" class="nz-notify-target">
@@ -390,7 +390,7 @@
               <p v-if="!settings.notificationDraft.routes[category]?.length" class="text-muted text-sm">{{ trans.notificationNoRecipients }}</p>
             </fieldset>
 
-            <div v-if="category !== 'resource'" class="nz-basic-switch-row">
+            <div v-if="category !== 'resource' && category !== 'billing'" class="nz-basic-switch-row">
               <span>{{ trans.publicNoticePublishRule }}</span>
               <button type="button" role="switch" class="nz-basic-switch" :aria-label="trans.publicNoticePublishRule" :aria-checked="!!settings.publicAlertDraft[category]" @click="settings.publicAlertDraft[category] = !settings.publicAlertDraft[category]"><span aria-hidden="true"></span></button>
             </div>
@@ -437,6 +437,12 @@
                 <NotificationTimezoneInput id="expiry-timezone" v-model="settings.expire_notification_timezone" :label="trans.notificationTimezone" />
               </div>
 
+            </div>
+            <div v-else-if="category === 'billing'" class="form-row">
+              <label class="form-group flex-1">
+                <span class="form-label">{{ trans.billingNoticeDays || 'Days before expiry (0 = off)' }}</span>
+                <input v-model.number="settings.billing_notice_days" type="number" min="0" :max="EXPIRE_REMINDER_DAYS_MAX" step="1" class="form-input">
+              </label>
             </div>
             <div v-else-if="category === 'traffic'" class="form-row">
               <div class="form-group flex-1">
@@ -882,8 +888,10 @@ const channelTypeNames = computed(() => ({
 }))
 const alertTypeNames = computed(() => ({
   offline: props.trans.offlineAlert, expiry: props.trans.expireReminder,
-  traffic: props.trans.trafficAlertThreshold, resource: props.trans.resourceAlert
+  traffic: props.trans.trafficAlertThreshold, resource: props.trans.resourceAlert, billing: props.trans.billingNoticeRule || 'Bill reminder'
 }))
+const alertCategories = [...NOTIFICATION_CATEGORIES, 'billing']
+const showBillingDraft = ref(false)
 const selectedChannelId = ref('')
 const selectedAlert = ref('')
 const addAlertMenu = ref(null)
@@ -892,18 +900,20 @@ const setChannelInput = (id, el) => el ? channelInputs.set(id, el) : channelInpu
 watch(() => props.settings.notificationDraft, () => {
   selectedChannelId.value = ''
   selectedAlert.value = ''
+  showBillingDraft.value = false
 })
 const visibleAlertTypes = computed(() => {
   if (!props.settings.notificationDraft) return []
   const settings = props.settings
   const enabled = {
     offline: Number(settings.tg_notify) > 0, expiry: Number(settings.expire_reminder) > 0,
+    billing: showBillingDraft.value || Number(settings.billing_notice_days) > 0,
     traffic: Number(settings.traffic_alert_threshold) > 0, resource: Boolean(settings.resource_alert_rules?.length)
   }
-  return NOTIFICATION_CATEGORIES.filter(category => enabled[category] ||
+  return alertCategories.filter(category => enabled[category] ||
     Object.hasOwn(settings.notificationDraft.routes, category))
 })
-const availableAlertTypes = computed(() => NOTIFICATION_CATEGORIES.filter(category => category === 'resource' || !visibleAlertTypes.value.includes(category)))
+const availableAlertTypes = computed(() => alertCategories.filter(category => category === 'resource' || !visibleAlertTypes.value.includes(category)))
 const channelSummary = category => {
   const ids = props.settings.notificationDraft.routes[category] || []
   return channels.value.filter(channel => ids.includes(channel.id)).map(channel => channel.name).join('、') ||
@@ -916,7 +926,11 @@ function setAlertChannel(category, id, enabled) {
   props.settings.notificationDraft.routes[category] = [...ids]
 }
 function addAlert(category) {
-  props.settings.notificationDraft.routes[category] ??= []
+  if (category !== 'billing') props.settings.notificationDraft.routes[category] ??= []
+  else {
+    showBillingDraft.value = true
+    if (!Number(props.settings.billing_notice_days)) props.settings.billing_notice_days = 7
+  }
   if (category === 'offline' && Number(props.settings.tg_notify) === 0) props.settings.tg_notify = '5'
   if (category === 'expiry' && Number(props.settings.expire_reminder) === 0) props.settings.expire_reminder = '7'
   if (category === 'traffic' && Number(props.settings.traffic_alert_threshold) === 0) props.settings.traffic_alert_threshold = 80
@@ -972,6 +986,10 @@ function saveChannel(channel) {
 }
 
 function saveAlertCategory(category) {
+  if (category === 'billing') {
+    emit('save-notification-card', { kind:'billing-rule', value: props.settings.billing_notice_days })
+    return
+  }
   const payload = { kind: 'category', category, ids: [...(props.settings.notificationDraft.routes[category] || [])] }
   if (category !== 'resource') payload.showPublicNotice = !!props.settings.publicAlertDraft[category]
   if (category === 'offline') payload.value = props.settings.tg_notify

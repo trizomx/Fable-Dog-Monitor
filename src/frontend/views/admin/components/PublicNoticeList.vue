@@ -13,18 +13,20 @@
         <li v-for="item in items" :key="item.id" class="nz-notify-card notice-row">
           <div class="notice-info">
             <strong>{{ item.name }}</strong>
-            <p class="notice-detail"><template v-if="item.kind">
-                <span>{{ item.rule_name || trans[{ offline: 'offlineAlert', traffic: 'trafficAlertThreshold', resource: 'resourceAlert' }[item.kind]] }}</span>
-                <time :datetime="new Date(item.started_at).toISOString()">{{ new Date(item.started_at).toLocaleString() }}</time>
-              </template>
-              <time v-else :datetime="item.expires_on">{{ item.expires_on }}</time>
-              <span class="nz-notify-badge"><i v-if="!item.read" class="notice-dot" aria-hidden="true"></i>{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
+            <p class="notice-detail">
+              <span><i class="notice-dot" :class="item.phase === 'recovery' ? 'notice-recovery' : item.kind === 'billing' ? 'notice-billing' : ''" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
+              <time :datetime="new Date(item.started_at).toISOString()">{{ new Date(item.started_at).toLocaleString() }}</time>
+              <time v-if="item.expires_on" :datetime="item.expires_on">{{ item.expires_on }}</time>
+              <span v-if="item.pinned" class="nz-notify-badge">{{ trans.publicNoticePinned || 'Pinned' }}</span>
+              <span class="nz-notify-badge">{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
               <span class="nz-notify-badge">{{ item.hidden ? trans.publicNoticeHidden : trans.publicNoticeShown }}</span>
             </p>
           </div>
           <div class="notice-actions" role="group" :aria-label="item.name">
             <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { read: !item.read })">{{ item.read ? trans.publicNoticeMarkUnread : trans.publicNoticeMarkRead }}</button>
             <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { hidden: !item.hidden })">{{ item.hidden ? trans.publicNoticeShowItem : trans.publicNoticeHideItem }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { pinned: !item.pinned })">{{ item.pinned ? (trans.publicNoticeUnpin || 'Unpin') : (trans.publicNoticePinned || 'Pin') }}</button>
+            <button type="button" class="btn btn-red btn-sm" :disabled="busy || optionsSaving" @click="remove(item)">{{ trans.delete }}</button>
           </div>
         </li>
       </ul>
@@ -89,11 +91,23 @@ function refresh() {
 }
 
 function goToPage(next) {
-  return request({ action: 'list_public_notices', alert_page: next })
+  return request({ action: 'list_public_notices', ledger:true, alert_page: next })
 }
 
 function update(id, update) {
-  return request({ action: 'set_public_notice_state', alert_page: page.value, id, ...update })
+  return request({ action: 'set_public_notice_state', ledger:true, alert_page: page.value, id, ...update })
+}
+
+function eventLabel(item) {
+  const labels = { offline:'offlineAlert', traffic:'trafficAlertThreshold', resource:'resourceAlert', expiry:'expireReminder', billing:'billingNoticeRule' }
+  const label = props.trans[labels[item.kind]] || (item.kind === 'billing' ? 'Bill reminder' : item.kind)
+  return [label, item.metric?.toUpperCase(), item.phase === 'recovery' ? (props.trans.publicNoticeRecovered || 'Recovered') : ''].filter(Boolean).join(' / ')
+}
+
+async function remove(item) {
+  if (!window.confirm(props.trans.publicNoticeDeleteConfirm || 'Delete this notice from the dashboard?')) return
+  await update(item.id, { deleted: true })
+  if (!items.value.length && page.value > 0) await goToPage(page.value - 1)
 }
 
 onMounted(refresh)
@@ -112,4 +126,6 @@ watch(() => props.optionsSaving, (saving, wasSaving) => {
 .notice-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 5px 0 0; color: var(--nz-muted-fg); font-size: 12px; }
 .notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .notice-dot { display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px; border-radius: 50%; background: #e5484d; }
+.notice-recovery { background: #1f9d63; }
+.notice-billing { background: #3680ef; }
 </style>

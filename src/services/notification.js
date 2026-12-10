@@ -1,3 +1,4 @@
+import { collectDateNotices } from '../features/publicNotices/events.js';
 import { applyAlertObservations, hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { normalizeNotificationDelivery, withNotificationChannel } from '../shared/notification-channels.js';
 import { getLatestTimestampsForAllServers } from '../database/schema.js';
@@ -1539,6 +1540,9 @@ export async function checkResourceAlerts(env, options = {}) {
 export async function checkExpiringServers(db, options = {}) {
   const siteSettings = await loadSiteSettings(db);
   const now = Number(options?.now || Date.now());
+
+  try { await collectDateNotices(db, siteSettings, now); }
+  catch { console.warn('[PublicNotices] Could not collect date notices'); }
 
   if (options?.scheduled && !isExpireNotificationTimeDue(siteSettings, now)) {
     return false;

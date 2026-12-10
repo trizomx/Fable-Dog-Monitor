@@ -116,7 +116,7 @@ test('expiry notices come only from opt-in alert rules, keep their state, and re
   assert.equal((await change(tomorrow,{hidden:false})).status,400);
   assert.equal((await rule('2',true)).status,200);
   assert.equal((await cap()).items.length,1);
-  assert.deepEqual(await publicNoticeFeature(DB,oldPublishedSettings,true),{fable_public_notices:noItems},
+  assert.deepEqual((await publicNoticeFeature(DB,oldPublishedSettings,true)).fable_public_notices,noItems,
     'cached longer window must not publish more after the window is shortened');
   const todayExpiry = 'expiry:today:'+date(0);
   const nextExpiry = 'expiry:tomorrow:'+date(2);
@@ -125,7 +125,7 @@ test('expiry notices come only from opt-in alert rules, keep their state, and re
   assert.equal((await rule('2',false)).status,200);
   assert.deepEqual(await cap(),noItems);
   assert.equal((await change(nextExpiry,{read:false})).status,400);
-  assert.deepEqual(await publicNoticeFeature(DB,oldPublishedSettings,true),{fable_public_notices:noItems},
+  assert.deepEqual((await publicNoticeFeature(DB,oldPublishedSettings,true)).fable_public_notices,noItems,
     'cached opt-in must not disclose rows after revocation');
   assert.equal((await rule('0',true)).status,200);
   assert.deepEqual(await cap(),noItems);
@@ -147,17 +147,19 @@ test('expiry notices come only from opt-in alert rules, keep their state, and re
   assert.equal(persisted.tg_bot_token,'secret-only-in-admin');
 });
 
-test('disabled, inaccessible and opted-out expiry rules do not read D1, and public feed fails closed on errors', async () => {
+test('disabled or inaccessible features do not read D1, and legacy/ledger feeds fail closed on errors', async () => {
   let reads=0;
   const db={ prepare(){reads++;throw Error('unavailable')} };
   assert.deepEqual(await publicNoticeFeature(db,{},true),{});
   assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true'},false),{});
-  assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'false'},true),{fable_public_notices:{version:1,items:[]}});
-  const legacy = {public_notice_enabled:'true', show_expire:'true', public_notice_days:'7', expire_reminder:'7'};
-  assert.deepEqual(await publicNoticeFeature(db,legacy,true),{fable_public_notices:{version:1,items:[]}});
-  const optedIn = {...legacy, notification_delivery:{publicAlerts:{expiry:'a'.repeat(32)}}};
-  assert.deepEqual(await publicNoticeFeature(db,{...optedIn,expire_reminder:'0'},true),{fable_public_notices:{version:1,items:[]}});
   assert.equal(reads,0);
+  const empty = {fable_public_notices:{version:1,items:[]},fable_notice_events:{version:1,events:[],more:false,unread:0}};
+  assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'false'},true),empty);
+  const legacy = {public_notice_enabled:'true', show_expire:'true', public_notice_days:'7', expire_reminder:'7'};
+  assert.deepEqual(await publicNoticeFeature(db,legacy,true),empty);
+  const optedIn = {...legacy, notification_delivery:{publicAlerts:{expiry:'a'.repeat(32)}}};
+  assert.deepEqual(await publicNoticeFeature(db,{...optedIn,expire_reminder:'0'},true),empty);
+  assert.equal(reads,3);
   assert.deepEqual(await publicNoticeFeature(db,optedIn,true),{});
-  assert.equal(reads,1);
+  assert.equal(reads,4);
 });
