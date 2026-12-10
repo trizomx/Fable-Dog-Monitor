@@ -1,4 +1,4 @@
-import { getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
+import { EXPIRE_REMINDER_DAYS_MAX, getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
 import { normalizeCurrency, normalizeOptionalBillingCycle } from '../../utils/serverBilling.js';
 
 const ready = new WeakMap();
@@ -51,33 +51,50 @@ const date = serial => new Date(serial).toISOString().slice(0,10);
 export async function collectDateNotices(db, settings, now = Date.now()) {
   if (settings.public_notice_enabled !== 'true' || settings.show_expire !== 'true') return;
   const expiry = getExpireReminderDays(settings.expire_reminder);
-  const billing = getExpireReminderDays(settings.billing_notice_days);
+  const billing = getExpireReminderDays(settings.billing_notice_days) ||
+    Object.values(settings.billing_notice_overrides || {}).some(days => days > 0);
   const scope = settings.notification_delivery?.publicAlerts?.expiry;
   if (!billing && (!expiry || !scope)) return;
   await ensureEventLog(db);
-  // Preserve existing per-expiry moderation, but do not depend on opportunistic state cleanup afterward.
-  await db.prepare(`CREATE TABLE IF NOT EXISTS fable_notice_state (
-    server_id TEXT NOT NULL, expires_on TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0,
-    is_hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(server_id,expires_on))`).run();
   const today = serial(now, normalizeNotificationTimezone(settings.expire_notification_timezone || settings.notification_timezone));
-  const plan = [];
-  if (expiry && scope) plan.push(['expiry', expiry, scope]);
-  if (billing) plan.push(['billing', billing, String(billing)]);
-  for (const [kind, days, current] of plan) {
+  if (expiry && scope) {
+    // Preserve existing per-expiry moderation, independent of legacy cleanup.
+    await db.prepare(`CREATE TABLE IF NOT EXISTS fable_notice_state (
+      server_id TEXT NOT NULL, expires_on TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0,
+      is_hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(server_id,expires_on))`).run();
     await db.prepare(`INSERT INTO fable_notice_events
       (id,server_id,kind,phase,occurred_at,expires_on,is_read,is_hidden,price,currency,billing_cycle)
-      SELECT ? || ':' || s.id || ':' || s.expire_date, s.id, ?, 'notice', ?, s.expire_date,
+      SELECT 'expiry:' || s.id || ':' || s.expire_date, s.id, 'expiry', 'notice', ?, s.expire_date,
         COALESCE(old.is_read,0), COALESCE(old.is_hidden,0), s.price, s.currency, s.billing_cycle
       FROM servers s JOIN settings st ON st.key = 'site_options'
-      LEFT JOIN fable_notice_state old ON ? = 'expiry' AND old.server_id = s.id AND old.expires_on = s.expire_date
+      LEFT JOIN fable_notice_state old ON old.server_id = s.id AND old.expires_on = s.expire_date
       WHERE s.is_hidden = '0' AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
         AND s.expire_date >= ? AND s.expire_date <= ?
         AND json_extract(st.value,'$.public_notice_enabled') = 'true'
         AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true'
-        AND (${kind === 'expiry'
-          ? "COALESCE(s.auto_renewal,'0') NOT IN ('1','true') AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ? AND CAST(json_extract(st.value,'$.expire_reminder') AS TEXT) = ?"
-          : "CAST(json_extract(st.value,'$.billing_notice_days') AS TEXT) = ?"})
-      ON CONFLICT(id) DO NOTHING`).bind(kind,kind,now,kind,date(today + (kind === 'expiry' ? DAY : 0)),date(today+days*DAY),current,...(kind === 'expiry' ? [String(days)] : [])).run();
+        AND COALESCE(s.auto_renewal,'0') NOT IN ('1','true')
+        AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ?
+        AND CAST(json_extract(st.value,'$.expire_reminder') AS TEXT) = ?
+      ON CONFLICT(id) DO NOTHING`).bind(now,date(today+DAY),date(today+expiry*DAY),scope,String(expiry)).run();
+  }
+  if (billing) {
+    // Read both policy values at write time. A stored zero takes precedence over the global default.
+    await db.prepare(`WITH policy AS (
+      SELECT value, CAST(json_extract(value,'$.billing_notice_days') AS INTEGER) AS default_days
+      FROM settings WHERE key = 'site_options'
+        AND json_extract(value,'$.public_notice_enabled') = 'true'
+        AND COALESCE(json_extract(value,'$.show_expire'),'true') = 'true'
+    ), candidates AS (
+      SELECT s.id,s.expire_date,s.price,s.currency,s.billing_cycle,COALESCE(o.value,p.default_days,0) AS days
+      FROM policy p JOIN servers s
+      LEFT JOIN json_each(p.value,'$.billing_notice_overrides') o ON o.key = s.id AND o.type = 'integer'
+      WHERE s.is_hidden = '0' AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
+        AND s.expire_date BETWEEN ? AND ?
+    )
+    INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,expires_on,price,currency,billing_cycle)
+    SELECT 'billing:' || id || ':' || expire_date,id,'billing','notice',?,expire_date,price,currency,billing_cycle
+    FROM candidates WHERE days BETWEEN 1 AND ${EXPIRE_REMINDER_DAYS_MAX} AND expire_date <= date(?, '+' || days || ' days')
+    ON CONFLICT(id) DO NOTHING`).bind(date(today),date(today+EXPIRE_REMINDER_DAYS_MAX*DAY),now,date(today)).run();
   }
 }
 

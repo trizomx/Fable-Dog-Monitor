@@ -1004,6 +1004,7 @@ const settings = ref({
   tg_notify: '0',
   expire_reminder: '0',
   billing_notice_days: '0',
+  billing_notice_overrides: {},
   resource_alert_rules: [],
   traffic_alert_threshold: 0,
   notificationDraft: { channels: [], routes: {} },
@@ -1615,6 +1616,7 @@ const loadSettings = async () => {
         tg_notify: normalizeTgNotifySetting(settingsData.tg_notify),
         expire_reminder: normalizeExpireReminderSetting(settingsData.expire_reminder),
         billing_notice_days: normalizeExpireReminderSetting(settingsData.billing_notice_days),
+        billing_notice_overrides: settingsData.billing_notice_overrides || {},
         resource_alert_rules: normalizeResourceAlertRulesSetting(settingsData.resource_alert_rules),
         traffic_alert_threshold: Number(settingsData.traffic_alert_threshold) || 0,
         notificationDraft,
@@ -2552,7 +2554,9 @@ const saveNotificationCard = async (payload, onSaved) => {
     notifyWarning(trans.value.invalidNotificationTimezone)
     return
   }
-  if (payload.category === 'expiry' && normalizeExpireReminderSetting(payload.value) !== String(payload.value)) {
+  if (((payload.category === 'expiry' || payload.kind === 'billing-rule') && normalizeExpireReminderSetting(payload.value) !== String(payload.value))
+      || (payload.kind === 'billing-rule' && Object.values(payload.overrides || {}).some(days =>
+        !Number.isInteger(days) || normalizeExpireReminderSetting(days) !== String(days)))) {
     notifyWarning(trans.value.invalidExpireReminder)
     return
   }

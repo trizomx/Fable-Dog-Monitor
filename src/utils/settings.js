@@ -14,8 +14,8 @@ import {
 
 export const APPEARANCE_FIELDS = ['site_title', 'custom_bg', 'custom_bg_mobile', 'favicon', 'custom_head', 'custom_script', 'csp_static', 'csp_api', 'display_mode', 'preferred_theme', 'default_language', 'theme_options'];
 
-export const SITE_FIELDS = ['public_notice_enabled', 'billing_notice_days', 'auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'expire_notification_timezone', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'notification_delivery', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
-const LEGACY_SITE_FIELDS = SITE_FIELDS.filter(field => !['notification_delivery', 'expire_notification_timezone', 'public_notice_enabled', 'billing_notice_days'].includes(field));
+export const SITE_FIELDS = ['public_notice_enabled', 'billing_notice_days', 'billing_notice_overrides', 'auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'expire_notification_timezone', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'notification_delivery', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
+const LEGACY_SITE_FIELDS = SITE_FIELDS.filter(field => !['notification_delivery', 'expire_notification_timezone', 'public_notice_enabled', 'billing_notice_days', 'billing_notice_overrides'].includes(field));
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -174,6 +174,7 @@ const defaults = {
   node_4_name: 'Node 4',
   expire_reminder: '0',
   billing_notice_days: '0',
+  billing_notice_overrides: {},
   resource_alert_rules: [],
   traffic_alert_threshold: '0',
   theme_url: '',
@@ -289,6 +290,13 @@ export function normalizeExpireReminder(value) {
   }
 
   return '0';
+}
+
+export function normalizeBillingNoticeOverrides(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([id, days]) =>
+    id.length > 0 && id.length <= 256 && id.trim() === id && !/[\x00-\x1f\x7f]/.test(id) &&
+    Number.isInteger(days) && days >= 0 && days <= EXPIRE_REMINDER_DAYS_MAX));
 }
 
 export function getExpireReminderDays(value) {
@@ -792,6 +800,7 @@ export async function loadSiteSettings(db, options = {}) {
     result.tg_notify = normalizeTgNotify(result.tg_notify);
     result.expire_reminder = normalizeExpireReminder(result.expire_reminder);
     result.billing_notice_days = normalizeExpireReminder(result.billing_notice_days);
+    result.billing_notice_overrides = normalizeBillingNoticeOverrides(result.billing_notice_overrides);
     result.long_history_points = normalizeLongHistoryPoints(result.long_history_points);
     result.resource_alert_rules = normalizeResourceAlertRules(result.resource_alert_rules);
     result.auto_discovery = normalizeBooleanSetting(result.auto_discovery);
@@ -978,6 +987,7 @@ export async function saveSiteOptions(db, updates, attempt = 0) {
   siteOptions.tg_notify = normalizeTgNotify(siteOptions.tg_notify);
   siteOptions.expire_reminder = normalizeExpireReminder(siteOptions.expire_reminder);
   siteOptions.billing_notice_days = normalizeExpireReminder(siteOptions.billing_notice_days);
+  siteOptions.billing_notice_overrides = normalizeBillingNoticeOverrides(siteOptions.billing_notice_overrides);
   siteOptions.long_history_points = normalizeLongHistoryPoints(siteOptions.long_history_points);
   siteOptions.resource_alert_rules = normalizeResourceAlertRules(siteOptions.resource_alert_rules);
   siteOptions.auto_discovery = normalizeBooleanSetting(siteOptions.auto_discovery);

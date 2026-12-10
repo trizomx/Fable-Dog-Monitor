@@ -1,4 +1,4 @@
-import { ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, CircleCheck, ReceiptText, Pin } from "lucide-react";
+import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, CircleCheck, ReceiptText, Pin } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
@@ -48,12 +48,16 @@ function NoticePopover({ items, unread, more }: { items: NoticeRow[]; unread: nu
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
 			<PopoverTrigger asChild>
-				<Button variant="outline" size="sm" className="relative min-w-9 justify-center rounded-full px-2.5 bg-white dark:bg-black text-xs tabular-nums" aria-label={`${title}: ${unread}`} title={title} data-public-notice-bell="">
-					<span data-notice-count="">{unread > 99 ? "99+" : unread}</span>
-					{unread > 0 && <span data-notice-unread="" aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-red-500 ring-2 ring-background" />}
+				<Button variant="outline" size="sm" className="relative size-9 justify-center rounded-full p-0 bg-white dark:bg-black" aria-label={`${title}: ${unread}`} title={title} data-public-notice-bell="">
+					<Bell aria-hidden="true" className="size-4" />
+					{unread > 0 && (
+						<span data-notice-count="" data-notice-unread="" aria-hidden="true" className="pointer-events-none absolute right-[4px] top-[4px] flex h-[13px] min-w-[13px] items-center justify-center rounded-full bg-red-500 px-[2px] text-[8px] font-semibold leading-none text-white tabular-nums ring-1 ring-background">
+							{unread > 99 ? "99+" : unread}
+						</span>
+					)}
 				</Button>
 			</PopoverTrigger>
-			<PopoverContent align="center" sideOffset={8} collisionPadding={12} aria-label={title} className="w-[25rem] max-w-[calc(100vw-24px)] p-0 [transform-origin:var(--radix-popover-content-transform-origin)] motion-reduce:animate-none">
+			<PopoverContent align="center" sideOffset={8} collisionPadding={16} aria-label={title} className="w-[21rem] max-w-[calc(100vw-32px)] p-0 [transform-origin:var(--radix-popover-content-transform-origin)] motion-reduce:animate-none">
 				<h2 className="border-b px-4 py-3 text-sm font-semibold">{title}</h2>
 				{shown.length === 0 ? <p className="p-4 text-sm text-muted-foreground">{t("publicNotice.empty")}</p> : (
 					<ul className="max-h-[min(55vh,24rem)] divide-y overflow-y-auto">

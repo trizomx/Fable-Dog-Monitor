@@ -438,11 +438,26 @@
               </div>
 
             </div>
-            <div v-else-if="category === 'billing'" class="form-row">
-              <label class="form-group flex-1">
-                <span class="form-label">{{ trans.billingNoticeDays || 'Days before expiry (0 = off)' }}</span>
-                <input v-model.number="settings.billing_notice_days" type="number" min="0" :max="EXPIRE_REMINDER_DAYS_MAX" step="1" class="form-input">
-              </label>
+            <div v-else-if="category === 'billing'">
+              <div class="form-row">
+                <label class="form-group flex-1">
+                  <span class="form-label">{{ trans.billingNoticeDays }}</span>
+                  <input v-model.number="settings.billing_notice_days" type="number" min="0" :max="EXPIRE_REMINDER_DAYS_MAX" step="1" class="form-input">
+                </label>
+              </div>
+              <fieldset class="nz-notify-targets">
+                <legend>{{ trans.billingNodeOverrides }}</legend>
+                <p class="text-muted text-sm billing-node-hint">{{ trans.billingOverrideHint }}</p>
+                <div v-for="[nodeId, days] in billingOverrideRows" :key="nodeId" class="billing-node-row">
+                  <span class="billing-node-name">{{ billingNodeNames.get(nodeId) || nodeId }}</span>
+                  <input :value="days" @input="setBillingDays(nodeId, $event.target.value)" :aria-label="`${billingNodeNames.get(nodeId) || nodeId}: ${trans.billingNodeDays}`" class="form-input" type="number" min="0" :max="EXPIRE_REMINDER_DAYS_MAX" step="1">
+                  <button type="button" class="btn btn-secondary btn-sm" @click="removeBillingOverride(nodeId)">{{ trans.billingUseDefault }}</button>
+                </div>
+                <select v-if="availableBillingNodes.length" value="" class="form-select billing-node-add" :aria-label="trans.billingAddNode" @change="addBillingOverride">
+                  <option value="" disabled>+ {{ trans.billingAddNode }}</option>
+                  <option v-for="node in availableBillingNodes" :key="node.id" :value="node.id">{{ node.name }}</option>
+                </select>
+              </fieldset>
             </div>
             <div v-else-if="category === 'traffic'" class="form-row">
               <div class="form-group flex-1">
@@ -907,7 +922,7 @@ const visibleAlertTypes = computed(() => {
   const settings = props.settings
   const enabled = {
     offline: Number(settings.tg_notify) > 0, expiry: Number(settings.expire_reminder) > 0,
-    billing: showBillingDraft.value || Number(settings.billing_notice_days) > 0,
+    billing: showBillingDraft.value || Number(settings.billing_notice_days) > 0 || Object.keys(settings.billing_notice_overrides || {}).length > 0,
     traffic: Number(settings.traffic_alert_threshold) > 0, resource: Boolean(settings.resource_alert_rules?.length)
   }
   return alertCategories.filter(category => enabled[category] ||
@@ -987,7 +1002,8 @@ function saveChannel(channel) {
 
 function saveAlertCategory(category) {
   if (category === 'billing') {
-    emit('save-notification-card', { kind:'billing-rule', value: props.settings.billing_notice_days })
+    emit('save-notification-card', { kind:'billing-rule', value: props.settings.billing_notice_days,
+      overrides: Object.fromEntries(billingOverrideRows.value) })
     return
   }
   const payload = { kind: 'category', category, ids: [...(props.settings.notificationDraft.routes[category] || [])] }
@@ -1244,6 +1260,26 @@ const resourceAlertServerOptions = computed(() => (
     .filter(server => server.id)
 ))
 
+const billingNodeNames = computed(() => new Map(resourceAlertServerOptions.value.map(node => [node.id, node.name])))
+const billingOverrideRows = computed(() => Object.entries(props.settings.billing_notice_overrides || {}))
+const availableBillingNodes = computed(() => resourceAlertServerOptions.value.filter(node =>
+  !Object.hasOwn(props.settings.billing_notice_overrides || {}, node.id)))
+function addBillingOverride(event) {
+  const id = event.target.value
+  event.target.value = ''
+  if (!availableBillingNodes.value.some(node => node.id === id)) return
+  setBillingDays(id, String(Number(props.settings.billing_notice_days) || 7))
+}
+function setBillingDays(id, raw) {
+  props.settings.billing_notice_overrides = {
+    ...props.settings.billing_notice_overrides,
+    [id]: raw === '' ? '' : Number(raw)
+  }
+}
+function removeBillingOverride(id) {
+  props.settings.billing_notice_overrides = Object.fromEntries(billingOverrideRows.value.filter(([nodeId]) => nodeId !== id))
+}
+
 const getResourceAlertRuleServerIds = (rule) => (
   Array.isArray(rule.servers)
     ? rule.servers.map(item => String(item || '').trim()).filter(Boolean)
@@ -1427,3 +1463,11 @@ onBeforeUnmount(() => {
 
 defineExpose({ validateCspField })
 </script>
+
+<style scoped>
+.billing-node-hint { margin: 0 0 10px; }
+.billing-node-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(52px, 84px) auto; align-items: center; gap: 8px; margin: 0 0 8px; }
+.billing-node-name { overflow-wrap: anywhere; }
+.billing-node-row input { min-width: 0; width: 100%; }
+.billing-node-add { margin-top: 4px; }
+</style>

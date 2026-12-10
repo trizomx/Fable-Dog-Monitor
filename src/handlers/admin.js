@@ -9,7 +9,7 @@ import { monitorAdminActions } from '../features/monitoring/handlers.js';
 import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, clearServersListCache } from '../utils/cache.js';
-import { isValidThemeOptions, isWssReportConfigured, isWssReportEnabled, normalizeBooleanSetting, normalizeDefaultLanguage, normalizeDisplayMode, normalizeExpireNotificationTime, normalizeExpireReminder, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, normalizeNotificationLanguage, normalizeNotificationTemplate, normalizeNotificationTimezone, normalizeNotificationWebhookBody, normalizeNotificationWebhookFormat, normalizeNotificationWebhookHeaders, normalizeNotificationWebhookMethod, normalizePreferredTheme, normalizeResourceAlertRules, normalizeResourceAlertRule, RESOURCE_ALERT_RULES_MAX, normalizeTgNotify, normalizeWssReportHours, saveSiteOptions, saveAppearanceOptions, saveThemeOptions, validateAppPassword, validateUserAgent, SITE_FIELDS, APPEARANCE_FIELDS, IMPORTABLE_SITE_FIELDS, IMPORTABLE_APPEARANCE_FIELDS, loadSiteSettings, loadAppearanceOptions } from '../utils/settings.js';
+import { isValidThemeOptions, isWssReportConfigured, isWssReportEnabled, normalizeBooleanSetting, normalizeBillingNoticeOverrides, normalizeDefaultLanguage, normalizeDisplayMode, normalizeExpireNotificationTime, normalizeExpireReminder, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, normalizeNotificationLanguage, normalizeNotificationTemplate, normalizeNotificationTimezone, normalizeNotificationWebhookBody, normalizeNotificationWebhookFormat, normalizeNotificationWebhookHeaders, normalizeNotificationWebhookMethod, normalizePreferredTheme, normalizeResourceAlertRules, normalizeResourceAlertRule, RESOURCE_ALERT_RULES_MAX, normalizeTgNotify, normalizeWssReportHours, saveSiteOptions, saveAppearanceOptions, saveThemeOptions, validateAppPassword, validateUserAgent, SITE_FIELDS, APPEARANCE_FIELDS, IMPORTABLE_SITE_FIELDS, IMPORTABLE_APPEARANCE_FIELDS, loadSiteSettings, loadAppearanceOptions } from '../utils/settings.js';
 import { mergeMetricsIntoServer } from '../utils/metrics.js';
 import { normalizePctOrNull } from '../utils/traffic.js';
 import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
@@ -819,7 +819,14 @@ async function handleSaveNotificationCard({ env, data }) {
     let revoked;
     if (kind === 'billing-rule') {
       if (!/^\d{1,3}$/.test(String(value ?? '')) || normalizeExpireReminder(value) !== String(Number(value))) invalid();
-      await saveSiteOptions(env.DB, {billing_notice_days:normalizeExpireReminder(value)});
+      const updates = {billing_notice_days:normalizeExpireReminder(value)};
+      if (data.overrides !== undefined) {
+        if (!data.overrides || typeof data.overrides !== 'object' || Array.isArray(data.overrides)) invalid();
+        const overrides = normalizeBillingNoticeOverrides(data.overrides);
+        if (Object.keys(overrides).length !== Object.keys(data.overrides).length) invalid();
+        updates.billing_notice_overrides = overrides;
+      }
+      await saveSiteOptions(env.DB, updates);
       try { await collectDateNotices(env.DB, await loadSiteSettings(env.DB)); } catch { /* scheduled retry */ }
       return createSuccessResponse({success:true,message:'saveSuccess'});
     }
