@@ -88,6 +88,18 @@ export function ensureTrafficResetColumns(db) {
   return trafficResetColumns.get(db);
 }
 
+const manualRenewalColumns = new WeakMap();
+export function ensureManualRenewalColumn(db) {
+  if (!manualRenewalColumns.has(db)) manualRenewalColumns.set(db, (async () => {
+    const {results} = await db.prepare('PRAGMA table_info(servers)').all();
+    if (!results.some(row => row.name === 'manual_renewal_record')) {
+      try { await db.prepare('ALTER TABLE servers ADD COLUMN manual_renewal_record TEXT').run(); }
+      catch(e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
+    }
+  })().catch(error => { manualRenewalColumns.delete(db); throw error; }));
+  return manualRenewalColumns.get(db);
+}
+
 export async function addServerColumns(db) {
   try {
     const { results: columns } = await db.prepare(`PRAGMA table_info(servers)`).all();

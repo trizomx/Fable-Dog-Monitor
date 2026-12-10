@@ -89,3 +89,18 @@ it("preserves the winning Cloudflare metric and distinguishes the three exact wa
 	expect(levels.map(([percent])=>cloudflareUsageSeverity(percent))).toEqual(levels.map(([,color])=>color));
 	expect(cloudflareUsageSeverity(undefined)).toBeUndefined();
 });
+
+it("accepts the expired-but-still-online notice only with an expiry date and a notice phase", () => {
+	const event = {id:"expired",name:"Test node",kind:"expiry_online",phase:"notice",started_at:1800000000000,read:false,expires_on:"2026-12-10"};
+	const read = (events:unknown[]) => readNoticeLedger({version:1,events,more:false})?.events;
+	expect(read([event])).toEqual([event]);
+	expect(read([{...event,expires_on:undefined},{...event,phase:"recovery"}])).toEqual([]);
+});
+
+it("reads renewal facts without passing through price, private metadata or invalid dates", () => {
+	const event = {id:"renew",name:"Test node",kind:"renewal_manual",phase:"notice",started_at:1800000000000,read:false,
+		renewal_from_date:"2026-12-10",renewal_to_date:"2027-01-10"};
+	const read = (events:unknown[]) => readNoticeLedger({version:1,events,more:false})?.events;
+	expect(read([{...event,price:5,manual_renewal_record:"private"}])).toEqual([event]);
+	expect(read([{...event,renewal_to_date:"unavailable"}])).toEqual([]);
+});

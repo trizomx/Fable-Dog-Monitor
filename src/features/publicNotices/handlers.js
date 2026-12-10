@@ -35,7 +35,7 @@ export const publicNoticeAdminActions = {
     if (request.headers.get('Content-Type')?.split(';',1)[0].trim().toLowerCase() !== 'application/json')
       return createBadRequestResponse('operationFailed');
     try {
-      const unread = await readVisibleNoticeEvent(env.DB, data.id);
+      const unread = await readVisibleNoticeEvent(env.DB, data.id, true);
       if (unread === null) return createBadRequestResponse('publicNoticeRefreshNeeded');
       return createSuccessResponse({success:true,unread}, {'Cache-Control':'private, no-store'});
     } catch {

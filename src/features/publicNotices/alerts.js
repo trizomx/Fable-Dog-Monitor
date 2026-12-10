@@ -15,12 +15,19 @@ const sqlView = `
         (CAST(s.traffic_limit AS REAL) > 0 AND COALESCE(s.traffic_alert_percent, json_extract(policy.value,'$.threshold'), 0) > 0))`;
 
 function schema(db) {
-  if (!schemas.has(db)) schemas.set(db, db.prepare(`CREATE TABLE IF NOT EXISTS fable_active_notices (
+  if (!schemas.has(db)) schemas.set(db, (async () => {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS fable_active_notices (
     scope TEXT NOT NULL, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
     id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))), started_at INTEGER NOT NULL,
-    is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
+    is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0, detail TEXT,
     PRIMARY KEY(scope, server_id)
-  )`).run().catch(e => { schemas.delete(db); throw e; }));
+  )`).run();
+    const {results} = await db.prepare('PRAGMA table_info(fable_active_notices)').all();
+    if (!results.some(row => row.name === 'detail')) {
+      try { await db.prepare('ALTER TABLE fable_active_notices ADD COLUMN detail TEXT').run(); }
+      catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
+    }
+  })().catch(e => { schemas.delete(db); throw e; }));
   return schemas.get(db);
 }
 
@@ -66,8 +73,8 @@ export async function applyAlertObservations(db, observations, now = Date.now())
       if (down.length) stmts.push(appendTransition(db, down, 'notice', now), appendTransition(db, down, 'recovery', now));
       if (down.length) stmts.push(db.prepare(`DELETE FROM fable_active_notices
         WHERE (scope,server_id) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`).bind(JSON.stringify(down)));
-      if (up.length) stmts.push(db.prepare(`INSERT INTO fable_active_notices(scope,server_id,started_at)
-        SELECT json_extract(j.value,'$[0]'), s.id, ? FROM json_each(?) j JOIN servers s ON s.id = json_extract(j.value,'$[1]')
+      if (up.length) stmts.push(db.prepare(`INSERT INTO fable_active_notices(scope,server_id,started_at,detail)
+        SELECT json_extract(j.value,'$[0]'), s.id, ?, json_extract(j.value,'$[3]') FROM json_each(?) j JOIN servers s ON s.id = json_extract(j.value,'$[1]')
         WHERE s.is_hidden = '0' AND trim(s.name) != '' AND json_extract(j.value,'$[0]') IN (
           SELECT permission.value FROM (SELECT value FROM settings WHERE key = 'site_options') options, json_each(options.value,'$.notification_delivery.publicAlerts') permission
         ) ON CONFLICT(scope,server_id) DO NOTHING`).bind(now,JSON.stringify(up)));

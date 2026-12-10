@@ -27,6 +27,8 @@
 		"cfUsageDay": "Fecha de uso (UTC): {{day}}",
 		"cfUsagePreviousQuery": "Última consulta",
 		"cfUsageChecked": "Última consulta: {{time}}",
+		"cfUsageResetLabel": "Reinicio de cuota",
+		"cfUsageResetAt": "Reinicio de cuota: {{time}}",
 		"cfUsageEmpty": "Aún no hay datos de uso",
 		"cfUsageUnavailable": "El uso de CF no está disponible temporalmente",
 		"cfUsage_d1Read": "Filas de D1 leídas",

@@ -10,7 +10,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: '资源负载恢复',
       trafficAlert: '月流量告警',
       expiring: '服务器到期提醒',
-      renewed: '服务器自动续费成功',
+      renewed: '面板已自动顺延服务器到期时间',
       test: '测试通知'
     },
     metrics: { netIn: '下行网速', netOut: '上行网速', netTotal: '总网速', tcpConn: 'TCP 连接数', udpConn: 'UDP 连接数' },
@@ -32,7 +32,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: '資源負載恢復',
       trafficAlert: '月流量告警',
       expiring: '伺服器到期提醒',
-      renewed: '伺服器自動續費成功',
+      renewed: '面板已自動順延伺服器到期時間',
       test: '測試通知'
     },
     metrics: { netIn: '下行網速', netOut: '上行網速', netTotal: '總網速', tcpConn: 'TCP 連線數', udpConn: 'UDP 連線數' },
@@ -54,7 +54,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: 'Resource Load Recovered',
       trafficAlert: 'Monthly Traffic Alert',
       expiring: 'Server Expiration Reminder',
-      renewed: 'Server Auto-Renewed',
+      renewed: 'Panel Extended Server Expiry',
       test: 'Test Notification'
     },
     metrics: { netIn: 'Download Speed', netOut: 'Upload Speed', netTotal: 'Total Speed', tcpConn: 'TCP Connections', udpConn: 'UDP Connections' },
@@ -76,7 +76,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: 'リソース負荷復旧',
       trafficAlert: '月間トラフィックアラート',
       expiring: 'サーバー有効期限リマインダー',
-      renewed: 'サーバー自動更新完了',
+      renewed: 'パネルでサーバーの有効期限を自動延長',
       test: 'テスト通知'
     },
     metrics: { netIn: '下り速度', netOut: '上り速度', netTotal: '合計速度', tcpConn: 'TCP 接続数', udpConn: 'UDP 接続数' },
@@ -98,7 +98,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: 'Beban Sumber Daya Pulih',
       trafficAlert: 'Peringatan Trafik Bulanan',
       expiring: 'Pengingat Kedaluwarsa Server',
-      renewed: 'Server Diperpanjang Otomatis',
+      renewed: 'Masa berlaku server diperpanjang oleh panel',
       test: 'Notifikasi Uji'
     },
     metrics: { netIn: 'Kecepatan Unduh', netOut: 'Kecepatan Unggah', netTotal: 'Kecepatan Total', tcpConn: 'Koneksi TCP', udpConn: 'Koneksi UDP' },
@@ -120,7 +120,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: 'Charge rétablie',
       trafficAlert: 'Alerte de trafic mensuel',
       expiring: 'Rappel d’expiration du serveur',
-      renewed: 'Serveur renouvelé automatiquement',
+      renewed: 'Expiration du serveur prolongée par le panneau',
       test: 'Notification de test'
     },
     metrics: { netIn: 'Débit descendant', netOut: 'Débit montant', netTotal: 'Débit total', tcpConn: 'Connexions TCP', udpConn: 'Connexions UDP' },
@@ -142,7 +142,7 @@ const NOTIFICATION_MESSAGES = {
       resourceRecovered: 'Carga de recursos normalizada',
       trafficAlert: 'Alerta de tráfico mensual',
       expiring: 'Recordatorio de vencimiento del servidor',
-      renewed: 'Servidor renovado automáticamente',
+      renewed: 'Vencimiento del servidor ampliado por el panel',
       test: 'Notificación de prueba'
     },
     metrics: { netIn: 'Velocidad de descarga', netOut: 'Velocidad de subida', netTotal: 'Velocidad total', tcpConn: 'Conexiones TCP', udpConn: 'Conexiones UDP' },

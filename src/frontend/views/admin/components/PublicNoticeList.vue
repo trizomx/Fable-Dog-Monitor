@@ -116,7 +116,7 @@ function eventLabel(item) {
     }
     return props.trans.cloudflareUsageAlert || 'Cloudflare usage alert'
   }
-  const labels = { offline:'offlineAlert', traffic:'trafficAlertThreshold', resource:'resourceAlert', expiry:'expireReminder', billing:'billingNoticeRule' }
+  const labels = { offline:'offlineAlert', traffic:'trafficAlertThreshold', resource:'resourceAlert', expiry:'expireReminder', expiry_online:'expiryOnlineNotice', renewal_manual:'manualRenewalSaved', renewal_auto:'autoRenewalNotice', renewal_undo:'manualRenewalUndone', billing:'billingNoticeRule' }
   const label = props.trans[labels[item.kind]] || (item.kind === 'billing' ? 'Bill reminder' : item.kind)
   return [label, item.metric?.toUpperCase(), item.phase === 'recovery' ? (props.trans.publicNoticeRecovered || 'Recovered') : ''].filter(Boolean).join(' / ')
 }

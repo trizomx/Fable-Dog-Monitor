@@ -240,6 +240,9 @@
         v-model:edit-form="editForm"
         :current-server-name="currentServerName"
         :settings="settings"
+        :manual-saving="manualRenewalSaving"
+        @record-renewal="recordManualRenewal"
+        @undo-renewal="undoManualRenewal"
         @save="saveEdit"
         @close="closeEditModal"
         @toggle-auto-update="handleAutoUpdateToggle"
@@ -2146,6 +2149,7 @@ const createEditFormFromServer = (server) => ({
     ...trafficRecurrenceFormFields(server),
     ...renewalFormFields(server),
     id: server.id,
+    manual_renewal: server.manual_renewal || null,
     name: server.name || '',
     server_group: server.server_group || '',
     region: server.region_override ?? (server.region || ''),
@@ -2313,7 +2317,45 @@ const buildEditPayloadFromForm = (form, {updateAutoRenewal = false} = {}) => {
   }
 }
 
+const manualRenewalSaving = ref(false)
+async function runManualRenewal(action, extra) {
+  if (manualRenewalSaving.value) return
+  const form=editForm.value
+  const id=form.id, site=selectedApiIndex.value
+  manualRenewalSaving.value=true
+  try {
+    const result=await adminApiForSite({action,id,...extra})
+    if (result.error) {
+      notifyError(getMessage(result.error) || result.error || trans.value.operationFailed)
+      return
+    }
+    if (selectedApiIndex.value!==site) return
+    const saved=result.data?.server
+    if (saved && showEditModal.value && editForm.value.id===id) {
+      const wall=expiryWallTime(saved.expire_at_ms,saved.expire_timezone)
+      // Only replace the expiry/renewal portion. Do not consume unrelated drafts.
+      Object.assign(editForm.value,renewalFormFields(saved),{
+        expire_date:saved.expire_date || '', expire_time:wall.slice(11) || '00:00:00',
+        expire_mode:wall ? 'precise' : 'date', expire_timezone:saved.expire_timezone || currentExpiryZone(),
+        expire_disambiguation:expiryWallDisambiguation(saved.expire_at_ms,saved.expire_timezone),
+        manual_renewal:saved.manual_renewal || null
+      })
+    }
+    notifySuccess(getMessage(result.data?.message) || trans.value.manualRenewalSaved)
+    loadServers({refresh:true})
+  } catch (error) {
+    notifyError(error.message)
+  } finally {
+    manualRenewalSaving.value=false
+  }
+}
+const recordManualRenewal = (payload) => runManualRenewal('record_manual_renewal',{
+  ...payload,expected_expiry:{...editForm.value.original_expiry,renewal_schedule:editForm.value.renewal_original}
+})
+const undoManualRenewal = (renewalId) => runManualRenewal('undo_manual_renewal',{renewal_id:renewalId})
+
 const saveEdit = async () => {
+  if (manualRenewalSaving.value) return
   const pingNodeValidation = getPingNodeValidation(editForm.value)
   if (!pingNodeValidation.valid) {
     notifyWarning(buildPingNodeError(pingNodeValidation.field))

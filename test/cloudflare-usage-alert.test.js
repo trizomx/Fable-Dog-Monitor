@@ -6,7 +6,7 @@ import { canViewCloudflareUsage, checkCloudflareUsage, readCloudflareUsage } fro
 import { listNoticeEvents, readVisibleNoticeEvent } from '../src/features/publicNotices/events.js';
 import { loadSiteSettings, saveSiteOptions } from '../src/utils/settings.js';
 import { generateToken } from '../src/middleware/auth.js';
-import { CLOUDFLARE_USAGE_FREE_LIMITS, formatCloudflareQueryTime, normalizeCloudflareUsageRule, parseCloudflareUsageDisplayTimezone } from '../src/shared/cloudflare-usage.js';
+import { CLOUDFLARE_USAGE_FREE_LIMITS, formatCloudflareQueryTime, newCloudflareUsageRule, normalizeCloudflareUsageRule, parseCloudflareUsageDisplayTimezone } from '../src/shared/cloudflare-usage.js';
 
 const today = new Date().toISOString().slice(0, 10);
 const now = Date.parse(today + 'T09:00:00Z');
@@ -26,6 +26,12 @@ const request = (path, init) => new Request('https://monitor.example'+path,init)
 
 test('Cloudflare rule validation accepts explicit limits, rejects malformed metrics, and guests are opt-in', () => {
   assert.equal(normalizeCloudflareUsageRule(configured).percent,80);
+  const freshRule = newCloudflareUsageRule();
+  assert.equal(normalizeCloudflareUsageRule(freshRule).publicNotice,true);
+  assert.equal(normalizeCloudflareUsageRule({...freshRule,publicNotice:false}).publicNotice,false);
+  freshRule.limits.d1Read = 5;
+  assert.equal(newCloudflareUsageRule().limits.d1Read,5_000_000);
+
   assert.equal(normalizeCloudflareUsageRule({...configured,metrics:['not-real']}),null);
   assert.equal(normalizeCloudflareUsageRule({...configured,limits:{d1Read:0}}),null);
   assert.equal(canViewCloudflareUsage(authSettings,false),false);
@@ -122,6 +128,7 @@ test('scheduled usage claims one poll per slot, groups threshold alerts, and saf
   assert.equal(updated.length,1);
   assert.equal(updated[0].usage_percent,98);
   assert.equal(updated[0].metric,'d1Read');
+  assert.equal(updated[0].alert_threshold,80);
   assert.equal(updated[0].started_at,now+900000,'the time reflects the query that supplied the summary');
   assert.equal(updated[0].read,true,'updated percentage does not re-mark an announcement unread');
   assert.equal(sent.length,1);

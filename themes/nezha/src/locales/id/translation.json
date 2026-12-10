@@ -27,6 +27,8 @@
 		"cfUsageDay": "Tanggal penggunaan (UTC): {{day}}",
 		"cfUsagePreviousQuery": "Terakhir dikueri",
 		"cfUsageChecked": "Terakhir dikueri: {{time}}",
+		"cfUsageResetLabel": "Waktu reset kuota",
+		"cfUsageResetAt": "Waktu reset kuota: {{time}}",
 		"cfUsageEmpty": "Belum ada data penggunaan",
 		"cfUsageUnavailable": "Penggunaan CF sementara tidak tersedia",
 		"cfUsage_d1Read": "Baris D1 dibaca",

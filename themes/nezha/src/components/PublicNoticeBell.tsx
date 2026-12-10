@@ -1,13 +1,14 @@
 import { formatCloudflareQueryTime } from "@/lib/cloudflare-usage";
-import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, ChevronLeft, ChevronRight, CircleCheck, ReceiptText, Pin } from "lucide-react";
+import { Bell, Link, Unlink, CalendarClock, CalendarDays, CalendarCheck, Undo2, ChartNoAxesColumn, ChevronLeft, ChevronRight, CircleCheck, ReceiptText, Pin } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { formatExpiryInstant } from "@/lib/expiry";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
-import { cloudflareUsageSeverity, formatNoticeBilling, isCloudflareNoticeMetric, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
+import { cloudflareUsageSeverity, formatNoticeBilling, isCloudflareNoticeMetric, isRenewalNoticeKind, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
 import { safeLocalStorage } from "@/lib/storage";
 import { CloudflareUsagePane, useCloudflareUsageSnapshot } from "./CloudflareUsagePane";
+import { StructuredNoticeDetails } from "./StructuredNoticeDetails";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
@@ -130,7 +131,8 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 		if (!usageScope) setUsagePane(false);
 	}, [usageScope]);
 	const showingUsage = Boolean(usageScope && (usageOnly || usagePane));
-	const selected = signedIn && !showingUsage ? shown.find(item => item.id === expanded && item.started_at !== undefined) : undefined;
+	const selected = !showingUsage ? shown.find(item => item.id === expanded && item.started_at !== undefined &&
+		(signedIn || Boolean(usageScope) && item.kind === "cloudflare")) : undefined;
 	const showingId = showingUsage ? "cloudflare-usage-pane" : selected?.id;
 	const hasBack = Boolean(selected || (showingUsage && !usageOnly));
 	useEffect(() => {
@@ -186,8 +188,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 
 	function toggleDetails(item: NoticeRow) {
 		returnTo.current = item.id;
-		if (usageScope && item.kind === "cloudflare") setUsagePane(true);
-		else setExpanded(item.id);
+		setExpanded(item.id);
 		void markRead(item);
 	}
 	const usageTitle = t("publicNotice.cfUsageTitle");
@@ -195,17 +196,18 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 	const locale = i18n.resolvedLanguage ?? "en";
 	const timeFormat = new Intl.DateTimeFormat(locale, {year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
 	const percentFormat = new Intl.NumberFormat(locale, {maximumFractionDigits:1});
-	const detailTimeFormat = new Intl.DateTimeFormat(locale, {year:"numeric", month:"long", day:"numeric",
-		hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23", timeZoneName:"shortOffset"});
+
 	function describe(item: NoticeRow) {
 		const recovered = item.phase === "recovery";
-		const Icon = recovered ? CircleCheck : item.kind === "billing" ? ReceiptText :
-			item.kind === "expiry" ? CalendarDays : item.kind === "offline" ? ArrowRightFromLine : ChartNoAxesColumn;
+		const Icon = item.kind === "offline" ? (recovered ? Link : Unlink) : recovered ? CircleCheck : item.kind === "billing" ? ReceiptText :
+			item.kind === "expiry" ? CalendarDays : item.kind === "expiry_online" ? CalendarClock :
+			item.kind === "renewal_undo" ? Undo2 : isRenewalNoticeKind(item.kind) ? CalendarCheck : ChartNoAxesColumn;
 		const usageSeverity = item.kind === "cloudflare" ? cloudflareUsageSeverity(item.usage_percent) : undefined;
-		const dotColor = usageSeverity ? cloudflareDots[usageSeverity] : recovered ? "bg-emerald-500" :
-			item.kind === "billing" ? "bg-blue-500" : "bg-red-500";
+		const dotColor = usageSeverity ? cloudflareDots[usageSeverity] :
+			recovered || item.kind === "renewal_manual" || item.kind === "renewal_auto" ? "bg-emerald-500" :
+			item.kind === "renewal_undo" || item.kind === "billing" ? "bg-blue-500" : "bg-red-500";
 		const key = recovered ? `publicNotice.recovery_${item.kind}` : `publicNotice.${item.kind}`;
-		const billing = item.expires_on ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
+		const billing = item.expires_on && item.kind !== "expiry_online" ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
 		const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
 		const expiryLabel = formatExpiryInstant(item.expire_at_ms, item.expire_timezone, locale) || item.expires_on;
 		let summary: string;
@@ -242,30 +244,16 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 					<button type="button" ref={backButton} aria-label={t("publicNotice.backToList")} title={t("publicNotice.backToList")}
 						aria-hidden={!hasBack || undefined} tabIndex={hasBack ? 0 : -1} disabled={!hasBack}
 						className={`absolute start-3 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-[opacity,translate] duration-200 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none ${hasBack ? "opacity-100" : "pointer-events-none -translate-x-1 opacity-0"}`}
-						onClick={() => { setExpanded(null); setUsagePane(false); }}>
+						onClick={() => { if (showingUsage) setUsagePane(false); else setExpanded(null); }}>
 						<ChevronLeft aria-hidden="true" className="size-4" />
 					</button>
 					<h2 data-notice-heading="" className={`text-sm font-semibold transition-[margin-inline-start] duration-200 ease-out motion-reduce:transition-none ${hasBack ? "ms-7" : "ms-0"}`}>{showingUsage ? usageTitle : title}</h2>
 				</div>
 				<NoticePaneBody open={open} pane={showingId}>
 				{showingUsage ? (open && usageScope ? <CloudflareUsagePane scope={usageScope} zone={usageZone} /> : null) : selected && details && exactTime ? (
-					<section data-notice-time-details="" aria-label={selected.name} className="max-h-[min(55vh,24rem)] overflow-y-auto px-4 py-4">
-						<div className="flex items-start gap-2.5">
-							<span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${details.dotColor}`} />
-							<h3 className="min-w-0 break-words text-sm leading-5 font-semibold">{selected.name}</h3>
-						</div>
-						<div className="mt-3 flex items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
-							<details.Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
-							<span className={`min-w-0 [overflow-wrap:anywhere] ${details.summaryColor}`}>{details.summary}
-								{details.amount && <span className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {details.amount}</span>}
-							</span>
-						</div>
-						<dl className="mt-4 border-t border-border/70 pt-3 text-xs">
-							<dt className="text-muted-foreground">{t(selected.kind === "cloudflare" ? "publicNotice.cfUsagePreviousQuery" : "publicNotice.eventTime")}</dt>
-							<dd className="mt-1 break-words tabular-nums"><time dateTime={exactTime.toISOString()}>{selected.kind === "cloudflare" ? formatCloudflareQueryTime(exactTime, locale, {exact:true,zone:usageZone,showOffset:true}) : detailTimeFormat.format(exactTime)}</time></dd>
-						</dl>
-						{readError === selected.id && <button type="button" className="mt-3 text-xs text-muted-foreground underline" onClick={() => void markRead(selected)}>{t("publicNotice.readRetry")}</button>}
-					</section>
+					<StructuredNoticeDetails item={selected} at={exactTime} Icon={details.Icon} dotColor={details.dotColor} usageZone={usageZone}
+						openUsage={selected.kind === "cloudflare" && usageScope ? () => setUsagePane(true) : undefined}
+						readRetry={readError === selected.id ? () => void markRead(selected) : undefined} />
 				) : <>
 					{shown.length === 0 ? <p className="p-4 text-sm text-muted-foreground">{t("publicNotice.empty")}</p> : (
 					<ul className="max-h-[min(55vh,24rem)] divide-y overflow-y-auto">
@@ -279,7 +267,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 								: undefined;
 							const opensUsage = Boolean(usageScope && item.kind === "cloudflare");
 							const clickable = timestamp && (signedIn || opensUsage);
-							const detailLabel = opensUsage ? t("publicNotice.cfUsageOpenAlert") : t("publicNotice.showTimeDetails", {name:item.name});
+							const detailLabel = item.kind === "cloudflare" ? t("publicNotice.cfAlertTitle") : t("publicNotice.showTimeDetails", {name:item.name});
 							return <li key={item.id} className={`relative grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
 								{clickable && (
 									<button type="button" aria-label={`${detailLabel}, ${usageTimeLabel ?? timeText}`} title={usageTimeLabel} data-notice-row-trigger=""

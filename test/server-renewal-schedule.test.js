@@ -103,10 +103,21 @@ test('D1 keeps legacy behavior and advances opted-in nodes once at due time, inc
   const pause=()=>edit(1,{...exact,expire_date:first.expire_date,expire_at_local:nextWall,
     auto_renewal:'0',renewal_schedule:{...ruleInput,enabled:false},expected_expiry:first});
   let racedPause=false;
-  const racingDB={prepare:DB.prepare.bind(DB),batch:async batch=>{
-    const result=await pause();
-    assert.equal(result.status,200,await result.clone().text());
-    racedPause=true;
+  const sqlByStatement=new WeakMap();
+  const racingDB={prepare(sql) {
+    const prepared=DB.prepare(sql);
+    if (!/^UPDATE servers SET expire_date/i.test(sql)) return prepared;
+    return {bind(...params) {
+      const bound=prepared.bind(...params);
+      sqlByStatement.set(bound,sql);
+      return bound;
+    }};
+  },batch:async batch=>{
+    if (batch.some(statement=>/^UPDATE servers SET expire_date/i.test(sqlByStatement.get(statement) || ''))) {
+      const result=await pause();
+      assert.equal(result.status,200,await result.clone().text());
+      racedPause=true;
+    }
     return DB.batch(batch);
   }};
   await advanceDueRenewals(racingDB,first.expire_at_ms);

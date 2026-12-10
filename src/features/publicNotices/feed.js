@@ -28,7 +28,7 @@ export async function publicNoticeFeature(db, settings, mayView, isAdministrator
     const legacy = { fable_public_notices: { version: 1, items, ...(alerts.length ? {alerts} : {}) } };
     try {
       await seedNoticeEvents(db, settings);
-      const ledger = await listNoticeEvents(db, 'public', eventPage);
+      const ledger = await listNoticeEvents(db, isAdministrator ? 'signed-in' : 'public', eventPage);
       if (guestDot) {
         const events = ledger.events.map(({read, ...event}) => event);
         return {...legacy, fable_notice_events: {version:1, mode:'guest-dot', events, more:ledger.more}};

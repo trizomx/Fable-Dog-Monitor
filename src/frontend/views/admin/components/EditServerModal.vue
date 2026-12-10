@@ -57,8 +57,11 @@
         </div>
 
         <div class="form-group flex-1">
-          <label class="form-label">{{ trans.expirationDate }}</label>
-          <input type="date" name="edit_expire_date" autocomplete="off" v-model="editForm.expire_date" class="form-input" @change="markExpiryEdited" @click="openDatePicker">
+          <div class="manual-renewal-heading">
+            <label class="form-label" for="edit-expire-date">{{ trans.expirationDate }}</label>
+            <ManualRenewalBadge :record="editForm.manual_renewal" :trans="trans" />
+          </div>
+          <input type="date" id="edit-expire-date" name="edit_expire_date" autocomplete="off" v-model="editForm.expire_date" class="form-input" @change="markExpiryEdited" @click="openDatePicker">
         </div>
       </div>
 
@@ -80,6 +83,53 @@
           </select>
         </label>
       </div>
+
+      <div v-if="!manualPanel" class="manual-renewal-actions manual-renewal-start">
+        <button type="button" name="manual_renewal_open" class="btn" :disabled="manualSaving" @click="openManualRenewal">{{ trans.manualRenewalAction }}</button>
+      </div>
+      <section v-if="manualPanel || editForm.manual_renewal" class="manual-renewal-box" aria-labelledby="manual-renewal-title">
+        <div class="manual-renewal-heading">
+          <strong id="manual-renewal-title">{{ trans.manualRenewalRecord }}</strong>
+          <button v-if="editForm.manual_renewal?.can_undo && manualPanel !== 'undo'" type="button" name="manual_renewal_undo" class="btn" :disabled="manualSaving" @click="manualPanel = 'undo'">{{ trans.manualRenewalUndo }}</button>
+        </div>
+        <template v-if="manualPanel === 'record'">
+          <p class="text-muted text-sm">{{ trans.manualRenewalHint }}</p>
+          <div class="form-row mobile-two-row">
+            <label class="form-group flex-1">
+              <span class="form-label">{{ trans.manualRenewalNewExpiry }}</span>
+              <input name="manual_renewal_date" type="date" v-model="manualDraft.date" class="form-input" @change="manualDraft.choice = ''" @click="openDatePicker">
+            </label>
+            <label class="form-group flex-1">
+              <span class="form-label">{{ trans.expireClockTime }}</span>
+              <input name="manual_renewal_time" type="time" step="1" v-model="manualDraft.clock" class="form-input" @input="manualDraft.choice = ''">
+            </label>
+            <div class="form-group flex-1">
+              <label for="manual-renewal-zone" class="form-label">{{ trans.expireProviderZone }}</label>
+              <NotificationTimezoneInput id="manual-renewal-zone" :model-value="manualDraft.zone" :zones="expiryZones" :label="trans.expireProviderZone" @update:model-value="manualDraft.zone = $event.trim(); manualDraft.choice = ''" />
+            </div>
+            <label v-if="ambiguousManualRenewal" class="form-group flex-1">
+              <span class="form-label">{{ trans.expireRepeatedTime }}</span>
+              <select v-model="manualDraft.choice" class="form-select">
+                <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
+                <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
+                <option value="later">{{ trans.expireLaterOccurrence }}</option>
+              </select>
+            </label>
+          </div>
+          <div class="manual-renewal-actions">
+            <button type="button" class="btn" :disabled="manualSaving" @click="manualPanel = ''">{{ trans.cancel }}</button>
+            <button type="button" name="manual_renewal_save" class="btn btn-primary" :disabled="manualSaving || !manualDraftValid" @click="emitManualRenewal">{{ trans.manualRenewalSave }}</button>
+          </div>
+        </template>
+        <template v-else-if="manualPanel === 'undo'">
+          <p class="text-muted text-sm">{{ trans.manualRenewalUndoHint }}</p>
+          <div class="manual-renewal-actions">
+            <button type="button" class="btn" :disabled="manualSaving" @click="manualPanel = ''">{{ trans.cancel }}</button>
+            <button type="button" name="manual_renewal_confirm_undo" class="btn btn-primary" :disabled="manualSaving || !editForm.manual_renewal?.can_undo" @click="$emit('undo-renewal', editForm.manual_renewal.id)">{{ trans.manualRenewalUndo }}</button>
+          </div>
+        </template>
+        <p v-else class="text-muted text-sm">{{ editForm.manual_renewal?.can_undo ? trans.manualRenewalSaved : trans.manualRenewalConflict }}</p>
+      </section>
 
       <div class="form-row mobile-two-row">
         <label class="form-group flex-1 renewal-rule-field">
@@ -294,7 +344,8 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import ManualRenewalBadge from './ManualRenewalBadge.vue'
 import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
 import SuggestionInput from './SuggestionInput.vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
@@ -304,6 +355,29 @@ import { makeRenewalSchedule, nextRenewal, parseRenewalSchedule } from '../../..
 import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePrice } from '../../../utils/server.js'
 
 const editForm = defineModel('editForm', { type: Object, required: true })
+const manualPanel = ref('')
+const manualDraft = ref({date:'',clock:'00:00:00',zone:'UTC',choice:''})
+const manualWall = computed(() => `${manualDraft.value.date}T${manualDraft.value.clock}`)
+const manualDraftValid = computed(() => !!parseExpiryWallTime(manualWall.value,manualDraft.value.zone,manualDraft.value.choice))
+const ambiguousManualRenewal = computed(() => {
+  const a=parseExpiryWallTime(manualWall.value,manualDraft.value.zone,'earlier')
+  const b=parseExpiryWallTime(manualWall.value,manualDraft.value.zone,'later')
+  return !!a && !!b && a.expire_at_ms!==b.expire_at_ms
+})
+watch(() => editForm.value.original_expiry, () => { manualPanel.value = '' })
+function openManualRenewal() {
+  if (manualPanel.value === 'record') { manualPanel.value = ''; return }
+  const f = editForm.value
+  const old=f.original_expiry || {}
+  const wall=expiryWallTime(old.expire_at_ms,old.expire_timezone)
+  manualDraft.value={date:'',clock:wall.slice(11) || '00:00:00',zone:old.expire_timezone || f.expire_timezone || 'UTC',choice:''}
+  manualPanel.value='record'
+}
+function emitManualRenewal() {
+  if (manualDraftValid.value) emit('record-renewal', {
+    expire_at_local:manualWall.value,expire_timezone:manualDraft.value.zone,expire_disambiguation:manualDraft.value.choice
+  })
+}
 const expiryZones = [...new Set(['UTC','Asia/Shanghai','Asia/Taipei','Asia/Tokyo','America/Los_Angeles',...(Intl.supportedValuesOf?.('timeZone') || [])])]
 const usingTrafficRecurrence = computed(() => ['once','days','months'].includes(editForm.value.traffic_recurrence_mode))
 const unmodifiedTrafficRecurrence = computed(() => {
@@ -337,7 +411,8 @@ const props = defineProps({
   trans: { type: Object, required: true },
   show: { type: Boolean, default: false },
   currentServerName: { type: String, default: '' },
-  settings: { type: Object, required: true }
+  settings: { type: Object, required: true },
+  manualSaving: {type:Boolean,default:false}
 })
 
 const billingCycleOptions = BILLING_CYCLES
@@ -452,7 +527,7 @@ watch(
   { immediate: true }
 )
 
-const emit = defineEmits(['save', 'close', 'toggle-auto-update'])
+const emit = defineEmits(['save', 'close', 'toggle-auto-update', 'record-renewal', 'undo-renewal'])
 
 const handleAutoUpdateChange = (event) => {
   const nextValue = event.target.checked
@@ -488,4 +563,15 @@ const handleAutoUpdateChange = (event) => {
   margin: 0;
   overflow-wrap: anywhere;
 }
+</style>
+
+<style scoped>
+.manual-renewal-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-height: 1.75rem; }
+.manual-renewal-heading .form-label { margin: 0; }
+.manual-renewal-heading .btn { margin-inline-start: auto; padding: .2rem .55rem; font-size: .75rem; min-height: auto; }
+.manual-renewal-box { display: grid; gap: .55rem; padding: .7rem .8rem; margin-block: .5rem; border: 1px solid var(--border-color,currentColor); border-radius: .75rem; }
+.manual-renewal-box p { margin: 0; }
+.manual-renewal-actions { display: flex; justify-content: flex-end; gap: .5rem; }
+.manual-renewal-start { margin-block: .3rem .65rem; }
+.manual-renewal-start .btn { padding: .2rem .65rem; font-size: .75rem; }
 </style>

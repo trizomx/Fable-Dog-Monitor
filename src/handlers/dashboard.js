@@ -67,6 +67,7 @@ function withoutPrivateServerFields(server, showExpiry) {
   delete item.traffic_expiry_revision;
   delete item.traffic_expiry_zone;
   delete item.traffic_expiry_due_ms;
+  delete item.manual_renewal_record;
   if (showExpiry && server.traffic_reset_recurrence === 'expiry' && !item.traffic_expiry_state) {
     item.traffic_expiry_state = expiryTrafficBoundary(server) ? 'following' : 'waiting';
   }

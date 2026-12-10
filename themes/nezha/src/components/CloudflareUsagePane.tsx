@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { fetchCachedCloudflareUsage, monitorOrigin } from "@/lib/monitor-api";
-import { formatCloudflareQueryTime } from "@/lib/cloudflare-usage";
+import { cloudflareUsageResetAt, formatCloudflareQueryTime } from "@/lib/cloudflare-usage";
 import { cloudflareUsageSeverity } from "@/lib/public-notices";
 import { Button } from "./ui/button";
 
@@ -34,12 +34,14 @@ export function CloudflareUsagePane({scope, zone}: {scope: string; zone?: string
 	if (!usage) return <p className="p-4 text-sm text-muted-foreground">{t("publicNotice.cfUsageEmpty")}</p>;
 	const locale = i18n.resolvedLanguage ?? "en";
 	const formattedTime = formatCloudflareQueryTime(usage.observedAt, locale, {zone,showOffset:true});
+	const resetAt = cloudflareUsageResetAt(usage.utcDay);
 	const amount = new Intl.NumberFormat(locale, {maximumFractionDigits:2});
 	const percent = new Intl.NumberFormat(locale, {style:"percent", maximumFractionDigits:1});
 	return <section data-cloudflare-usage="" aria-label={t("publicNotice.cfUsageTitle")} className="max-h-[min(55vh,24rem)] space-y-3 overflow-y-auto px-4 py-3">
 		<div className="space-y-0.5 text-xs text-muted-foreground">
 			<p>{t("publicNotice.cfUsageDay", {day:usage.utcDay})}</p>
 			<p>{t("publicNotice.cfUsageChecked", {time:formattedTime})}</p>
+			{resetAt !== null && <p>{t("publicNotice.cfUsageResetAt", {time:formatCloudflareQueryTime(resetAt, locale, {zone,showOffset:true})})}</p>}
 		</div>
 		<dl className="space-y-3">
 			{usage.rows.map(({metric, used, limit, estimated}) => {

@@ -15,13 +15,17 @@ export function ensureEventLog(db) {
       phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, metric TEXT, expires_on TEXT,
       is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
       is_pinned INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
-      price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT, usage_percent REAL
+      price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT, usage_percent REAL, detail TEXT,
+      renewal_from_date TEXT, renewal_from_ms INTEGER, renewal_from_timezone TEXT,
+      renewal_to_date TEXT, renewal_to_ms INTEGER, renewal_to_timezone TEXT
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_fable_notice_events_order ON fable_notice_events(is_deleted,is_pinned DESC,occurred_at DESC,id DESC)')
   ]).then(async () => {
     const {results} = await db.prepare('PRAGMA table_info(fable_notice_events)').all();
     const fields = new Set(results.map(row => row.name));
-    for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['usage_percent','REAL']]) {
+    for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['usage_percent','REAL'],['detail','TEXT'],
+        ['renewal_from_date','TEXT'],['renewal_from_ms','INTEGER'],['renewal_from_timezone','TEXT'],
+        ['renewal_to_date','TEXT'],['renewal_to_ms','INTEGER'],['renewal_to_timezone','TEXT']]) {
       if (fields.has(name)) continue;
       try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
       catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
@@ -34,21 +38,26 @@ export function ensureEventLog(db) {
 export function appendTransition(db, observations, phase, now) {
   const match = observations === null ? '' : `AND (a.scope,a.server_id) IN (
     SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`;
+  const recovery = phase === 'recovery';
+  const observation = recovery ? `LEFT JOIN json_each(?) o
+    ON json_extract(o.value,'$[0]') = a.scope AND json_extract(o.value,'$[1]') = a.server_id` : '';
+  const detail = recovery ? `CASE WHEN p.key = 'offline' THEN a.detail ELSE json_extract(o.value,'$[3]') END` : 'a.detail';
   return db.prepare(`INSERT INTO fable_notice_events
-    (id,server_id,kind,phase,occurred_at,metric,is_read,is_hidden)
+    (id,server_id,kind,phase,occurred_at,metric,is_read,is_hidden,detail)
     SELECT (CASE WHEN ? = 'recovery' THEN 'recovery:' ELSE 'alert:' END) || a.id, s.id,
       CASE WHEN p.key LIKE 'resource:%' THEN 'resource' ELSE p.key END,
       ?, CASE WHEN ? = 'recovery' THEN ? ELSE a.started_at END, json_extract(rule.value,'$.metric'),
       CASE WHEN ? = 'recovery' THEN 0 ELSE a.is_read END,
-      CASE WHEN ? = 'recovery' THEN 0 ELSE a.is_hidden END
+      CASE WHEN ? = 'recovery' THEN 0 ELSE a.is_hidden END, ${detail}
     FROM fable_active_notices a
     JOIN servers s ON s.id = a.server_id
     JOIN settings st ON st.key = 'site_options'
     JOIN json_each(st.value,'$.notification_delivery.publicAlerts') p ON p.value = a.scope
     LEFT JOIN json_each(st.value,'$.resource_alert_rules') rule ON p.key = ('resource:' || json_extract(rule.value,'$.id'))
+    ${observation}
     WHERE s.is_hidden = '0' AND length(trim(s.name)) > 0
       ${match}
-    ON CONFLICT(id) DO NOTHING`).bind(phase,phase,phase,now,phase,phase,...(observations === null ? [] : [JSON.stringify(observations)]));
+    ON CONFLICT(id) DO NOTHING`).bind(phase,phase,phase,now,phase,phase,...(recovery ? [JSON.stringify(observations || [])] : []),...(observations === null ? [] : [JSON.stringify(observations)]));
 }
 
 function serial(now, zone) {
@@ -168,26 +177,54 @@ function billingView(row) {
   return {...(price === undefined ? {} : {price}), ...(currency ? {currency} : {}), ...(cycle ? {billing_cycle:cycle} : {})};
 }
 
-const VISIBLE_EVENT = `e.is_hidden = 0 AND (
+const ALERT_METRICS = ['cpu','ram','disk','tcpConn','udpConn','netIn','netOut'];
+function detailView(row) {
+  let d;
+  try { d = JSON.parse(row.detail); } catch { return {}; }
+  if (!d || typeof d !== 'object') return {};
+  if (row.kind === 'cloudflare' && Number.isInteger(d.threshold) && d.threshold >= 1 && d.threshold <= 100) return {alert_threshold:d.threshold};
+  if (row.kind === 'offline' && Number.isSafeInteger(d.offline_at) && d.offline_at > 0 && d.offline_at <= row.occurred_at) {
+    return {offline_at:d.offline_at};
+  }
+  if (row.kind === 'traffic' && Number.isFinite(d.value) && d.value >= 0 && Number.isFinite(d.threshold) && d.threshold > 0) {
+    return {alert_value:d.value, alert_threshold:d.threshold};
+  }
+  if (row.kind === 'resource' && Array.isArray(d.metrics)) {
+    const alert_metrics = d.metrics.filter(m => m && ALERT_METRICS.includes(m.metric) &&
+      Number.isFinite(m.value) && m.value >= 0 && Number.isFinite(m.threshold) && m.threshold > 0)
+      .slice(0, ALERT_METRICS.length).map(({metric,value,threshold})=>({metric,value,threshold}));
+    return alert_metrics.length ? {alert_metrics} : {};
+  }
+  return {};
+}
+
+const renewalKind = `e.kind IN ('renewal_manual','renewal_auto','renewal_undo')`;
+const visibleEvent = (administrator = false) => `e.is_hidden = 0 AND (
+      (${renewalKind} AND ${administrator ? '1' : '0'}) OR
       (e.kind = 'cloudflare' AND json_extract(st.value,'$.cloudflare_usage_rule.publicNotice') = 1) OR
-      (e.kind != 'cloudflare' AND s.is_hidden = '0' AND trim(s.name) != ''))
+      (e.kind != 'cloudflare' AND NOT (${renewalKind}) AND s.is_hidden = '0' AND trim(s.name) != ''))
       AND json_extract(st.value,'$.public_notice_enabled') = 'true'
-      AND (e.expires_on IS NULL OR COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true')`;
+      AND (e.expires_on IS NULL OR COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true')
+      AND (e.kind != 'expiry_online' OR COALESCE(json_extract(st.value,'$.notification_delivery.publicAlerts.expiry'),'') != '')`;
 const LIVE_EVENTS = `FROM fable_notice_events e LEFT JOIN servers s ON s.id = e.server_id
     LEFT JOIN settings st ON st.key = 'site_options' WHERE e.is_deleted = 0`;
 
 export async function listNoticeEvents(db, view, page = 0) {
   await ensureEventLog(db);
   const admin = view === 'management';
+  const visible = visibleEvent(view === 'signed-in');
   const {results} = await db.prepare(`SELECT e.*, CASE WHEN e.kind = 'cloudflare' THEN 'Cloudflare' ELSE COALESCE(s.name,e.server_id) END AS name,
       COALESCE(json_extract(st.value,'$.show_price'),'true') = 'true' AS show_price
-    ${LIVE_EVENTS} ${admin ? '' : 'AND ' + VISIBLE_EVENT}
+    ${LIVE_EVENTS} ${admin ? '' : 'AND ' + visible}
     ORDER BY e.is_pinned DESC, e.occurred_at DESC, CASE WHEN e.phase = 'recovery' THEN 0 ELSE 1 END, e.id DESC
     LIMIT ? OFFSET ?`).bind(LIMIT+1,page*LIMIT).all();
-  const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${VISIBLE_EVENT}`).first('n') : undefined;
+  const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${visible}`).first('n') : undefined;
   return {unread, events:results.slice(0,LIMIT).map(r => ({
     id:r.id, name:r.name, kind:r.kind, phase:r.phase, started_at:r.occurred_at, read:!!r.is_read, pinned:!!r.is_pinned,
+    ...detailView(r),
     ...(r.kind === 'cloudflare' && Number.isFinite(r.usage_percent) ? {usage_percent:r.usage_percent} : {}),
+    ...(r.kind.startsWith('renewal_') ? Object.fromEntries(['renewal_from_date','renewal_from_ms','renewal_from_timezone',
+      'renewal_to_date','renewal_to_ms','renewal_to_timezone'].filter(k=>r[k] != null).map(k=>[k,r[k]])) : {}),
     ...(r.metric ? {metric:r.metric} : {}), ...(r.expires_on ? {expires_on:r.expires_on,...billingView(r),
       ...(r.expire_at_ms !== null && r.expire_timezone ? {expire_at_ms:r.expire_at_ms,expire_timezone:r.expire_timezone} : {})} : {}),
     ...(admin ? {hidden:!!r.is_hidden} : {})
@@ -195,7 +232,7 @@ export async function listNoticeEvents(db, view, page = 0) {
 }
 
 export async function updateNoticeEvent(db, id, data) {
-  if (typeof id !== 'string' || id.length > 160) return false;
+  if (typeof id !== 'string' || id.length > 310) return false;
   const fields = {read:'is_read',hidden:'is_hidden',pinned:'is_pinned',deleted:'is_deleted'};
   const keys = Object.keys(fields).filter(key => Object.hasOwn(data,key));
   if (keys.length !== 1 || typeof data[keys[0]] !== 'boolean' || (keys[0] === 'deleted' && data.deleted !== true)) return false;
@@ -205,13 +242,14 @@ export async function updateNoticeEvent(db, id, data) {
 }
 
 // The dashboard disclosure can change only the read bit of a currently public event.
-export async function readVisibleNoticeEvent(db, id) {
+export async function readVisibleNoticeEvent(db, id, administrator = false) {
   if (typeof id !== 'string' || !id.length || id.length > 310) return null;
   await ensureEventLog(db);
+  const visible = visibleEvent(administrator);
   const [update, total] = await db.batch([
     db.prepare(`UPDATE fable_notice_events SET is_read = 1 WHERE id = ? AND id IN
-      (SELECT e.id ${LIVE_EVENTS} AND e.id = ? AND ${VISIBLE_EVENT})`).bind(id,id),
-    db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${VISIBLE_EVENT}`)
+      (SELECT e.id ${LIVE_EVENTS} AND e.id = ? AND ${visible})`).bind(id,id),
+    db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${visible}`)
   ]);
   return update.meta.changes > 0 ? Number(total.results[0]?.n ?? 0) : null;
 }

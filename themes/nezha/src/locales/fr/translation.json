@@ -27,6 +27,8 @@
 		"cfUsageDay": "Date d’utilisation (UTC) : {{day}}",
 		"cfUsagePreviousQuery": "Dernière consultation",
 		"cfUsageChecked": "Dernière consultation : {{time}}",
+		"cfUsageResetLabel": "Réinitialisation du quota",
+		"cfUsageResetAt": "Réinitialisation du quota: {{time}}",
 		"cfUsageEmpty": "Aucun relevé d’utilisation pour le moment",
 		"cfUsageUnavailable": "Utilisation CF temporairement indisponible",
 		"cfUsage_d1Read": "Lignes D1 lues",

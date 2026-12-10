@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatCloudflareQueryTime, readCloudflareUsage } from "../lib/cloudflare-usage";
+import { cloudflareUsageResetAt, formatCloudflareQueryTime, readCloudflareUsage } from "../lib/cloudflare-usage";
 
 it("projects only usage and quota counters, preserving zero, fractions and over-quota measurements", () => {
 	const observedAt = Date.UTC(2026,11,10,10,30);
@@ -49,4 +49,12 @@ it("renders configured CF time zones and their offset without changing the suppl
 	expect(formatCloudflareQueryTime(winter, "en-GB", {zone:"America/Los_Angeles",showOffset:true})).toBe("10/12/2026, 10:23 (UTC-8)");
 	expect(formatCloudflareQueryTime(summer, "en-GB", {zone:"America/Los_Angeles",showOffset:true})).toBe("10/07/2026, 11:23 (UTC-7)");
 	expect(formatCloudflareQueryTime(winter, "en-GB", {zone:"not/a-zone",showOffset:true})).toBe("11/12/2026, 02:23 (UTC+8)");
+});
+
+it("resets quotas at the next UTC midnight independently of display zone", () => {
+	const resetAt = cloudflareUsageResetAt("2026-12-10");
+	expect(resetAt).toBe(Date.UTC(2026,11,11,0,0));
+	expect(formatCloudflareQueryTime(resetAt!, "en-GB", {zone:"Asia/Shanghai",showOffset:true})).toBe("11/12/2026, 08:00 (UTC+8)");
+	expect(formatCloudflareQueryTime(resetAt!, "en-GB", {zone:"America/Los_Angeles",showOffset:true})).toBe("10/12/2026, 16:00 (UTC-8)");
+	expect(cloudflareUsageResetAt("2026-02-30")).toBeNull();
 });

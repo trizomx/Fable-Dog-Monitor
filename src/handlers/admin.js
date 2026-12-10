@@ -1,3 +1,4 @@
+import { currentManualRenewal, manualRenewalAdminActions } from '../features/manualRenewal/handlers.js';
 import { getD1DailyUsage } from '../features/cloudflareUsage/analytics.js';
 import { readAdminCloudflareUsage, storeManualCloudflareUsage } from '../features/cloudflareUsage/store.js';
 import { normalizeCloudflareUsageRule, parseCloudflareUsageDisplayTimezone } from '../shared/cloudflare-usage.js';
@@ -23,7 +24,7 @@ import { mergeMetricsIntoServer } from '../utils/metrics.js';
 import { normalizePctOrNull } from '../utils/traffic.js';
 import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
 import { AppError, createSuccessResponse, createBadRequestResponse, createUnauthorizedResponse, createErrorResponse } from '../utils/errors.js';
-import { ensureServerExpiryColumns, ensureTrafficResetColumns, addServerColumns } from '../database/updateDatabase.js';
+import { ensureServerExpiryColumns, ensureTrafficResetColumns, ensureManualRenewalColumn, addServerColumns } from '../database/updateDatabase.js';
 import { clearResourceAlertState, isSmtpNotificationTarget, isValidSmtpNotificationToken, sendNotification } from '../services/notification.js';
 import { getNotificationMessages } from '../services/notificationMessages.js';
 import { HISTORY_PARTITION_PICK_SQL, insertServerWithPartition } from '../database/indexOptimization.js';
@@ -460,7 +461,8 @@ async function handleListAction({ env, data }) {
 
   const serversWithStatus = servers.map(server => {
     const latestMetrics = latestMetricsMap.get(server.id);
-    const item = { ...server, region_override: server.region || '' };
+    const item = { ...server, region_override: server.region || '',manual_renewal:currentManualRenewal(server) };
+    delete item.manual_renewal_record;
     let isOnline = false;
 
     if (latestMetrics) {
@@ -782,6 +784,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ...monitorAdminActions,
   ...publicNoticeAdminActions,
   ...agentUpgradeAdminActions,
+  ...manualRenewalAdminActions,
   ...migrationAdminActions,
   set_offline_history: handleSetOfflineHistory,
   totp_status: handleTotpAction,
@@ -1252,6 +1255,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       try {
         await ensureServerExpiryColumns(env.DB);
         await ensureTrafficResetColumns(env.DB);
+        await ensureManualRenewalColumn(env.DB);
         const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule,auto_renewal,traffic_reset_recurrence,traffic_expiry_revision,traffic_expiry_zone FROM servers WHERE id = ?').bind(id).first() || {};
         if (data.expected_expiry !== undefined) {
           const expected = data.expected_expiry;
@@ -1270,6 +1274,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         const inputDate = String(expire_date || '').trim();
         const effectiveExpiry = legacyPreserve && oldExpiry.expire_date === inputDate && oldExpiry.expire_at_ms !== null && oldExpiry.expire_at_ms !== undefined ? oldExpiry : billingData;
         const schedule = makeRenewalSchedule(incomingRule,effectiveExpiry,oldExpiry,oldExpiry.renewal_schedule);
+        const preserveManualRecord = ['expire_date','expire_at_ms','expire_timezone'].every(k=>(oldExpiry[k] ?? null)===(effectiveExpiry[k] ?? null)) &&
+          (oldExpiry.renewal_schedule ?? null)===(schedule ?? null) && String(oldExpiry.auto_renewal || '0')===String(billingData.auto_renewal || '0');
         if (schedule === false) return createBadRequestResponse('invalidRenewalSchedule');
         await optIntoRenewalScan(env.DB,schedule);
         let followZone = followExpiry ? oldExpiry.traffic_expiry_zone : null;
@@ -1287,6 +1293,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             expire_at_ms = CASE WHEN ? = 1 AND expire_date = ? THEN expire_at_ms ELSE ? END,
             expire_timezone = CASE WHEN ? = 1 AND expire_date = ? THEN expire_timezone ELSE ? END,
             renewal_schedule = ?,
+            manual_renewal_record = CASE WHEN ? THEN manual_renewal_record ELSE NULL END,
             traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = CASE WHEN ? = 1 OR (? = 1 AND traffic_reset_recurrence IS NOT NULL) THEN 0 ELSE ? END,
             traffic_reset_time = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_time ELSE ? END,
             traffic_reset_timezone = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_timezone ELSE ? END,
@@ -1308,6 +1315,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           +legacyPreserve, inputDate, billingData.expire_at_ms,
           +legacyPreserve, inputDate, billingData.expire_timezone,
           schedule,
+          Number(preserveManualRecord),
           traffic_limit || '',
           traffic_calc_type || 'total',
           networkInterfaces.value,
@@ -1383,7 +1391,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         const appearanceSettings = await loadAppearanceOptions(env.DB);
         return createSuccessResponse({
           success: true,
-          servers: (servers.results || []).map(({traffic_expiry_revision,traffic_expiry_due_ms,...row})=>row),
+          servers: (servers.results || []).map(({traffic_expiry_revision,traffic_expiry_due_ms,manual_renewal_record,...row})=>row),
           settings: pickExportableSettings(siteSettings, appearanceSettings),
           message: 'serversExported'
         });

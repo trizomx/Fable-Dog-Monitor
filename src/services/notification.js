@@ -1,3 +1,4 @@
+import { writeRenewalWithEvent } from '../features/publicNotices/renewal.js';
 import { isExpiryTrafficMode, expiryTrafficBoundary, expiryTrafficZone } from '../features/trafficExpiry/follow.js';
 import { parseRenewalSchedule } from '../features/renewal/schedule.js';
 import { advanceExpiryMonths, expiryWallTime, formatServerExpiry, shiftExpiryDays } from '../shared/expiry-schedule.js';
@@ -864,7 +865,7 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
     const needed = server.traffic_calc_type === 'ul' ? [metrics.net_tx_monthly] :
       server.traffic_calc_type === 'dl' ? [metrics.net_rx_monthly] : [metrics.net_rx_monthly, metrics.net_tx_monthly];
     if (scope && needed.every(n => n != null && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0)) {
-      await applyAlertObservations(env.DB, [[scope, server.id, percent >= effectivePct]]);
+      await applyAlertObservations(env.DB, [[scope, server.id, percent >= effectivePct, {value:percent,threshold:effectivePct}]]);
     }
     if (!deliver) return;
 
@@ -1278,7 +1279,11 @@ export async function checkOfflineNodes(db, options = {}) {
     const now = Date.now();
     const offlineThreshold = tgNotifyMinutes * 60 * 1000;
     const offline = server => !latestTimestampsMap.has(server.id) || now - latestTimestampsMap.get(server.id) > offlineThreshold;
-    if (scope) await applyAlertObservations(db, servers.map(s => [scope, s.id, offline(s)]), now);
+    if (scope) await applyAlertObservations(db, servers.map(s => {
+      const last = latestTimestampsMap.get(s.id);
+      const offlineAt = Number.isSafeInteger(last) && last > 0 && last + offlineThreshold <= now ? last + offlineThreshold : null;
+      return [scope, s.id, offline(s), offlineAt === null ? null : {offline_at:offlineAt}];
+    }), now);
     if (!deliver) return;
     let alertState = {};
     const stateRes = await db.prepare(
@@ -1432,8 +1437,14 @@ export async function checkResourceAlerts(env, options = {}) {
       for (const {key, rule, serverId} of evaluatedRuleServers) {
         const scope = siteSettings.notification_delivery.publicAlerts['resource:' + rule.id];
         if (!scope) continue;
-        if (activeMap.has(key)) observations.push([scope, serverId, true]);
-        else if (canRecoverResourceAlert(expandResourceAlertEvaluation(evaluationMap.get(key)))) observations.push([scope, serverId, false]);
+        const active = activeMap.get(key)?.alert;
+        const evaluation = active ? null : expandResourceAlertEvaluation(evaluationMap.get(key));
+        if (active || canRecoverResourceAlert(evaluation)) {
+          const metrics = (active?.metrics || evaluation.metrics).map(m => ({
+            metric:m.metric, threshold:m.threshold, value:active ? (m.triggerValue ?? m.current) : m.current
+          }));
+          observations.push([scope, serverId, Boolean(active), {metrics}]);
+        }
       }
       await applyAlertObservations(db, observations);
     }
@@ -1584,13 +1595,14 @@ export async function checkExpiringServers(db, options = {}) {
           }
           if (ts !== s.expire_at_ms) {
             const date = expiryWallTime(ts,s.expire_timezone).slice(0,10);
-            const result = followTrafficExpiry ? await db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
+            const update = followTrafficExpiry ? db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
               WHERE id=? AND expire_at_ms=? AND expire_timezone=? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL
               AND traffic_reset_recurrence='expiry' AND traffic_expiry_revision IS ?`)
-              .bind(date,ts,billingCycle,currentTrafficDue,s.id,s.expire_at_ms,s.expire_timezone,s.traffic_expiry_revision).run()
-            : await db.prepare(`UPDATE servers SET expire_date = ?, expire_at_ms = ?, billing_cycle = ?
+              .bind(date,ts,billingCycle,currentTrafficDue,s.id,s.expire_at_ms,s.expire_timezone,s.traffic_expiry_revision)
+            : db.prepare(`UPDATE servers SET expire_date = ?, expire_at_ms = ?, billing_cycle = ?
               WHERE id = ? AND expire_at_ms = ? AND expire_timezone = ? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL${trafficRuleGuard}`)
-              .bind(date,ts,billingCycle,s.id,s.expire_at_ms,s.expire_timezone,...trafficGuardParam).run();
+              .bind(date,ts,billingCycle,s.id,s.expire_at_ms,s.expire_timezone,...trafficGuardParam);
+            const result = await writeRenewalWithEvent(db,update,s.id,'renewal_auto',now,s,{...s,expire_date:date,expire_at_ms:ts});
             if (result.meta?.changes > 0) {
               s.expire_date = date;
               s.expire_at_ms = ts;
@@ -1608,13 +1620,14 @@ export async function checkExpiringServers(db, options = {}) {
       const dateNow = followTrafficExpiry ? Date.parse(expiryWallTime(now,expiryTrafficZone(s)).slice(0,10)) : now;
       const renewal = renewExpireDateIfNeeded(s.expire_date, billingCycle, legacyAutoRenewal && followReady, dateNow, followTrafficExpiry ? 0 : Math.min(reminderDays, 5));
       if (renewal.renewed) {
-        const saved = followTrafficExpiry ? await db.prepare(`UPDATE servers SET expire_date=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
+        const update = followTrafficExpiry ? db.prepare(`UPDATE servers SET expire_date=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
           WHERE id=? AND renewal_schedule IS NULL AND expire_date IS ? AND expire_at_ms IS NULL AND auto_renewal IN ('1','true')
           AND traffic_reset_recurrence='expiry' AND traffic_expiry_revision IS ?`)
-          .bind(renewal.expire_date,billingCycle,currentTrafficDue,s.id,s.expire_date,s.traffic_expiry_revision).run()
-        : await db.prepare(`UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ?
+          .bind(renewal.expire_date,billingCycle,currentTrafficDue,s.id,s.expire_date,s.traffic_expiry_revision)
+        : db.prepare(`UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ?
           AND expire_at_ms IS NULL AND auto_renewal IN ('1','true')${trafficRuleGuard}`)
-          .bind(renewal.expire_date,billingCycle,s.id,s.expire_date,...trafficGuardParam).run();
+          .bind(renewal.expire_date,billingCycle,s.id,s.expire_date,...trafficGuardParam);
+        const saved = await writeRenewalWithEvent(db,update,s.id,'renewal_auto',now,s,{...s,expire_date:renewal.expire_date});
         if (saved.meta?.changes === 0) continue;
         s.expire_date = renewal.expire_date;
         s.billing_cycle = billingCycle;

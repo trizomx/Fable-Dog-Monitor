@@ -16,7 +16,7 @@
       @click.stop="toggle"
       @focus="handleFocus"
       @blur="closeSoon"
-    >?</button>
+    >{{ glyph }}</button>
     <span
       v-else
       ref="triggerRef"
@@ -30,7 +30,7 @@
       @keydown.enter.prevent.stop="toggle"
       @keydown.space.prevent.stop="toggle"
       @blur="closeSoon"
-    >?</span>
+    >{{ glyph }}</span>
     <Teleport to="body">
       <span
         v-if="open"
@@ -55,6 +55,7 @@ import { nextTick, onBeforeUnmount, ref } from 'vue'
 
 const props = defineProps({
   text: { type: String, default: '' },
+  glyph: { type: String, default: '?' },
   ariaLabel: { type: String, default: 'Help' },
   passive: { type: Boolean, default: false },
   placement: {

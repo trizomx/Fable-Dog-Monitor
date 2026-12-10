@@ -76,11 +76,32 @@ export function cloudflareUsageSeverity(percent: number | undefined) {
 	return percent === undefined ? undefined : percent >= 90 ? "red" : percent >= 70 ? "orange" : "green";
 }
 
+export const renewalNoticeKinds = ["renewal_manual","renewal_auto","renewal_undo"] as const;
+export function isRenewalNoticeKind(kind: unknown): kind is typeof renewalNoticeKinds[number] {
+	return renewalNoticeKinds.some(value => kind === value);
+}
+
+export type NoticeAlertMetric = {metric: string; value: number; threshold: number};
+
+export function formatNoticeWallTime(at: Date, timeZone?: string) {
+	const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB",{
+		year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",
+		hourCycle:"h23",timeZoneName:"shortOffset",timeZone
+	}).formatToParts(at).map(({type,value})=>[type,value]));
+	const date = `${parts.year}-${parts.month}-${parts.day}`;
+	const time = `${parts.hour}:${parts.minute}:${parts.second}`;
+	return {date, dateTime:`${date} ${time}`, withZone:`${date} ${time} (${parts.timeZoneName})`};
+}
+
 export type NoticeEvent = {
-	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "billing" | "cloudflare";
+	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "expiry_online" | "billing" | "cloudflare" | typeof renewalNoticeKinds[number];
 	phase: "notice" | "recovery"; started_at: number; read?: boolean; pinned?: boolean;
 	metric?: string; usage_percent?: number; expires_on?: string; price?: number; currency?: string; billing_cycle?: string;
 	expire_at_ms?: number; expire_timezone?: string;
+	renewal_from_date?: string; renewal_to_date?: string;
+	renewal_from_ms?: number; renewal_to_ms?: number;
+	renewal_from_timezone?: string; renewal_to_timezone?: string;
+	offline_at?: number; alert_value?: number; alert_threshold?: number; alert_metrics?: NoticeAlertMetric[];
 };
 
 export function readNoticeLedger(value: unknown) {
@@ -94,6 +115,21 @@ export function readNoticeLedger(value: unknown) {
 		if (typeof e.id !== "string" || typeof e.name !== "string" || !e.name.trim() ||
 			(guestDot ? e.read !== undefined : typeof e.read !== "boolean") ||
 			typeof e.started_at !== "number" || !Number.isSafeInteger(e.started_at) || e.started_at <= 0 || e.started_at > 8.64e15) return [];
+		if (isRenewalNoticeKind(e.kind)) {
+			const date = (s:unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+			const instant = (ms:unknown): ms is number => typeof ms === "number" && Number.isSafeInteger(ms) && ms > 0 && ms <= 8.64e15;
+			const zone = (z:unknown): z is string => typeof z === "string" && z.length > 0 && z.length <= 64;
+			if (e.phase !== "notice" || (!date(e.renewal_to_date) && e.kind !== "renewal_undo")) return [];
+			return [{
+				id:e.id,name:e.name,kind:e.kind,phase:"notice",started_at:e.started_at,
+				...(date(e.renewal_from_date) ? {renewal_from_date:e.renewal_from_date} : {}),
+				...(date(e.renewal_to_date) ? {renewal_to_date:e.renewal_to_date} : {}),
+				...(instant(e.renewal_from_ms) && zone(e.renewal_from_timezone) ? {renewal_from_ms:e.renewal_from_ms,renewal_from_timezone:e.renewal_from_timezone} : {}),
+				...(instant(e.renewal_to_ms) && zone(e.renewal_to_timezone) ? {renewal_to_ms:e.renewal_to_ms,renewal_to_timezone:e.renewal_to_timezone} : {}),
+				...(typeof e.read === "boolean" ? {read:e.read} : {}),
+				...(typeof e.pinned === "boolean" ? {pinned:e.pinned} : {}),
+			}];
+		}
 		if (e.kind === "cloudflare") {
 			const metric = isCloudflareNoticeMetric(e.metric) ? e.metric : undefined;
 			const percent = typeof e.usage_percent === "number" && Number.isFinite(e.usage_percent) &&
@@ -102,15 +138,18 @@ export function readNoticeLedger(value: unknown) {
 			// Only the public description and ordinary ledger metadata belong in these rows.
 			return [{
 				id: e.id, name: "Cloudflare", kind: "cloudflare", phase: "notice", started_at: e.started_at,
+				...(typeof e.alert_threshold === "number" && Number.isInteger(e.alert_threshold) &&
+					e.alert_threshold >= 1 && e.alert_threshold <= 100 ? {alert_threshold:e.alert_threshold} : {}),
 				...(metric !== undefined ? {metric} : {}),
 				...(percent !== undefined ? {usage_percent:percent} : {}),
 				...(typeof e.read === "boolean" ? {read:e.read} : {}),
 				...(typeof e.pinned === "boolean" ? {pinned:e.pinned} : {}),
 			}];
 		}
-		return ["offline", "resource", "traffic", "expiry", "billing"].includes(e.kind ?? "") &&
+		return ["offline", "resource", "traffic", "expiry", "expiry_online", "billing"].includes(e.kind ?? "") &&
 			(e.phase === "notice" || e.phase === "recovery") &&
-			((e.kind !== "expiry" && e.kind !== "billing") || (typeof e.expires_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.expires_on))) &&
+			((e.kind !== "expiry" && e.kind !== "expiry_online" && e.kind !== "billing") || (typeof e.expires_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.expires_on))) &&
+			(e.kind !== "expiry_online" || e.phase === "notice") &&
 			(e.metric === undefined || metrics.includes(e.metric)) ? [e as NoticeEvent] : [];
 	});
 	return {events, guestDot, more:ledger.more, unread:typeof ledger.unread === "number" && Number.isSafeInteger(ledger.unread) && ledger.unread >= 0

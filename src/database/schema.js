@@ -101,6 +101,7 @@ export async function initDatabase(db) {
           traffic_expiry_revision TEXT,
           traffic_expiry_zone TEXT,
           traffic_expiry_due_ms INTEGER,
+          manual_renewal_record TEXT,
           collect_interval INTEGER DEFAULT 0,
           report_interval INTEGER DEFAULT 60,
           wss_report_interval INTEGER DEFAULT 2,

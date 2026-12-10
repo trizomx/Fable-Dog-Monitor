@@ -1,3 +1,4 @@
+import { collectExpiryOnlineNotices } from './features/manualRenewal/overdueNotice.js';
 import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, parseCloudflareUsageDisplayTimezone } from './shared/cloudflare-usage.js';
 import { canViewCloudflareUsage, readCloudflareUsage, checkCloudflareUsage } from './features/cloudflareUsage/store.js';
 import { advanceDueRenewals } from './features/renewal/store.js';
@@ -555,6 +556,8 @@ export default {
         try { await checkCloudflareUsage(env.DB, siteSettings, now.getTime()); }
         catch { console.warn('[CloudflareUsage] Could not refresh account analytics'); }
       }
+      try { await collectExpiryOnlineNotices(env.DB,siteSettings,now.getTime()); }
+      catch { console.warn('[PublicNotices] Could not collect overdue-online notifications'); }
       try { await collectPreciseDateNotices(env.DB, siteSettings, now.getTime()); }
       catch { console.warn('[PublicNotices] Could not collect precise date notices'); }
       if (siteSettings.renewal_schedule_enabled === 'true') {

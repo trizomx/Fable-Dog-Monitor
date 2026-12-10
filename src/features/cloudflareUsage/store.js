@@ -94,13 +94,13 @@ export async function readAdminCloudflareUsage(db, account, token, now = Date.no
   };
 }
 
-function publicEvent(db, metric, percent, utcDay, now) {
-  return db.prepare(`INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,metric,usage_percent)
-    SELECT ?,'Cloudflare','cloudflare','notice',?,?,? FROM settings
+function publicEvent(db, metric, percent, threshold, utcDay, now) {
+  return db.prepare(`INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,metric,usage_percent,detail)
+    SELECT ?,'Cloudflare','cloudflare','notice',?,?,?,? FROM settings
     WHERE key='site_options' AND json_extract(value,'$.public_notice_enabled')='true'
       AND json_extract(value,'$.cloudflare_usage_rule.publicNotice')=1
-    ON CONFLICT(id) DO UPDATE SET usage_percent=excluded.usage_percent,metric=excluded.metric,occurred_at=excluded.occurred_at
-      WHERE is_deleted=0 AND excluded.occurred_at >= occurred_at`).bind(`cloudflare:${utcDay}`,now,metric,percent);
+    ON CONFLICT(id) DO UPDATE SET usage_percent=excluded.usage_percent,metric=excluded.metric,occurred_at=excluded.occurred_at,detail=excluded.detail
+      WHERE is_deleted=0 AND excluded.occurred_at >= occurred_at`).bind(`cloudflare:${utcDay}`,now,metric,percent,JSON.stringify({threshold}));
 }
 
 export async function checkCloudflareUsage(db, settings, now = Date.now(), deps = {}) {
@@ -137,7 +137,7 @@ export async function checkCloudflareUsage(db, settings, now = Date.now(), deps 
   const highest = hits.reduce((max,metric)=>pct(metric)>pct(max) ? metric : max);
   if (current.publicNotice && enabled(settingsNow.public_notice_enabled)) {
     await ensureEventLog(db);
-    await publicEvent(db,highest,pct(highest),range.date,now).run();
+    await publicEvent(db,highest,pct(highest),current.percent,range.date,now).run();
   }
   const targets = settingsNow.notification_delivery?.routes?.cloudflare;
   if (!Array.isArray(targets) || !targets.length) return true;

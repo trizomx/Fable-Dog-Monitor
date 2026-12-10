@@ -56,3 +56,11 @@ export function formatCloudflareQueryTime(at: number | Date, locale: string,
 		.find(part=>part.type === "timeZoneName")?.value.replace(/^GMT/, "UTC").replace("−", "-").replace(/^UTC[+-]0(?::00)?$/, "UTC");
 	return label ? time + " (" + label + ")" : time;
 }
+
+// Usage counters belong to a UTC calendar day, regardless of the display zone.
+export function cloudflareUsageResetAt(utcDay: string): number | null {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(utcDay)) return null;
+	const start = Date.parse(utcDay + "T00:00:00Z");
+	if (!Number.isFinite(start) || new Date(start).toISOString().slice(0,10) !== utcDay) return null;
+	return start + 86_400_000;
+}

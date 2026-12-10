@@ -46,17 +46,22 @@ test('notification ledger retains each transition, dedupes bills, and shares pub
   assert.equal(bill.id,'billing:visible:'+date1);
   assert.equal(bill.price,5.39);
   assert.equal((await publicFeed()).events.length,1);
-  const observe = (down, at) => applyAlertObservations(DB,[[scope,'visible',down],[scope,'hidden',down]],at);
+  const observe = (down, at, details) => applyAlertObservations(DB,[[scope,'visible',down,details],[scope,'hidden',down,details]],at);
   await observe(false,now+15000); // no prior alert, no recovery
-  await observe(true,now+20000);
-  await observe(true,now+21000);
+  await observe(true,now+20000,{offline_at:now+6000,neverExposed:'not in API'});
+  await observe(true,now+21000,{offline_at:now+8000});
   const [alarm] = (await publicFeed()).events;
   assert.equal(alarm.kind,'offline');
+  assert.equal(alarm.offline_at,now+6000);
+  assert.equal(alarm.started_at,now+20000);
+  assert.doesNotMatch(JSON.stringify(alarm),/neverExposed/);
   await observe(false,now+30000);
   await observe(false,now+40000);
   const feed = await publicFeed();
   const [recovered] = feed.events;
   assert.equal(recovered.phase,'recovery');
+  assert.equal(recovered.offline_at,now+6000);
+  assert.equal(recovered.started_at,now+30000);
   assert.deepEqual(feed.events.map(n=>n.id),[recovered.id,alarm.id,bill.id]);
   assert.deepEqual(feed,await publicFeed(authorization));
   assert.equal(feed.unread,3);
@@ -91,4 +96,23 @@ test('notification ledger retains each transition, dedupes bills, and shares pub
   await DB.prepare("UPDATE servers SET is_hidden = '1' WHERE id = 'visible'").run();
   assert.deepEqual((await publicFeed()).events,[]);
   assert.ok((await (await post('list_public_notices',{})).json()).items.length>0);
+  const trafficScope = 'c'.repeat(32), resourceScope = 'd'.repeat(32);
+  await DB.prepare("INSERT INTO servers(id,name,is_hidden,history_partition_id) VALUES('sample','Sample','0',3)").run();
+  await saveSiteOptions(DB,{notification_delivery:{channels:[],routes:{},publicAlerts:{traffic:trafficScope,'resource:sample-rule':resourceScope}}});
+  await applyAlertObservations(DB,[
+    [trafficScope,'sample',true,{value:93.2,threshold:85}],
+    [resourceScope,'sample',true,{metrics:[{metric:'netOut',value:12500000,threshold:8000000},{metric:'invalid',value:1,threshold:1}]}],
+  ],now+50000);
+  await applyAlertObservations(DB,[
+    [trafficScope,'sample',false,{value:62.4,threshold:85}],
+    [resourceScope,'sample',false,{metrics:[{metric:'netOut',value:2000000,threshold:8000000}]}],
+  ],now+60000);
+  const details = (await publicFeed()).events.filter(n=>n.name==='Sample');
+  assert.deepEqual(details.filter(n=>n.kind==='traffic').map(n=>[n.phase,n.alert_value,n.alert_threshold]),[
+    ['recovery',62.4,85],['notice',93.2,85],
+  ]);
+  assert.deepEqual(details.filter(n=>n.kind==='resource').map(n=>n.alert_metrics),[
+    [{metric:'netOut',value:2000000,threshold:8000000}],[{metric:'netOut',value:12500000,threshold:8000000}],
+  ]);
+
 });

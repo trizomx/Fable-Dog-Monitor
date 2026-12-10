@@ -36,6 +36,10 @@ export const CLOUDFLARE_USAGE_LABELS = Object.freeze({
   doRequests:'Durable Objects requests (estimated)',doDuration:'Durable Objects duration (GB-s)'
 });
 
+export function newCloudflareUsageRule() {
+  return {percent:80, publicNotice:true, metrics:[...CLOUDFLARE_USAGE_METRICS], limits:{...CLOUDFLARE_USAGE_FREE_LIMITS}};
+}
+
 export function normalizeCloudflareUsageRule(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (!Number.isInteger(value.percent) || value.percent < 1 || value.percent > 100 ||

@@ -880,7 +880,7 @@ import TotpPanel from './TotpPanel.vue'
 import PasskeyManager from './PasskeyManager.vue'
 import NotificationChannelFields from './NotificationChannelFields.vue'
 import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
-import { CLOUDFLARE_USAGE_METRICS, CLOUDFLARE_USAGE_FREE_LIMITS, CLOUDFLARE_USAGE_LABELS, formatCloudflareQueryTime, normalizeCloudflareUsageRule } from '../../../../shared/cloudflare-usage.js'
+import { CLOUDFLARE_USAGE_METRICS, CLOUDFLARE_USAGE_LABELS, formatCloudflareQueryTime, newCloudflareUsageRule, normalizeCloudflareUsageRule } from '../../../../shared/cloudflare-usage.js'
 import {
   blankNotificationChannel, MAX_NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES,
   NOTIFICATION_CHANNEL_TYPES, normalizeNotificationDelivery, notificationChannelPreferences
@@ -1013,7 +1013,7 @@ function addAlert(category) {
   if (category === 'expiry' && Number(props.settings.expire_reminder) === 0) props.settings.expire_reminder = '7'
   if (category === 'traffic' && Number(props.settings.traffic_alert_threshold) === 0) props.settings.traffic_alert_threshold = 80
   if (category === 'cloudflare' && !props.settings.cloudflare_usage_rule) {
-    props.settings.cloudflare_usage_rule = {percent:80,publicNotice:false,metrics:[...CLOUDFLARE_USAGE_METRICS],limits:{...CLOUDFLARE_USAGE_FREE_LIMITS}}
+    props.settings.cloudflare_usage_rule = newCloudflareUsageRule()
   }
   if (category === 'resource') addResourceAlertRule()
   selectedAlert.value = category
