@@ -421,7 +421,7 @@
 
           <div class="mb-4">
             <div class="mb-4 text-muted text-sm">
-              {{ trans.cfUsageLastChecked || 'Last query' }}：{{ new Date(d1UsageResult.observed_at).toLocaleString() }}
+              {{ trans.cfUsageLastChecked || 'Last query' }}：{{ formatCloudflareQueryTime(d1UsageResult.observed_at, currentLang) }}
             </div>
             <div v-if="d1UsageResult.usage.today" class="quota-section">
               <div class="quota-section-title">{{ trans.todayUsage }}（{{ d1UsageResult.usage.today_date }} UTC）</div>
@@ -600,6 +600,7 @@ import MonitoringPanel from './components/MonitoringPanel.vue'
 import MonitorSpinner from '../../components/MonitorSpinner.vue'
 import { monitorLabels } from './monitoring.js'
 import { currentLang } from '../../utils/i18n.js'
+import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, formatCloudflareQueryTime } from '../../../shared/cloudflare-usage.js'
 import DatabasePanel from './components/DatabasePanel.vue'
 import ThemeStorePanel from './components/ThemeStorePanel.vue'
 import PluginsPanel from './components/PluginsPanel.vue'
@@ -1005,6 +1006,7 @@ const settings = ref({
   public_notice_guest_shared: true,
   cloudflare_usage_front_enabled: false,
   cloudflare_usage_guest_enabled: false,
+  cloudflare_usage_display_timezone: CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE,
   cloudflare_usage_rule: null,
   show_tf: true,
   show_three_net_details: true,
@@ -1641,6 +1643,7 @@ const loadSettings = async () => {
         public_notice_guest_shared: settingsData.public_notice_guest_shared !== 'false',
         cloudflare_usage_front_enabled: settingsData.cloudflare_usage_front_enabled === 'true',
         cloudflare_usage_guest_enabled: settingsData.cloudflare_usage_guest_enabled === 'true',
+        cloudflare_usage_display_timezone: settingsData.cloudflare_usage_display_timezone || CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE,
         cloudflare_usage_rule: settingsData.cloudflare_usage_rule || null,
         show_tf: settingsData.show_tf === 'true',
         show_three_net_details: settingsData.show_three_net_details === 'true' || settingsData.show_three_net_details === true,
@@ -1800,6 +1803,7 @@ const saveSettingsCard = async (section) => {
       public_notice_guest_shared: String(settings.value.public_notice_guest_shared),
       cloudflare_usage_front_enabled: String(settings.value.cloudflare_usage_front_enabled),
       cloudflare_usage_guest_enabled: String(settings.value.cloudflare_usage_guest_enabled),
+      cloudflare_usage_display_timezone: settings.value.cloudflare_usage_display_timezone,
     }
   } else if (section === 'display') {
     const current = settings.value

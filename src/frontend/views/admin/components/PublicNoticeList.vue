@@ -15,7 +15,7 @@
             <strong>{{ item.name }}</strong>
             <p class="notice-detail">
               <span :class="{ 'notice-critical-text': item.kind === 'cloudflare' && Number.isFinite(item.usage_percent) && item.usage_percent >= 90 }"><i class="notice-dot" :class="eventDot(item)" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
-              <time :datetime="new Date(item.started_at).toISOString()">{{ new Date(item.started_at).toLocaleString() }}</time>
+              <time :datetime="new Date(item.started_at).toISOString()">{{ item.kind === 'cloudflare' ? formatCloudflareQueryTime(item.started_at) : new Date(item.started_at).toLocaleString() }}</time>
               <time v-if="item.expires_on" :datetime="item.expire_at_ms != null ? new Date(item.expire_at_ms).toISOString() : item.expires_on">{{ formatServerExpiry({ ...item, expire_date:item.expires_on }) }}</time>
               <span v-if="item.pinned" class="nz-notify-badge">{{ trans.publicNoticePinned || 'Pinned' }}</span>
               <span class="nz-notify-badge">{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
@@ -40,7 +40,7 @@
 </template>
 
 <script setup>
-import { CLOUDFLARE_USAGE_LABELS } from '../../../../shared/cloudflare-usage.js'
+import { CLOUDFLARE_USAGE_LABELS, formatCloudflareQueryTime } from '../../../../shared/cloudflare-usage.js'
 import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
 import { onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
@@ -102,7 +102,7 @@ function update(id, update) {
 
 function eventDot(item) {
   if (item.kind === 'cloudflare' && Number.isFinite(item.usage_percent)) {
-    return item.usage_percent < 70 ? 'notice-recovery' : item.usage_percent < 90 ? 'notice-billing' : ''
+    return item.usage_percent < 70 ? 'notice-recovery' : item.usage_percent < 90 ? 'notice-cf-orange' : ''
   }
   return item.phase === 'recovery' ? 'notice-recovery' : item.kind === 'billing' ? 'notice-billing' : ''
 }
@@ -146,4 +146,5 @@ watch(() => props.optionsSaving, (saving, wasSaving) => {
 .notice-critical-text { color: color-mix(in srgb, var(--nz-danger) 78%, var(--nz-fg)); }
 .notice-recovery { background: #1f9d63; }
 .notice-billing { background: #3680ef; }
+.notice-cf-orange { background: #f97316; }
 </style>

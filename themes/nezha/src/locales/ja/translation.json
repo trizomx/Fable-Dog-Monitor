@@ -26,7 +26,7 @@
 		"cfUsageOpenAlert": "Cloudflare 使用量の詳細を表示",
 		"cfUsageDay": "使用量の日付（UTC）：{{day}}",
 		"cfUsagePreviousQuery": "最終取得時刻",
-		"cfUsageChecked": "最終取得時刻（UTC）：{{time}}",
+		"cfUsageChecked": "最終取得時刻：{{time}}",
 		"cfUsageEmpty": "使用量データはまだありません",
 		"cfUsageUnavailable": "現在 CF 使用量を取得できません",
 		"cfUsage_d1Read": "D1 読み取り行数",

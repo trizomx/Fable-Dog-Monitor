@@ -1,3 +1,4 @@
+import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, parseCloudflareUsageDisplayTimezone } from './shared/cloudflare-usage.js';
 import { canViewCloudflareUsage, readCloudflareUsage, checkCloudflareUsage } from './features/cloudflareUsage/store.js';
 import { advanceDueRenewals } from './features/renewal/store.js';
 import { collectPreciseDateNotices } from './features/publicNotices/events.js';
@@ -385,7 +386,8 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          features: { monitor_latency: true, ...(mayView && canViewCloudflareUsage(sys,isLoggedIn) ? {fable_cloudflare_usage:true} : {}), ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
+          features: { monitor_latency: true, ...(mayView && canViewCloudflareUsage(sys,isLoggedIn) ? {fable_cloudflare_usage:true} : {}),
+            ...(mayView ? {fable_cloudflare_timezone:parseCloudflareUsageDisplayTimezone(sys.cloudflare_usage_display_timezone) || CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE} : {}), ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
           plugins: {
             advanced_history: await getAdvancedHistoryCapabilities(env.DB),
             site_notices: mayView ? await getPublicSiteNotices(env.DB) : []

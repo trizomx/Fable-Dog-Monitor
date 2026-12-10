@@ -597,6 +597,8 @@ export default {
   cloudflareTokenPlaceholder: 'Cloudflare API Token',
   cloudflareTokenTip: 'Requiere el permiso Account Analytics Read para consultar el uso.',
   queryD1Quota: 'Consultar uso de la cuenta CF',
+  cloudflareUsageDisplayTimezone: "Zona horaria visible de CF",
+  cloudflareUsageDisplayTimezoneTip: "Solo cambia la hora de la campana. El uso se reinicia a las 00:00 UTC. Vacío: UTC+8.",
   d1UsageQueried: "Consulta de uso de Cloudflare completada.",
   cfUsageRefresh: "Actualizar uso",
   cfUsageView: "Ver uso",

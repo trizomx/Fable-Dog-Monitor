@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readCloudflareUsage } from "../lib/cloudflare-usage";
+import { formatCloudflareQueryTime, readCloudflareUsage } from "../lib/cloudflare-usage";
 
 it("projects only usage and quota counters, preserving zero, fractions and over-quota measurements", () => {
 	const observedAt = Date.UTC(2026,11,10,10,30);
@@ -34,4 +34,19 @@ it("does not project disabled, unavailable or malformed snapshots as zeros", () 
 		{success:true,enabled:true,snapshot:{utc_day:"2026-02-25",observed_at:-1}}]) {
 		expect(readCloudflareUsage(fixture)).toBeNull();
 	}
+});
+
+it("shows the query in UTC+8 even when the displayed day crosses midnight", () => {
+	const instant = Date.UTC(2026, 11, 10, 18, 23, 45);
+	expect(formatCloudflareQueryTime(instant, "en-GB", {exact:true})).toBe("11/12/2026, 02:23:45");
+	expect(formatCloudflareQueryTime(instant, "en-GB")).toBe("11/12/2026, 02:23");
+});
+
+it("renders configured CF time zones and their offset without changing the supplied instant", () => {
+	const winter = Date.UTC(2026, 11, 10, 18, 23);
+	const summer = Date.UTC(2026, 6, 10, 18, 23);
+	expect(formatCloudflareQueryTime(winter, "en-GB", {zone:"UTC",showOffset:true})).toBe("10/12/2026, 18:23 (UTC)");
+	expect(formatCloudflareQueryTime(winter, "en-GB", {zone:"America/Los_Angeles",showOffset:true})).toBe("10/12/2026, 10:23 (UTC-8)");
+	expect(formatCloudflareQueryTime(summer, "en-GB", {zone:"America/Los_Angeles",showOffset:true})).toBe("10/07/2026, 11:23 (UTC-7)");
+	expect(formatCloudflareQueryTime(winter, "en-GB", {zone:"not/a-zone",showOffset:true})).toBe("11/12/2026, 02:23 (UTC+8)");
 });

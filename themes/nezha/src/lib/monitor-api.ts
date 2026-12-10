@@ -16,7 +16,7 @@ export const verificationExpired = "monitor:verification-expired";
 
 export const accessExpired = "monitor:access-expired";
 export type SiteConfig = {
-	features?: { monitor_latency?: boolean; fable_public_notices?: unknown; fable_notice_events?: unknown; fable_cloudflare_usage?: boolean };
+	features?: { monitor_latency?: boolean; fable_public_notices?: unknown; fable_notice_events?: unknown; fable_cloudflare_usage?: boolean; fable_cloudflare_timezone?: string };
 	/** Local identity generation; never sent to the Worker. */
 	historySession?: number;
 	/** Browser clock at the start of the config request, for ordering notice read acknowledgments. */

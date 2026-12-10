@@ -40,3 +40,19 @@ export function readCloudflareUsage(value: unknown): UsageSnapshot | null {
 	}));
 	return {observedAt, utcDay, rows};
 }
+
+const defaultCloudflareDisplayZone = "Asia/Shanghai";
+
+export function formatCloudflareQueryTime(at: number | Date, locale: string,
+	{ exact = false, zone = defaultCloudflareDisplayZone, showOffset = false }: {exact?: boolean; zone?: string; showOffset?: boolean} = {}) {
+	let timeZone = defaultCloudflareDisplayZone;
+	try { timeZone = new Intl.DateTimeFormat("en", {timeZone:zone}).resolvedOptions().timeZone; } catch { /* Older browsers fall back to UTC+8. */ }
+	const time = new Intl.DateTimeFormat(locale, {
+		year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit",
+		...(exact ? {second:"2-digit"} : {}), hourCycle:"h23", timeZone,
+	}).format(at);
+	if (!showOffset) return time;
+	const label = new Intl.DateTimeFormat("en", {timeZone,timeZoneName:"shortOffset"}).formatToParts(at)
+		.find(part=>part.type === "timeZoneName")?.value.replace(/^GMT/, "UTC").replace("−", "-").replace(/^UTC[+-]0(?::00)?$/, "UTC");
+	return label ? time + " (" + label + ")" : time;
+}

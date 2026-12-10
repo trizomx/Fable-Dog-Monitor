@@ -26,7 +26,7 @@
 		"cfUsageOpenAlert": "查看 Cloudflare 用量详情",
 		"cfUsageDay": "用量日期（UTC）：{{day}}",
 		"cfUsagePreviousQuery": "上次查询时间",
-		"cfUsageChecked": "上次查询时间（UTC）：{{time}}",
+		"cfUsageChecked": "上次查询时间：{{time}}",
 		"cfUsageEmpty": "暂无用量快照",
 		"cfUsageUnavailable": "暂时无法读取 CF 用量",
 		"cfUsage_d1Read": "D1 读取行数",

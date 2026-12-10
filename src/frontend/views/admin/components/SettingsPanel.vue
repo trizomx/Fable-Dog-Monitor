@@ -319,6 +319,11 @@
             <div class="nz-basic-switch-label"><span>{{ trans.cloudflareUsageGuest || 'Allow visitors to see CF usage' }}</span><HelpTooltip :text="trans.cloudflareUsageGuestTip || 'Publishes account-wide usage and limits, but never the credentials. Visitor notifications and a public site must also be enabled.'" /></div>
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.cloudflareUsageGuest || 'Allow visitors to see CF usage'" :aria-checked="!!settings.cloudflare_usage_guest_enabled" :disabled="!settings.cloudflare_usage_front_enabled || !settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.cloudflare_usage_guest_enabled = !settings.cloudflare_usage_guest_enabled"><span aria-hidden="true"></span></button>
           </div>
+          <div class="form-group mb-0">
+            <label for="cf-usage-display-timezone" class="form-label">{{ trans.cloudflareUsageDisplayTimezone || 'CF display time zone' }}</label>
+            <NotificationTimezoneInput id="cf-usage-display-timezone" v-model="settings.cloudflare_usage_display_timezone" />
+            <p class="text-muted text-sm">{{ trans.cloudflareUsageDisplayTimezoneTip || 'Changes public notice and bell timestamps only. The Cloudflare usage day still resets at 00:00 UTC.' }}</p>
+          </div>
         </div>
         <div class="nz-settings-card-actions"><button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'public-notices')">{{ saving ? trans.saving : trans.saveConfig }}</button></div>
       </section>
@@ -477,16 +482,21 @@
             </div>
             <div v-else-if="category === 'cloudflare' && settings.cloudflare_usage_rule" class="form-group">
               <p class="text-muted text-sm">{{ trans.cloudflareUsageAlertTip || 'Account-wide UTC daily usage. Limits default to Workers Free and can be edited.' }}</p>
-              <label class="form-group">
+              <label class="form-group cf-usage-threshold">
                 <span class="form-label">{{ trans.cloudflareUsageThreshold || 'Threshold (%)' }}</span>
                 <input v-model.number="settings.cloudflare_usage_rule.percent" type="number" min="1" max="100" class="form-input">
               </label>
-              <fieldset class="nz-notify-targets">
+              <fieldset class="nz-notify-targets cf-usage-limits">
                 <legend>{{ trans.cloudflareUsageLimits || 'Metrics and daily reference limits' }}</legend>
-                <div v-for="metric in CLOUDFLARE_USAGE_METRICS" :key="metric" class="billing-node-row">
-                  <label class="nz-notify-target">
+                <div class="cf-usage-color-guide" aria-label="CF usage severity">
+                  <span><i aria-hidden="true"></i>&lt; 70%</span>
+                  <span><i aria-hidden="true"></i>70%–&lt;90%</span>
+                  <span><i aria-hidden="true"></i>≥ 90%</span>
+                </div>
+                <div v-for="metric in CLOUDFLARE_USAGE_METRICS" :key="metric" class="cf-usage-limit-row">
+                  <label class="cf-usage-limit-label">
                     <input v-model="settings.cloudflare_usage_rule.metrics" type="checkbox" :value="metric">
-                    {{ trans.cloudflareUsageMetric?.[metric] || CLOUDFLARE_USAGE_LABELS[metric] }}
+                    <span>{{ trans.cloudflareUsageMetric?.[metric] || CLOUDFLARE_USAGE_LABELS[metric] }}</span>
                   </label>
                   <input v-model.number="settings.cloudflare_usage_rule.limits[metric]" :aria-label="trans.cloudflareUsageMetric?.[metric] || CLOUDFLARE_USAGE_LABELS[metric]" type="number" min="1" step="1" class="form-input">
                 </div>
@@ -657,7 +667,7 @@
           <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'cloudflare')">{{ saving ? trans.saving : trans.saveConfig }}</button>
         </div>
         <div v-if="d1UsageObservedAt" class="mt-2 text-muted text-sm">
-          {{ trans.cfUsageLastChecked || 'Last query' }}：{{ new Date(d1UsageObservedAt).toLocaleString() }}
+          {{ trans.cfUsageLastChecked || 'Last query' }}：{{ formatCloudflareQueryTime(d1UsageObservedAt) }}
         </div>
       </div>
 
@@ -870,7 +880,7 @@ import TotpPanel from './TotpPanel.vue'
 import PasskeyManager from './PasskeyManager.vue'
 import NotificationChannelFields from './NotificationChannelFields.vue'
 import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
-import { CLOUDFLARE_USAGE_METRICS, CLOUDFLARE_USAGE_FREE_LIMITS, CLOUDFLARE_USAGE_LABELS, normalizeCloudflareUsageRule } from '../../../../shared/cloudflare-usage.js'
+import { CLOUDFLARE_USAGE_METRICS, CLOUDFLARE_USAGE_FREE_LIMITS, CLOUDFLARE_USAGE_LABELS, formatCloudflareQueryTime, normalizeCloudflareUsageRule } from '../../../../shared/cloudflare-usage.js'
 import {
   blankNotificationChannel, MAX_NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES,
   NOTIFICATION_CHANNEL_TYPES, normalizeNotificationDelivery, notificationChannelPreferences
@@ -1547,6 +1557,21 @@ defineExpose({ validateCspField })
 </script>
 
 <style scoped>
+.cf-usage-threshold { width: min(9rem, 100%); }
+.cf-usage-limits { box-sizing: border-box; min-width: 0; width: 100%; max-width: 32rem; }
+.cf-usage-limit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 8rem); align-items: center; gap: 0.75rem; padding-block: 0.25rem; }
+.cf-usage-limit-label { display: flex; min-width: 0; align-items: center; gap: 0.55rem; }
+.cf-usage-limit-label input[type="checkbox"] { width: 1rem; height: 1rem; flex: 0 0 1rem; margin: 0; }
+.cf-usage-limit-row > .form-input { min-width: 0; width: 100%; }
+.cf-usage-color-guide { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; padding: 0.15rem 0 0.45rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.cf-usage-color-guide span { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.cf-usage-color-guide i { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #10b981; }
+.cf-usage-color-guide span:nth-child(2) i { background: #f97316; }
+.cf-usage-color-guide span:nth-child(3) i { background: #ef4444; }
+@media (max-width: 440px) {
+  .cf-usage-limit-row { grid-template-columns: minmax(0, 1fr) minmax(5rem, 6rem); gap: 0.5rem; }
+}
+
 .billing-node-hint { margin: 0 0 10px; }
 .billing-node-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(52px, 84px) auto; align-items: center; gap: 8px; margin: 0 0 8px; }
 .billing-node-name { overflow-wrap: anywhere; }

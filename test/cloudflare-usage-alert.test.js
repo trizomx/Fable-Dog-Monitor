@@ -6,7 +6,7 @@ import { canViewCloudflareUsage, checkCloudflareUsage, readCloudflareUsage } fro
 import { listNoticeEvents, readVisibleNoticeEvent } from '../src/features/publicNotices/events.js';
 import { loadSiteSettings, saveSiteOptions } from '../src/utils/settings.js';
 import { generateToken } from '../src/middleware/auth.js';
-import { CLOUDFLARE_USAGE_FREE_LIMITS, normalizeCloudflareUsageRule } from '../src/shared/cloudflare-usage.js';
+import { CLOUDFLARE_USAGE_FREE_LIMITS, formatCloudflareQueryTime, normalizeCloudflareUsageRule, parseCloudflareUsageDisplayTimezone } from '../src/shared/cloudflare-usage.js';
 
 const today = new Date().toISOString().slice(0, 10);
 const now = Date.parse(today + 'T09:00:00Z');
@@ -90,6 +90,15 @@ test('scheduled usage claims one poll per slot, groups threshold alerts, and saf
   assert.equal(guestForbidden.headers.get('cache-control'),'private, no-store');
   const before=(await (await worker.fetch(request('/api/config'),env,ctx)).json()).features;
   assert.notEqual(before.fable_cloudflare_usage,true);
+  assert.ok(['Asia/Shanghai','Asia/Chongqing'].includes(before.fable_cloudflare_timezone));
+  const invalidZone = await post({action:'save_settings',settings:{cloudflare_usage_display_timezone:'Mars/Olympus'}},jwt);
+  assert.equal(invalidZone.status,400);
+  const zone = await post({action:'save_settings',settings:{cloudflare_usage_display_timezone:'America/Los_Angeles'}},jwt);
+  assert.equal(zone.status,200,await zone.clone().text());
+  const afterZone = (await (await worker.fetch(request('/api/config'),env,ctx)).json()).features;
+  assert.equal(afterZone.fable_cloudflare_timezone,'America/Los_Angeles');
+  assert.notEqual(afterZone.fable_cloudflare_usage,true,'changing time zone does not grant access to usage');
+
   const adminRead=await worker.fetch(request('/api/cloudflare-usage',{headers:{authorization:'Bearer '+jwt}}),env,ctx);
   assert.equal(adminRead.status,200,await adminRead.clone().text());
   assert.equal((await adminRead.json()).snapshot.usage.rowsRead,usage.rowsRead);
@@ -143,4 +152,10 @@ test('scheduled usage claims one poll per slot, groups threshold alerts, and saf
   assert.equal((await wrongCredentials.json()).snapshot,null);
   await saveSiteOptions(DB,{cloudflare_token:'fixture-token-rotated'});
   assert.equal(await readCloudflareUsage(DB,await loadSiteSettings(DB),nextDay),null);
+});
+
+test('admin Cloudflare query display uses UTC+8 without shifting the stored date', () => {
+  assert.equal(formatCloudflareQueryTime(Date.UTC(2026,11,10,18,23,45),'en-GB'),'11/12/2026, 02:23:45 (UTC+8)');
+  assert.equal(parseCloudflareUsageDisplayTimezone('UTC+8'),'Etc/GMT-8');
+  assert.equal(parseCloudflareUsageDisplayTimezone('UTC+20'),null);
 });

@@ -1,3 +1,22 @@
+export const CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE = 'Asia/Shanghai';
+
+// Presentation only. Do not use this setting for analytics day keys or alerts.
+export function parseCloudflareUsageDisplayTimezone(value) {
+  if (typeof value !== 'string') return null;
+  let zone = value.trim();
+  const offset = /^UTC([+-])(\d{1,2})(?::00)?$/i.exec(zone);
+  if (offset) {
+    const hours = Number(offset[2]);
+    if (hours > (offset[1] === '+' ? 14 : 12)) return null;
+    zone = hours ? 'Etc/GMT' + (offset[1] === '+' ? '-' : '+') + hours : 'UTC';
+  }
+  if (!zone) return CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE;
+  if (zone.length > 64 || !/^[A-Za-z0-9_+/-]+$/.test(zone)) return null;
+  try {
+    return new Intl.DateTimeFormat('en', {timeZone:zone}).resolvedOptions().timeZone;
+  } catch { return null; }
+}
+
 export const CLOUDFLARE_USAGE_METRICS = Object.freeze([
   'd1Read','d1Write','workersRequests','doRequests','doDuration'
 ]);
@@ -28,4 +47,13 @@ export function normalizeCloudflareUsageRule(value) {
   const limits = {...CLOUDFLARE_USAGE_FREE_LIMITS,...value.limits};
   if (Object.values(limits).some(limit => !Number.isSafeInteger(limit) || limit <= 0)) return null;
   return {percent:value.percent,publicNotice:value.publicNotice,metrics:[...new Set(value.metrics)],limits};
+}
+
+// The displayed query clock is UTC+8; analytics day keys remain UTC.
+export function formatCloudflareQueryTime(at, locale) {
+  const stamp = new Intl.DateTimeFormat(locale, {
+    year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',
+    second:'2-digit', hourCycle:'h23', timeZone:'Asia/Shanghai'
+  }).format(at);
+  return stamp + ' (UTC+8)';
 }

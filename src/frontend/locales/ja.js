@@ -597,6 +597,8 @@ export default {
   cloudflareTokenPlaceholder: 'Cloudflare API Token',
   cloudflareTokenTip: '使用量を照会するには Account Analytics Read 権限が必要です。',
   queryD1Quota: 'CF アカウント使用量を照会',
+  cloudflareUsageDisplayTimezone: "CF 表示タイムゾーン",
+  cloudflareUsageDisplayTimezoneTip: "通知ベルの表示時刻のみ変更します。使用量のリセットは UTC 00:00 のままです。未入力時は UTC+8。",
   d1UsageQueried: "Cloudflare の使用量を取得しました。",
   cfUsageRefresh: "使用量を更新",
   cfUsageView: "使用量を表示",

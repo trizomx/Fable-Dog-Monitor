@@ -83,7 +83,7 @@ it("accepts a privacy-preserving Cloudflare summary without a metric and does no
 
 it("preserves the winning Cloudflare metric and distinguishes the three exact warning bands", () => {
 	const cloud = {id:"cf:winner", name:"Cloudflare", kind:"cloudflare", phase:"notice", started_at:123};
-	const levels = [[0,"green"],[69.999,"green"],[70,"blue"],[89.999,"blue"],[90,"red"],[100,"red"],[150,"red"]] as const;
+	const levels = [[0,"green"],[69.999,"green"],[70,"orange"],[89.999,"orange"],[90,"red"],[100,"red"],[150,"red"]] as const;
 	const events = levels.map(([usage_percent])=>({...cloud,metric:"d1Read",usage_percent}));
 	expect(readNoticeLedger({version:1,mode:"guest-dot",more:false,events})?.events).toEqual(events);
 	expect(levels.map(([percent])=>cloudflareUsageSeverity(percent))).toEqual(levels.map(([,color])=>color));

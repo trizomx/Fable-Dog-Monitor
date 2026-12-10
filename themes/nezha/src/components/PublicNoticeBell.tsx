@@ -1,3 +1,4 @@
+import { formatCloudflareQueryTime } from "@/lib/cloudflare-usage";
 import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, ChevronLeft, ChevronRight, CircleCheck, ReceiptText, Pin } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,12 +7,12 @@ import { formatExpiryInstant } from "@/lib/expiry";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
 import { cloudflareUsageSeverity, formatNoticeBilling, isCloudflareNoticeMetric, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
 import { safeLocalStorage } from "@/lib/storage";
-import { CloudflareUsagePane } from "./CloudflareUsagePane";
+import { CloudflareUsagePane, useCloudflareUsageSnapshot } from "./CloudflareUsagePane";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 type NoticeRow = Omit<NoticeEvent, "started_at" | "read"> & {started_at?: number; read?: boolean};
-const cloudflareDots = { green: "bg-emerald-500", blue: "bg-blue-500", red: "bg-red-500" } as const;
+const cloudflareDots = { green: "bg-emerald-500", orange: "bg-orange-500", red: "bg-red-500" } as const;
 const guestSeenKey = "fable:notice-guest-seen:v1:" + monitorOrigin;
 
 function NoticePaneBody({ open, pane, children }: {open:boolean; pane?:string; children:ReactNode}) {
@@ -58,8 +59,8 @@ function NoticePaneBody({ open, pane, children }: {open:boolean; pane?:string; c
 	</div>;
 }
 
-function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, usageScope, usageOnly }: {
-	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean; requestedAt?: number; usageScope?: string; usageOnly?: boolean;
+function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, usageScope, usageOnly, usageZone }: {
+	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean; requestedAt?: number; usageScope?: string; usageZone?: string; usageOnly?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -247,7 +248,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 					<h2 data-notice-heading="" className={`text-sm font-semibold transition-[margin-inline-start] duration-200 ease-out motion-reduce:transition-none ${hasBack ? "ms-7" : "ms-0"}`}>{showingUsage ? usageTitle : title}</h2>
 				</div>
 				<NoticePaneBody open={open} pane={showingId}>
-				{showingUsage ? (open && usageScope ? <CloudflareUsagePane scope={usageScope} /> : null) : selected && details && exactTime ? (
+				{showingUsage ? (open && usageScope ? <CloudflareUsagePane scope={usageScope} zone={usageZone} /> : null) : selected && details && exactTime ? (
 					<section data-notice-time-details="" aria-label={selected.name} className="max-h-[min(55vh,24rem)] overflow-y-auto px-4 py-4">
 						<div className="flex items-start gap-2.5">
 							<span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${details.dotColor}`} />
@@ -261,7 +262,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 						</div>
 						<dl className="mt-4 border-t border-border/70 pt-3 text-xs">
 							<dt className="text-muted-foreground">{t(selected.kind === "cloudflare" ? "publicNotice.cfUsagePreviousQuery" : "publicNotice.eventTime")}</dt>
-							<dd className="mt-1 break-words tabular-nums"><time dateTime={exactTime.toISOString()}>{detailTimeFormat.format(exactTime)}</time></dd>
+							<dd className="mt-1 break-words tabular-nums"><time dateTime={exactTime.toISOString()}>{selected.kind === "cloudflare" ? formatCloudflareQueryTime(exactTime, locale, {exact:true,zone:usageZone,showOffset:true}) : detailTimeFormat.format(exactTime)}</time></dd>
 						</dl>
 						{readError === selected.id && <button type="button" className="mt-3 text-xs text-muted-foreground underline" onClick={() => void markRead(selected)}>{t("publicNotice.readRetry")}</button>}
 					</section>
@@ -272,9 +273,9 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 							const {recovered, Icon, dotColor, summary, summaryColor, amount} = describe(item);
 							const isUnread = !guestDot && item.read === false && !currentAck?.ids.has(item.id);
 							const timestamp = item.started_at === undefined ? null : new Date(item.started_at);
-							const timeText = timestamp ? timeFormat.format(timestamp) : "";
+							const timeText = timestamp ? (item.kind === "cloudflare" ? formatCloudflareQueryTime(timestamp, locale, {exact:true,zone:usageZone}) : timeFormat.format(timestamp)) : "";
 							const usageTimeLabel = timestamp && item.kind === "cloudflare"
-								? `${t("publicNotice.cfUsagePreviousQuery")}: ${timeText}`
+								? `${t("publicNotice.cfUsagePreviousQuery")}: ${formatCloudflareQueryTime(timestamp, locale, {exact:true,zone:usageZone,showOffset:true})}`
 								: undefined;
 							const opensUsage = Boolean(usageScope && item.kind === "cloudflare");
 							const clickable = timestamp && (signedIn || opensUsage);
@@ -333,13 +334,15 @@ export function PublicNoticeBell() {
 	const usageScope = config.features?.fable_cloudflare_usage === true
 		? `${config.authorization === true ? "admin" : "visitor"}:${config.historySession ?? 0}`
 		: undefined;
+	// Keep the authorized snapshot warm while the bell is closed.
+	useCloudflareUsageSnapshot(usageScope);
 	const ledger = readNoticeLedger(config.features?.fable_notice_events);
 	if (ledger) return <NoticePopover key={`ledger:${config.authorization}:${ledger.guestDot}`} items={ledger.events}
-		unread={ledger.unread} more={ledger.more} signedIn={config.authorization === true} guestDot={ledger.guestDot} requestedAt={config.noticeRequestStartedAt} usageScope={usageScope} />;
+		unread={ledger.unread} more={ledger.more} signedIn={config.authorization === true} guestDot={ledger.guestDot} requestedAt={config.noticeRequestStartedAt} usageScope={usageScope} usageZone={config.features?.fable_cloudflare_timezone} />;
 	const legacy = readPublicNotices(config.features?.fable_public_notices);
 	if (legacy === null) return usageScope
-		? <NoticePopover key={`cf-usage:${usageScope}`} items={[]} unread={0} more={false} signedIn={false} guestDot={false} usageOnly usageScope={usageScope} />
+		? <NoticePopover key={`cf-usage:${usageScope}`} items={[]} unread={0} more={false} signedIn={false} guestDot={false} usageOnly usageScope={usageScope} usageZone={config.features?.fable_cloudflare_timezone} />
 		: null;
 	const items: NoticeRow[] = legacy.map(item => ({...item, kind:"kind" in item ? item.kind : "expiry", phase:"notice", read:item.read}));
-	return <NoticePopover items={items} unread={items.filter(item => !item.read).length} more={false} signedIn={false} guestDot={false} usageScope={usageScope} />;
+	return <NoticePopover items={items} unread={items.filter(item => !item.read).length} more={false} signedIn={false} guestDot={false} usageScope={usageScope} usageZone={config.features?.fable_cloudflare_timezone} />;
 }

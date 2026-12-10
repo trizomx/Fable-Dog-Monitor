@@ -26,7 +26,7 @@
 		"cfUsageOpenAlert": "Ver detalles del uso de Cloudflare",
 		"cfUsageDay": "Fecha de uso (UTC): {{day}}",
 		"cfUsagePreviousQuery": "Última consulta",
-		"cfUsageChecked": "Última consulta (UTC): {{time}}",
+		"cfUsageChecked": "Última consulta: {{time}}",
 		"cfUsageEmpty": "Aún no hay datos de uso",
 		"cfUsageUnavailable": "El uso de CF no está disponible temporalmente",
 		"cfUsage_d1Read": "Filas de D1 leídas",

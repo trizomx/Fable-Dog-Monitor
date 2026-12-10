@@ -597,6 +597,8 @@ export default {
   invalidCloudflareUsageRule: 'Select at least one metric and enter a valid alert threshold and daily limit.',
   cloudflareTokenTip: 'Requires Account Analytics Read permission to query usage.',
   queryD1Quota: 'Query CF Account Usage',
+  cloudflareUsageDisplayTimezone: "CF display time zone",
+  cloudflareUsageDisplayTimezoneTip: "Only changes timestamps in the bell. Usage resets at 00:00 UTC. Leave blank for UTC+8.",
   d1UsageQueried: "Cloudflare account usage retrieved.",
   cfUsageRefresh: "Refresh usage",
   cfUsageView: "View usage",

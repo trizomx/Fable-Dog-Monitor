@@ -1,6 +1,6 @@
 import { getD1DailyUsage } from '../features/cloudflareUsage/analytics.js';
 import { readAdminCloudflareUsage, storeManualCloudflareUsage } from '../features/cloudflareUsage/store.js';
-import { normalizeCloudflareUsageRule } from '../shared/cloudflare-usage.js';
+import { normalizeCloudflareUsageRule, parseCloudflareUsageDisplayTimezone } from '../shared/cloudflare-usage.js';
 export { estimateDurableObjectsBillableRequests, summarizeDurableObjectsUsage } from '../features/cloudflareUsage/analytics.js';
 import { normalizeTrafficResetSchedule, normalizeTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { optIntoRenewalScan } from '../features/renewal/store.js';
@@ -908,6 +908,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
     if (data.action === 'save_settings') {
       const settings = data.settings || {};
+      const cfDisplayTimezone = settings.cloudflare_usage_display_timezone === undefined ? undefined
+        : parseCloudflareUsageDisplayTimezone(settings.cloudflare_usage_display_timezone);
+      if (cfDisplayTimezone === null) return createBadRequestResponse('invalidNotificationTimezone');
       if (!String(sys?.password || '').trim() && !String(settings.password || '')) {
         return createBadRequestResponse('passwordRequired');
       }
@@ -1058,6 +1061,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizedResourceAlertRules;
           } else if (['wss_report_enabled', 'public_notice_enabled', 'public_notice_guest_enabled', 'public_notice_guest_shared', 'cloudflare_usage_front_enabled', 'cloudflare_usage_guest_enabled'].includes(field)) {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
+          } else if (field === 'cloudflare_usage_display_timezone') {
+            siteOptions[field] = cfDisplayTimezone;
           } else if (field === 'wss_report_hours') {
             siteOptions[field] = normalizeWssReportHours(settings[field]);
           } else if (field === 'auto_discovery') {

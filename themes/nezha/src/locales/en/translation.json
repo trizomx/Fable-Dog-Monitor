@@ -26,7 +26,7 @@
 		"cfUsageOpenAlert": "View Cloudflare usage details",
 		"cfUsageDay": "Usage date (UTC): {{day}}",
 		"cfUsagePreviousQuery": "Last queried",
-		"cfUsageChecked": "Last queried (UTC): {{time}}",
+		"cfUsageChecked": "Last queried: {{time}}",
 		"cfUsageEmpty": "No usage snapshot yet",
 		"cfUsageUnavailable": "CF usage is temporarily unavailable",
 		"cfUsage_d1Read": "D1 rows read",

@@ -73,7 +73,7 @@ export function isCloudflareNoticeMetric(value: unknown): value is CloudflareNot
 }
 
 export function cloudflareUsageSeverity(percent: number | undefined) {
-	return percent === undefined ? undefined : percent >= 90 ? "red" : percent >= 70 ? "blue" : "green";
+	return percent === undefined ? undefined : percent >= 90 ? "red" : percent >= 70 ? "orange" : "green";
 }
 
 export type NoticeEvent = {

@@ -606,6 +606,8 @@ export default {
   cloudflareUsageMetric: {"d1Read": "D1 讀取列數", "d1Write": "D1 寫入列數", "workersRequests": "Workers 請求數", "doRequests": "DO 請求數（估算）", "doDuration": "DO 時長（GB-s）"},
   cloudflareTokenTip: '查詢用量需要「帳戶分析讀取」權限。',
   queryD1Quota: '查詢 CF 帳戶用量',
+  cloudflareUsageDisplayTimezone: "CF 前台顯示時區",
+  cloudflareUsageDisplayTimezoneTip: "只影響前台鈴鐺中的查詢時間，用量仍在 UTC 00:00 重置。留空使用 UTC+8。",
   d1UsageQueried: "CF 帳戶用量查詢成功",
   cfUsageRefresh: "手動更新",
   cfUsageView: "查看用量",

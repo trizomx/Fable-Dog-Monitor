@@ -597,6 +597,8 @@ export default {
   cloudflareTokenPlaceholder: 'Cloudflare API Token',
   cloudflareTokenTip: 'Memerlukan izin Account Analytics Read untuk kueri penggunaan.',
   queryD1Quota: 'Kueri Penggunaan Akun CF',
+  cloudflareUsageDisplayTimezone: "Zona waktu tampilan CF",
+  cloudflareUsageDisplayTimezoneTip: "Hanya mengubah waktu di lonceng. Penggunaan direset pukul 00:00 UTC. Kosong berarti UTC+8.",
   d1UsageQueried: "Penggunaan akun Cloudflare berhasil diambil.",
   cfUsageRefresh: "Perbarui penggunaan",
   cfUsageView: "Lihat penggunaan",
