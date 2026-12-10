@@ -119,6 +119,10 @@ function getEnvApiBases(env) {
 
 function injectAppearanceSettings(html, settings, env = {}) {
   let modifiedHtml = stripCspMeta(html);
+  // Opt-in marker understood by both the bundled frontend and our Nezha theme.
+  const theme = normalizePreferredTheme(settings.preferred_theme);
+  modifiedHtml = modifiedHtml.replace(/<meta name="cfsm-startup-theme" content="auto"\s*\/?\s*>/,
+    `<meta name="cfsm-startup-theme" content="${theme}">`);
 
   modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);
   modifiedHtml = injectFavicon(modifiedHtml, settings.favicon);
@@ -536,10 +540,7 @@ export async function serveFrontend(request, env, settings = null) {
   const html = files['dashboard.html'];
 
   if (html) {
-    const theme = normalizePreferredTheme(settings.preferred_theme);
-    const themedHtml = html.replace('<meta name="cfsm-startup-theme" content="auto">',
-      `<meta name="cfsm-startup-theme" content="${theme}">`);
-    return buildHtmlResponse(themedHtml, settings, request, env);
+    return buildHtmlResponse(html, settings, request, env);
   }
 
   return new Response('Frontend not available. Please build the frontend first with `npm run build:frontend`.', {

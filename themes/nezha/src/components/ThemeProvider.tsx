@@ -34,9 +34,11 @@ export function ThemeProvider({
 }: ThemeProviderProps) {
 	const [theme, setTheme] = useState<Theme>(() => {
 		const stored = safeLocalStorage.getItem(storageKey);
-		return stored === "light" || stored === "dark" || stored === "system"
-			? stored
-			: defaultTheme;
+		if (stored === "light" || stored === "dark" || stored === "system")
+			return stored;
+		const siteTheme = typeof document === "undefined" ? undefined
+			: document.querySelector<HTMLMetaElement>('meta[name="cfsm-startup-theme"]')?.content;
+		return siteTheme === "light" || siteTheme === "dark" ? siteTheme : defaultTheme;
 	});
 
 	useLayoutEffect(() => {

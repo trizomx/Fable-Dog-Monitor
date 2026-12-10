@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="cfsm-startup-theme" content="auto">
     <meta name="theme-color" content="hsl(0 0% 98%)" />
     <script>
       ;(() => {
@@ -34,7 +36,9 @@
           updateThemeColor(resolvedTheme)
         }
 
-        let theme = "system"
+        const siteTheme = document.querySelector('meta[name="cfsm-startup-theme"]')?.content
+        const defaultTheme = siteTheme === "light" || siteTheme === "dark" ? siteTheme : "system"
+        let theme = defaultTheme
 
         try {
           const storedTheme = localStorage.getItem(storageKey)
@@ -42,7 +46,7 @@
             theme = storedTheme
           }
         } catch (_e) {
-          theme = "system"
+          theme = defaultTheme
         }
 
         applyResolvedTheme(resolveTheme(theme))
