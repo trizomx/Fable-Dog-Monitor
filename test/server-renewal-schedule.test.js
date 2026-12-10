@@ -96,4 +96,45 @@ test('D1 keeps legacy behavior and advances opted-in nodes once at due time, inc
   assert.ok(publicRows.every(r=>!Object.hasOwn(r,'renewal_schedule')));
   assert.equal((await edit(2,{renewal_schedule:{mode:'legacy'}})).status,200);
   assert.equal((await get(2)).renewal_schedule,null);
+
+  const first=await get(1);
+  const nextWall='2040-03-31T17:04:26';
+  const ruleInput={mode:'months',interval:1};
+  const pause=()=>edit(1,{...exact,expire_date:first.expire_date,expire_at_local:nextWall,
+    auto_renewal:'0',renewal_schedule:{...ruleInput,enabled:false},expected_expiry:first});
+  let racedPause=false;
+  const racingDB={prepare:DB.prepare.bind(DB),batch:async batch=>{
+    const result=await pause();
+    assert.equal(result.status,200,await result.clone().text());
+    racedPause=true;
+    return DB.batch(batch);
+  }};
+  await advanceDueRenewals(racingDB,first.expire_at_ms);
+  assert.equal(racedPause,true,'pause executed after the cron read and before its stale write');
+  const held=await get(1);
+  assert.equal(held.expire_at_ms,first.expire_at_ms);
+  const pausedRule=parseRenewalSchedule(held.renewal_schedule);
+  assert.equal(pausedRule.mode,'manual');
+  assert.equal(pausedRule.resume.anchor_date,date);
+  assert.equal(pausedRule.resume.interval,1);
+  assert.equal(nextRenewal(held,held.renewal_schedule,held.expire_at_ms),null);
+  const stale=await edit(1,{...exact,renewal_schedule:{...ruleInput,enabled:false},expected_expiry:first});
+  assert.equal(stale.status,400,'a stale modal cannot overwrite the paused baseline');
+  assert.deepEqual(await get(1),held);
+  const pausedBackup=(await (await post('export_servers')).json()).servers.find(s=>s.id===id(1));
+  assert.equal((await post('import_servers',{servers:[{...pausedBackup,id:id(6)}]})).status,200);
+  assert.deepEqual(await get(6),held,'backups preserve the paused state and retained schedule');
+  const sameDate={...exact,expire_date:held.expire_date,expire_at_local:nextWall};
+  const oldClient=await edit(1,{...sameDate,auto_renewal:'1',renewal_schedule:ruleInput});
+  assert.equal(oldClient.status,200);
+  assert.equal((await get(1)).renewal_schedule,held.renewal_schedule,'old clients cannot accidentally unpause');
+  const resume=await edit(1,{...sameDate,renewal_schedule:{...ruleInput,enabled:true},expected_expiry:held});
+  assert.equal(resume.status,200);
+  assert.equal((await get(1)).expire_at_ms,held.expire_at_ms);
+  assert.equal(parseRenewalSchedule((await get(1)).renewal_schedule).anchor_date,date);
+  await advanceDueRenewals(DB,held.expire_at_ms-1);
+  assert.equal((await get(1)).expire_at_ms,held.expire_at_ms);
+  await advanceDueRenewals(DB,held.expire_at_ms);
+  assert.equal((await get(1)).expire_at_ms,Date.parse('2040-04-30T17:04:26+09:00'));
+  assert.equal((await get(6)).expire_at_ms,held.expire_at_ms);
 });

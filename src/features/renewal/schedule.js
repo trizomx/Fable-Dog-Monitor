@@ -21,18 +21,22 @@ function config(value) {
   return {mode,interval,zone,day};
 }
 
+function parseAnchoredRule(value) {
+  const rule = config(value);
+  if (!rule || rule.mode === 'manual' || parseDate(value.anchor_date) === null) return null;
+  const anchor = value.anchor_ms ?? null;
+  if (anchor !== null && (anchor % 1000 !== 0 || expiryWallTime(anchor,rule.zone).slice(0,10) !== value.anchor_date)) return null;
+  return {v:1,...rule,anchor_date:value.anchor_date,anchor_ms:anchor};
+}
+
 export function parseRenewalSchedule(raw) {
   try {
     const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (value?.v !== 1) return null;
-    const rule = config(value);
-    if (!rule) return null;
-    if (rule.mode === 'manual') return {v:1,...rule};
-    const date = parseDate(value.anchor_date);
-    if (date === null) return null;
-    const anchor = value.anchor_ms ?? null;
-    if (anchor !== null && (anchor % 1000 !== 0 || expiryWallTime(anchor,rule.zone).slice(0,10) !== value.anchor_date)) return null;
-    return {v:1,...rule,anchor_date:value.anchor_date,anchor_ms:anchor};
+    if (value.mode !== 'manual') return parseAnchoredRule(value);
+    // Older Workers only look at mode and therefore also leave a paused rule off.
+    const resume = parseAnchoredRule(value.resume);
+    return resume ? {v:1,mode:'manual',resume} : {v:1,mode:'manual'};
   } catch { return null; }
 }
 
@@ -40,15 +44,20 @@ export function makeRenewalSchedule(input, expiry, previousExpiry = {}, previous
   if (input === null || input?.mode === 'legacy') return null;
   if (input === undefined && !previousRaw) return null;
   const previous = parseRenewalSchedule(previousRaw);
+  const previousRule = previous?.resume || previous;
   const imported = backup ? parseRenewalSchedule(input) : null;
-  if (backup && imported && (imported.mode === 'manual' ||
-      ((expiry.expire_at_ms == null) === (imported.anchor_ms === null) &&
-       (imported.anchor_ms === null || imported.zone === expiry.expire_timezone) &&
-       imported.anchor_date <= expiry.expire_date))) return JSON.stringify(imported);
-  let supplied = input === undefined ? previous : input;
+  if (imported) {
+    const anchor = imported.resume || imported;
+    if (anchor.mode === 'manual' ||
+      ((expiry.expire_at_ms == null) === (anchor.anchor_ms === null) &&
+       (anchor.anchor_ms === null || anchor.zone === expiry.expire_timezone) &&
+       anchor.anchor_date <= expiry.expire_date)) return JSON.stringify(imported);
+  }
+  let supplied = input === undefined ? previousRule : input;
   if (typeof supplied === 'string' && backup) {
     try { supplied = JSON.parse(supplied); } catch { return false; }
   }
+  if (supplied?.enabled !== undefined && typeof supplied.enabled !== 'boolean') return false;
   const rule = config(supplied);
   if (!rule) return false;
   if (rule.mode === 'manual') return JSON.stringify({v:1,...rule});
@@ -57,8 +66,11 @@ export function makeRenewalSchedule(input, expiry, previousExpiry = {}, previous
   const sameTime = expiry.expire_date === previousExpiry.expire_date &&
     (expiry.expire_at_ms ?? null) === (previousExpiry.expire_at_ms ?? null) &&
     (expiry.expire_timezone ?? null) === (previousExpiry.expire_timezone ?? null);
-  if (sameTime && previous && Object.keys(rule).every(k=>previous[k] === rule[k])) return JSON.stringify(previous);
-  return JSON.stringify({v:1,...rule,anchor_date:expiry.expire_date,anchor_ms:expiry.expire_at_ms ?? null});
+  const sameRule = previousRule && Object.keys(rule).every(k=>previousRule[k] === rule[k]);
+  const anchored = sameTime && sameRule ? previousRule :
+    {v:1,...rule,anchor_date:expiry.expire_date,anchor_ms:expiry.expire_at_ms ?? null};
+  const enabled = supplied.enabled ?? !previous?.resume;
+  return JSON.stringify(enabled ? anchored : {v:1,mode:'manual',resume:anchored});
 }
 
 function candidate(rule, steps) {

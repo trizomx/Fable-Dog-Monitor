@@ -1453,7 +1453,15 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       try {
         await ensureServerExpiryColumns(env.DB);
         await ensureTrafficResetColumns(env.DB);
-        const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule FROM servers WHERE id = ?').bind(id).first() || {};
+        const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule,auto_renewal FROM servers WHERE id = ?').bind(id).first() || {};
+        if (data.expected_expiry !== undefined) {
+          const expected = data.expected_expiry;
+          if (!expected || typeof expected !== 'object' || Array.isArray(expected) ||
+              ['expire_date','expire_at_ms','expire_timezone','renewal_schedule'].some(key =>
+                !Object.hasOwn(expected,key) || (expected[key] ?? null) !== (oldExpiry[key] ?? null))) {
+            return createBadRequestResponse('settingsWriteConflict');
+          }
+        }
         const incomingRule = data.renewal_schedule;
         const legacyAdvance = incomingRule === undefined ? !oldExpiry.renewal_schedule : incomingRule === null || incomingRule?.mode === 'legacy';
         const billingData = normalizeServerBillingData(data, legacyAdvance);
@@ -1476,7 +1484,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             traffic_reset_timezone = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_timezone ELSE ? END,
             traffic_reset_recurrence = CASE WHEN ? = 1 THEN traffic_reset_recurrence ELSE ? END,
             collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
-          WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ?
+          WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ? AND auto_renewal IS ?
         `).bind(
           name || '',
           server_group || 'Default',
@@ -1518,7 +1526,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           offline_history === undefined ? null : Number(normalizeBooleanFlag(offline_history)),
           normalizeBooleanFlag(is_hidden),
           normalizePctOrNull(traffic_alert_percent),
-          id, oldExpiry.expire_date ?? null, oldExpiry.expire_at_ms ?? null, oldExpiry.expire_timezone ?? null, oldExpiry.renewal_schedule ?? null
+          id, oldExpiry.expire_date ?? null, oldExpiry.expire_at_ms ?? null, oldExpiry.expire_timezone ?? null, oldExpiry.renewal_schedule ?? null, oldExpiry.auto_renewal ?? null
         ).run();
         if (saved.meta?.changes === 0 && oldExpiry.expire_date !== undefined) return createBadRequestResponse('settingsWriteConflict');
       } catch (e) {

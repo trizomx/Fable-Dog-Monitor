@@ -1598,7 +1598,7 @@ export async function checkExpiringServers(db, options = {}) {
       const renewal = renewExpireDateIfNeeded(s.expire_date, billingCycle, legacyAutoRenewal, now, Math.min(reminderDays, 5));
       if (renewal.renewed) {
         const saved = await db.prepare(
-          'UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ? AND expire_at_ms IS NULL'
+          'UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ? AND expire_at_ms IS NULL AND auto_renewal IN (\'1\',\'true\')'
         ).bind(renewal.expire_date, billingCycle, s.id, s.expire_date).run();
         if (saved.meta?.changes === 0) continue;
         s.expire_date = renewal.expire_date;

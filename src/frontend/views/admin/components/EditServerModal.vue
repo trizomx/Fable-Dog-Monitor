@@ -91,6 +91,14 @@
             <option value="months">{{ trans.renewalMonths }}</option>
           </select>
         </label>
+        <div class="form-group flex-1">
+          <label class="checkbox-item no-margin">
+            <input type="checkbox" name="edit_auto_renewal"
+              :checked="editForm.renewal_mode !== 'manual' && editForm.auto_renewal" :disabled="editForm.renewal_mode === 'manual'"
+              @change="editForm.auto_renewal = $event.target.checked">
+            <b>{{ trans.autoRenewal }}</b>
+          </label>
+        </div>
         <div v-if="['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
           <label for="fable-renewal-interval" class="form-label">{{ editForm.renewal_mode === 'days' ? trans.renewalIntervalDays : trans.renewalIntervalMonths }}</label>
           <SuggestionInput v-if="editForm.renewal_mode === 'months'" id="fable-renewal-interval" name="renewal_interval" type="number"
@@ -237,15 +245,6 @@
       </div>
 
       <div class="form-row">
-        <div v-if="!editForm.renewal_mode || editForm.renewal_mode === 'legacy'" class="form-group flex-1">
-          <div class="checkbox-item no-margin">
-            <input type="checkbox" v-model="editForm.auto_renewal">
-            <label>
-              <b>{{ trans.autoRenewal }}</b>
-            </label>
-          </div>
-        </div>
-
         <div class="form-group">
           <div class="checkbox-item no-margin">
             <input type="checkbox" :checked="editForm.auto_update" @change="handleAutoUpdateChange">
@@ -296,7 +295,7 @@ import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { currentLang } from '../../../utils/i18n.js'
 import { formatServerExpiry, parseExpiryWallTime } from '../../../../shared/expiry-schedule.js'
 import { makeRenewalSchedule, nextRenewal } from '../../../../features/renewal/schedule.js'
-import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePrice, renewExpireDateIfNeeded } from '../../../utils/server.js'
+import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePrice } from '../../../utils/server.js'
 
 const editForm = defineModel('editForm', { type: Object, required: true })
 const expiryZones = [...new Set(['UTC','Asia/Shanghai','Asia/Taipei','Asia/Tokyo','America/Los_Angeles',...(Intl.supportedValuesOf?.('timeZone') || [])])]
@@ -406,32 +405,17 @@ function changeRenewalRule(event) {
 
 const renewalPreview = computed(() => {
   const f = editForm.value
-  if (!['days','months'].includes(f.renewal_mode) || !f.expire_date) return ''
+  if (!f.auto_renewal || !['days','months'].includes(f.renewal_mode) || !f.expire_date) return ''
   const explicit = f.expire_mode === 'precise'
   const zone = explicit ? f.expire_timezone : f.renewal_zone
   const instant = parseExpiryWallTime(`${f.expire_date}T${explicit ? f.expire_time : '12:00:00'}`,zone,explicit ? f.expire_disambiguation : 'earlier')
   if (!instant) return ''
   const current = explicit ? instant : {expire_date:f.expire_date,expire_at_ms:null,expire_timezone:null}
-  const raw = makeRenewalSchedule({mode:f.renewal_mode, interval:f.renewal_interval,
+  const raw = makeRenewalSchedule({mode:f.renewal_mode, enabled:true, interval:f.renewal_interval,
     day:f.renewal_day === '' ? null : f.renewal_day, zone},current,f.original_expiry,f.renewal_original)
   const next = raw && nextRenewal(current,raw,instant.expire_at_ms)
   return next ? formatServerExpiry({...next,expire_timezone:explicit ? instant.expire_timezone : null}) : ''
 })
-
-watch(
-  () => [editForm.value.auto_renewal, editForm.value.billing_cycle, editForm.value.expire_date, editForm.value.expire_mode, editForm.value.renewal_mode],
-  () => {
-    if (!editForm.value.auto_renewal || editForm.value.expire_mode === 'precise' || (editForm.value.renewal_mode && editForm.value.renewal_mode !== 'legacy')) return
-    const renewal = renewExpireDateIfNeeded(
-      editForm.value.expire_date,
-      editForm.value.billing_cycle,
-      editForm.value.auto_renewal
-    )
-    if (renewal.renewed) {
-      editForm.value.expire_date = renewal.expire_date
-    }
-  }
-)
 
 watch(
   isWssReportEnabled,
