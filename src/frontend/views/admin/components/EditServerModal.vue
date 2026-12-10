@@ -151,6 +151,27 @@
         </div>
       </div>
 
+      <div v-if="Number(editForm.reset_day) > 0" class="form-row mobile-two-row">
+        <label class="form-group flex-1">
+          <span class="form-label">{{ trans.trafficResetPrecision }} <HelpTooltip :text="trans.trafficResetPrecisionTip" /></span>
+          <select v-model="editForm.traffic_reset_precise" name="traffic_reset_precision" class="form-select">
+            <option :value="false">{{ trans.trafficResetLegacy }}</option>
+            <option :value="true">{{ trans.trafficResetExact }}</option>
+          </select>
+        </label>
+        <template v-if="editForm.traffic_reset_precise">
+          <label class="form-group flex-1">
+            <span class="form-label">{{ trans.trafficResetClock }}</span>
+            <input type="time" step="1" v-model="editForm.traffic_reset_time" name="traffic_reset_time" class="form-input">
+          </label>
+          <div class="form-group flex-1">
+            <label for="fable-traffic-reset-zone" class="form-label">{{ trans.trafficResetTimezone }}</label>
+            <NotificationTimezoneInput id="fable-traffic-reset-zone" v-model.trim="editForm.traffic_reset_timezone" :zones="expiryZones" :label="trans.trafficResetTimezone" />
+          </div>
+        </template>
+      </div>
+      <p v-if="Number(editForm.reset_day) > 0 && editForm.traffic_reset_precise" class="text-muted text-sm">{{ trans.trafficResetAgentHint }}</p>
+
       <div class="form-row mobile-two-row">
         <div class="form-group flex-1">
           <label class="form-label">

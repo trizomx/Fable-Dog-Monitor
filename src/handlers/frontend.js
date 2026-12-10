@@ -1,4 +1,4 @@
-import { loadSettings } from '../utils/settings.js';
+import { loadSettings, normalizePreferredTheme } from '../utils/settings.js';
 import {
   DEFAULT_SITE_TITLE,
   THEME_ASSET_CACHE_TTL_SECONDS,
@@ -536,7 +536,10 @@ export async function serveFrontend(request, env, settings = null) {
   const html = files['dashboard.html'];
 
   if (html) {
-    return buildHtmlResponse(html, settings, request, env);
+    const theme = normalizePreferredTheme(settings.preferred_theme);
+    const themedHtml = html.replace('<meta name="cfsm-startup-theme" content="auto">',
+      `<meta name="cfsm-startup-theme" content="${theme}">`);
+    return buildHtmlResponse(themedHtml, settings, request, env);
   }
 
   return new Response('Frontend not available. Please build the frontend first with `npm run build:frontend`.', {

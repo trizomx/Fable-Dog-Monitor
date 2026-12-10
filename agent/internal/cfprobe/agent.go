@@ -42,19 +42,23 @@ type Agent struct {
 	// 上面那次“带 id 的补报”完成后才启动 WSS，保证补报一定走 POST（md5 比对 + 入库）。
 	discoverySyncPending atomic.Bool
 
-	mu         sync.RWMutex
-	probes     ProbeSnapshot
-	basic      BasicStats
-	basicAt    time.Time
-	fullAt     time.Time
-	prevNet    NetBytes
-	prevTime   time.Time
-	prevDisk   DiskIOCounters
-	prevDiskAt time.Time
-	diskIO     DiskIOStats
-	monthlyRX  uint64
-	monthlyTX  uint64
-	clock      calibratedClock
+	mu                     sync.RWMutex
+	probes                 ProbeSnapshot
+	basic                  BasicStats
+	basicAt                time.Time
+	fullAt                 time.Time
+	prevNet                NetBytes
+	prevTime               time.Time
+	prevDisk               DiskIOCounters
+	prevDiskAt             time.Time
+	diskIO                 DiskIOStats
+	monthlyRX              uint64
+	trafficRule            *trafficResetSchedule
+	trafficRuleMemo        string
+	trafficCheckpoint      trafficState
+	trafficCheckpointRetry time.Time
+	monthlyTX              uint64
+	clock                  calibratedClock
 
 	samples                  []metricSample
 	lastSample               time.Time
@@ -309,19 +313,19 @@ func (a *Agent) loop(ctx context.Context) error {
 			if a.discoveryAbandoned() {
 				return ErrAutoDiscoveryFailed
 			}
-			resetTimer(timer, a.tickInterval())
+			resetTimer(timer, a.nextTrafficAwareTick())
 		case <-a.wake:
 			a.tick()
 			if a.discoveryAbandoned() {
 				return ErrAutoDiscoveryFailed
 			}
-			resetTimer(timer, a.tickInterval())
+			resetTimer(timer, a.nextTrafficAwareTick())
 		case change := <-a.endpointCommits:
 			change.done <- a.commitEndpointMigration(change)
 		case req := <-a.remoteConfig:
 			err := a.applyRemoteConfigWithOptions(req.body, req.headers, req.allowMissingMD5)
 			req.done <- err
-			resetTimer(timer, a.tickInterval())
+			resetTimer(timer, a.nextTrafficAwareTick())
 		}
 	}
 }
@@ -652,6 +656,57 @@ func autoDiscoveryFailureHint(code string) string {
 	}
 }
 
+func (a *Agent) preciseTrafficRule(cfg Config) *trafficResetSchedule {
+	key := fmt.Sprintf("%d|%s|%s|%s", cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone, cfg.Interface)
+	if key != a.trafficRuleMemo {
+		a.trafficRuleMemo = key
+		a.trafficRule, _ = parseTrafficResetSchedule(cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone)
+		a.trafficCheckpoint = trafficState{}
+		a.trafficCheckpointRetry = time.Time{}
+	}
+	return a.trafficRule
+}
+
+func (a *Agent) nextTrafficAwareTick() time.Duration {
+	d := a.tickInterval()
+	if next := a.trafficCheckpoint.NextReset; next > 0 {
+		now := time.Now()
+		boundary := time.Unix(next, 0)
+		if a.trafficCheckpointRetry.After(boundary) {
+			boundary = a.trafficCheckpointRetry
+		}
+		delay := boundary.Sub(now)
+		if delay > 0 && delay < d {
+			return delay
+		}
+		if delay <= 0 {
+			return time.Millisecond
+		}
+	}
+	return d
+}
+
+func (a *Agent) checkpointPreciseTraffic(cfg Config, rule *trafficResetSchedule, current NetBytes, err error, now time.Time) {
+	if err == nil {
+		var st trafficState
+		st, err = calcPreciseTraffic(a.paths.TrafficFile, current, rule, cfg.Interface, now)
+		if err == nil {
+			a.trafficCheckpoint = st
+			a.monthlyRX, a.monthlyTX = st.RXPeriod, st.TXPeriod
+			a.trafficCheckpointRetry = time.Time{}
+			return
+		}
+	}
+	if a.trafficCheckpoint.LastCheck == 0 {
+		st := readTrafficState(a.paths.TrafficFile)
+		if st.Interface == cfg.Interface && st.LastCheck > 0 {
+			a.monthlyRX, a.monthlyTX = st.RXPeriod, st.TXPeriod
+		}
+	}
+	a.trafficCheckpointRetry = now.Add(time.Second)
+	a.log.warnfOnce("traffic-precise-state", "precise traffic checkpoint unavailable: %v", err)
+}
+
 func (a *Agent) tick() {
 	now := time.Now()
 	if a.discoveryAbandoned() {
@@ -659,7 +714,15 @@ func (a *Agent) tick() {
 		a.samples = nil
 		return
 	}
+	cfg := a.configSnapshot()
+	trafficRule := a.preciseTrafficRule(cfg)
+	trafficDue := trafficRule != nil && !now.Before(a.trafficCheckpointRetry) &&
+		(a.trafficCheckpoint.NextReset == 0 || now.Unix() >= a.trafficCheckpoint.NextReset)
 	if a.reportPauseRemaining(now) > 0 {
+		if trafficDue {
+			net, err := readNetBytes(cfg.Interface)
+			a.checkpointPreciseTraffic(cfg, trafficRule, net, err, now)
+		}
 		// 熔断期间停止采样与序列化，这是 CPU 的主要节省点。
 		// 缓冲里剩下的样本属于熔断前的窗口，直接丢弃：恢复后补发会带旧时间戳，
 		// 服务端按样本时间分桶时会出现错位数据。samples 只由本 goroutine 写入，
@@ -667,7 +730,6 @@ func (a *Agent) tick() {
 		a.samples = nil
 		return
 	}
-	cfg := a.configSnapshot()
 	reportInterval := time.Duration(cfg.ReportInterval) * time.Second
 	if reportInterval < time.Second {
 		reportInterval = time.Duration(defaultReportIntervalSec) * time.Second
@@ -686,6 +748,10 @@ func (a *Agent) tick() {
 		shouldSample = a.lastSample.IsZero() || now.Sub(a.lastSample) >= collectInterval
 	}
 	if !shouldWSSReport && !shouldPostReport && !shouldSample {
+		if trafficDue {
+			net, err := readNetBytes(cfg.Interface)
+			a.checkpointPreciseTraffic(cfg, trafficRule, net, err, now)
+		}
 		return
 	}
 	reportDue := shouldWSSReport || shouldPostReport
@@ -697,6 +763,9 @@ func (a *Agent) tick() {
 		a.refreshRealtimeBasicStats()
 	}
 	netNow, netErr := readNetBytes(cfg.Interface)
+	if trafficRule != nil && (fullDue || trafficDue) {
+		a.checkpointPreciseTraffic(cfg, trafficRule, netNow, netErr, time.Now())
+	}
 	netNow, rxSpeed, txSpeed := a.networkRates(now, netNow, netErr)
 
 	cpu := "0.00"
@@ -706,13 +775,13 @@ func (a *Agent) tick() {
 
 	if fullDue {
 		// Failed reads must not replace the persisted counter baseline with zero.
-		if netErr == nil {
+		if trafficRule == nil && netErr == nil {
 			var err error
 			a.monthlyRX, a.monthlyTX, err = calcMonthlyTraffic(a.paths.TrafficFile, netNow, cfg.ResetDay, cfg.Interface)
 			if err != nil {
 				a.log.warnfOnce("traffic-state", "monthly traffic checkpoint failed: %v", err)
 			}
-		} else if a.fullAt.IsZero() {
+		} else if trafficRule == nil && a.fullAt.IsZero() {
 			// Startup and configuration refresh must retain valid saved totals
 			// even if the first network read fails. Keep live cached totals later.
 			a.monthlyRX, a.monthlyTX = readMonthlyTrafficTotals(a.paths.TrafficFile, cfg.ResetDay, cfg.Interface, now)
@@ -847,49 +916,52 @@ func (a *Agent) buildMetrics(cfg Config, cpu string, netNow NetBytes, rxSpeed, t
 	}
 	b := a.basic
 	return Metrics{
-		CPU:          cpu,
-		RAMTotal:     uintString(b.MemTotalMB),
-		RAMUsed:      uintString(b.MemUsedMB),
-		SwapTotal:    uintString(b.SwapTotalMB),
-		SwapUsed:     uintString(b.SwapUsedMB),
-		DiskTotal:    uintString(b.DiskTotalMB),
-		DiskUsed:     uintString(b.DiskUsedMB),
-		Disk:         diskIO,
-		LoadAvg:      firstNonEmpty(b.LoadAvg, "0 0 0"),
-		BootTime:     strconv.FormatInt(b.BootTimeMS, 10),
-		NetRX:        uintString(netNow.RX),
-		NetTX:        uintString(netNow.TX),
-		NetRXMonthly: uintString(rxMonthly),
-		NetTXMonthly: uintString(txMonthly),
-		NetInSpeed:   uintString(rxSpeed),
-		NetOutSpeed:  uintString(txSpeed),
-		OS:           firstNonEmpty(b.OSName, runtime.GOOS),
-		Arch:         firstNonEmpty(b.Arch, fallbackArch()),
-		Kernel:       b.Kernel,
-		CPUInfo:      firstNonEmpty(b.CPUInfo, fallbackArch()),
-		CPUCores:     intString(b.CPUCores),
-		GPUInfo:      b.GPUInfo,
-		Processes:    intString(b.Processes),
-		TCPConn:      intString(b.TCPConn),
-		UDPConn:      intString(b.UDPConn),
-		IPv4:         firstNonEmpty(probes.IPv4, "0"),
-		IPv6:         firstNonEmpty(probes.IPv6, "0"),
-		PingCT:       probeRTTValue(cfg.CTNode, probes.CT),
-		PingCU:       probeRTTValue(cfg.CUNode, probes.CU),
-		PingCM:       probeRTTValue(cfg.CMNode, probes.CM),
-		PingBD:       probeRTTValue(cfg.BDNode, probes.BD),
-		PingNode1:    probeRTTValue(cfg.Node1, probes.Node1),
-		PingNode2:    probeRTTValue(cfg.Node2, probes.Node2),
-		PingNode3:    probeRTTValue(cfg.Node3, probes.Node3),
-		PingNode4:    probeRTTValue(cfg.Node4, probes.Node4),
-		LossCT:       probeLossValue(cfg.CTNode, probes.CT),
-		LossCU:       probeLossValue(cfg.CUNode, probes.CU),
-		LossCM:       probeLossValue(cfg.CMNode, probes.CM),
-		LossBD:       probeLossValue(cfg.BDNode, probes.BD),
-		LossNode1:    probeLossValue(cfg.Node1, probes.Node1),
-		LossNode2:    probeLossValue(cfg.Node2, probes.Node2),
-		LossNode3:    probeLossValue(cfg.Node3, probes.Node3),
-		LossNode4:    probeLossValue(cfg.Node4, probes.Node4),
+		CPU:                    cpu,
+		RAMTotal:               uintString(b.MemTotalMB),
+		RAMUsed:                uintString(b.MemUsedMB),
+		SwapTotal:              uintString(b.SwapTotalMB),
+		SwapUsed:               uintString(b.SwapUsedMB),
+		DiskTotal:              uintString(b.DiskTotalMB),
+		DiskUsed:               uintString(b.DiskUsedMB),
+		Disk:                   diskIO,
+		LoadAvg:                firstNonEmpty(b.LoadAvg, "0 0 0"),
+		BootTime:               strconv.FormatInt(b.BootTimeMS, 10),
+		NetRX:                  uintString(netNow.RX),
+		NetTX:                  uintString(netNow.TX),
+		NetRXMonthly:           uintString(rxMonthly),
+		NetTXMonthly:           uintString(txMonthly),
+		TrafficResetKey:        a.trafficCheckpoint.ScheduleKey,
+		TrafficPeriodStartedAt: a.trafficCheckpoint.PeriodStart * 1000,
+		TrafficNextResetAt:     a.trafficCheckpoint.NextReset * 1000,
+		NetInSpeed:             uintString(rxSpeed),
+		NetOutSpeed:            uintString(txSpeed),
+		OS:                     firstNonEmpty(b.OSName, runtime.GOOS),
+		Arch:                   firstNonEmpty(b.Arch, fallbackArch()),
+		Kernel:                 b.Kernel,
+		CPUInfo:                firstNonEmpty(b.CPUInfo, fallbackArch()),
+		CPUCores:               intString(b.CPUCores),
+		GPUInfo:                b.GPUInfo,
+		Processes:              intString(b.Processes),
+		TCPConn:                intString(b.TCPConn),
+		UDPConn:                intString(b.UDPConn),
+		IPv4:                   firstNonEmpty(probes.IPv4, "0"),
+		IPv6:                   firstNonEmpty(probes.IPv6, "0"),
+		PingCT:                 probeRTTValue(cfg.CTNode, probes.CT),
+		PingCU:                 probeRTTValue(cfg.CUNode, probes.CU),
+		PingCM:                 probeRTTValue(cfg.CMNode, probes.CM),
+		PingBD:                 probeRTTValue(cfg.BDNode, probes.BD),
+		PingNode1:              probeRTTValue(cfg.Node1, probes.Node1),
+		PingNode2:              probeRTTValue(cfg.Node2, probes.Node2),
+		PingNode3:              probeRTTValue(cfg.Node3, probes.Node3),
+		PingNode4:              probeRTTValue(cfg.Node4, probes.Node4),
+		LossCT:                 probeLossValue(cfg.CTNode, probes.CT),
+		LossCU:                 probeLossValue(cfg.CUNode, probes.CU),
+		LossCM:                 probeLossValue(cfg.CMNode, probes.CM),
+		LossBD:                 probeLossValue(cfg.BDNode, probes.BD),
+		LossNode1:              probeLossValue(cfg.Node1, probes.Node1),
+		LossNode2:              probeLossValue(cfg.Node2, probes.Node2),
+		LossNode3:              probeLossValue(cfg.Node3, probes.Node3),
+		LossNode4:              probeLossValue(cfg.Node4, probes.Node4),
 	}
 }
 
@@ -1320,26 +1392,28 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 		return err
 	}
 	allowed := map[string]bool{
-		"collect_interval":    true,
-		"report_interval":     true,
-		"wss_report_interval": true,
-		"reset_day":           true,
-		"schema_version":      true,
-		"custom_ct":           true,
-		"custom_cu":           true,
-		"custom_cm":           true,
-		"custom_bd":           true,
-		"node_1":              true,
-		"node_2":              true,
-		"node_3":              true,
-		"node_4":              true,
-		"interface":           true,
-		"connection_mode":     true,
-		"ping_mode":           true,
-		"offline_history":     true,
-		"rx_correction":       true,
-		"tx_correction":       true,
-		"update":              true,
+		"collect_interval":       true,
+		"report_interval":        true,
+		"wss_report_interval":    true,
+		"reset_day":              true,
+		"traffic_reset_time":     true,
+		"traffic_reset_timezone": true,
+		"schema_version":         true,
+		"custom_ct":              true,
+		"custom_cu":              true,
+		"custom_cm":              true,
+		"custom_bd":              true,
+		"node_1":                 true,
+		"node_2":                 true,
+		"node_3":                 true,
+		"node_4":                 true,
+		"interface":              true,
+		"connection_mode":        true,
+		"ping_mode":              true,
+		"offline_history":        true,
+		"rx_correction":          true,
+		"tx_correction":          true,
+		"update":                 true,
 	}
 	for key := range values {
 		if !allowed[key] {
@@ -1396,6 +1470,10 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 	if reset < 0 || reset > 31 {
 		return fmt.Errorf("invalid reset_day %d", reset)
 	}
+	resetTime, resetZone := values.Get("traffic_reset_time"), values.Get("traffic_reset_timezone")
+	if _, err := parseTrafficResetSchedule(reset, resetTime, resetZone); err != nil {
+		return err
+	}
 	if values.Get("schema_version") != configSchemaVersion {
 		return fmt.Errorf("invalid schema_version %s", values.Get("schema_version"))
 	}
@@ -1430,6 +1508,7 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 		nextCfg.CollectInterval = effectiveCollect
 		nextCfg.ReportInterval = report
 		nextCfg.ResetDay = reset
+		nextCfg.TrafficResetTime, nextCfg.TrafficResetZone = resetTime, resetZone
 		nextCfg.CTNode = values.Get("custom_ct")
 		nextCfg.CUNode = values.Get("custom_cu")
 		nextCfg.CMNode = values.Get("custom_cm")
@@ -1513,6 +1592,8 @@ func remoteConfigDiffers(cfg Config, values url.Values, collect, report, reset i
 	return cfg.CollectInterval != collect ||
 		cfg.ReportInterval != report ||
 		cfg.ResetDay != reset ||
+		cfg.TrafficResetTime != values.Get("traffic_reset_time") ||
+		cfg.TrafficResetZone != values.Get("traffic_reset_timezone") ||
 		cfg.CTNode != values.Get("custom_ct") ||
 		cfg.CUNode != values.Get("custom_cu") ||
 		cfg.CMNode != values.Get("custom_cm") ||

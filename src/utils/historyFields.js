@@ -141,7 +141,10 @@ export const HISTORY_TABLE_COLUMNS = Object.freeze([
   ['ip_v6', "TEXT DEFAULT '0'"],
   ['boot_time', "TEXT DEFAULT ''"],
   ['net_rx_monthly', 'REAL DEFAULT 0'],
-  ['net_tx_monthly', 'REAL DEFAULT 0']
+  ['net_tx_monthly', 'REAL DEFAULT 0'],
+  ['traffic_reset_key', 'TEXT'],
+  ['traffic_period_started_at_ms', 'INTEGER'],
+  ['traffic_next_reset_at_ms', 'INTEGER']
 ]);
 
 export const HISTORY_INSERT_COLUMNS = Object.freeze(

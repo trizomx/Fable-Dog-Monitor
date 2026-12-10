@@ -182,6 +182,10 @@ func readConfig(path string) (Config, error) {
 	cfg.Node4 = values["NODE_4"]
 	cfg.Interface, _ = normalizeInterfaceList(values["INTERFACE"])
 	cfg.ResetDay = parseIntDefault(values["RESET_DAY"], cfg.ResetDay)
+	cfg.TrafficResetTime, cfg.TrafficResetZone = values["TRAFFIC_RESET_TIME"], values["TRAFFIC_RESET_TIMEZONE"]
+	if _, err := parseTrafficResetSchedule(cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone); err != nil {
+		return cfg, err
+	}
 	cfg.ConnectionMode, _ = normalizeConnectionMode(values["CONNECTION_MODE"])
 	cfg.PingMode, _ = normalizePingMode(values["PING_MODE"])
 	cfg.PingSource, _ = normalizePingSource(values["PING_SOURCE"])
@@ -234,6 +238,10 @@ func writeConfig(path string, cfg Config) error {
 	writeKV("NODE_4", cfg.Node4)
 	writeKV("INTERFACE", cfg.Interface)
 	writeKV("RESET_DAY", strconv.Itoa(cfg.ResetDay))
+	if cfg.TrafficResetTime != "" {
+		writeKV("TRAFFIC_RESET_TIME", cfg.TrafficResetTime)
+		writeKV("TRAFFIC_RESET_TIMEZONE", cfg.TrafficResetZone)
+	}
 	writeKV("CONNECTION_MODE", cfg.ConnectionMode)
 	writeKV("PING_MODE", cfg.PingMode)
 	writeKV("PING_SOURCE", cfg.PingSource)

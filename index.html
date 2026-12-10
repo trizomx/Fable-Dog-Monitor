@@ -9,23 +9,34 @@
   <link rel="apple-touch-icon" href="favicon.png">
   <link rel="manifest" href="manifest.json">
   <meta name="apiBase" content="">
+  <meta name="cfsm-startup-theme" content="auto">
   <script>
     (() => {
-      if (!/^\/admin(?:\/|$)/.test(location.pathname) && !/^#\/?admin(?:\?|$)/.test(location.hash)) return;
-      let preference;
+      const isAdmin = /^\/admin(?:\/|$)/.test(location.pathname) || /^#\/?admin(?:\?|$)/.test(location.hash);
+      const normalize = value => String(value || '').trim().toLowerCase();
+      const isPreference = value => ['light', 'dark', 'auto'].includes(value);
+      const siteDefault = normalize(document.querySelector('meta[name="cfsm-startup-theme"]')?.content);
+      let stored;
       try {
-        preference = localStorage.getItem('theme_preference') || localStorage.getItem('admin_resolved_theme');
+        stored = normalize(localStorage.getItem('theme_preference'));
       } catch (_) {}
-      if (preference !== 'light' && preference !== 'dark') {
-        preference = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      }
-      document.documentElement.dataset.adminTheme = preference;
+      const preference = isPreference(stored) ? stored : siteDefault;
+      const resolved = preference === 'light' || preference === 'dark'
+        ? preference
+        : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset[isAdmin ? 'adminTheme' : 'publicBootTheme'] = resolved;
     })();
   </script>
   <style>
     #loading { position: fixed; inset: 0; display: grid; place-items: center; z-index: 10001; background: var(--bg-primary, #0a0e14); }
     #loading .loading-content { text-align: center; }
     #loading .loading-text { color: var(--text-secondary, #8b949e); }
+    html[data-public-boot-theme="light"] { background: #f5f5f0; color-scheme: light; }
+    html[data-public-boot-theme="light"] #loading { background: #f5f5f0; color-scheme: light; }
+    html[data-public-boot-theme="light"] #loading .loading-text { color: #5c5c5c; }
+    html[data-public-boot-theme="light"] #loading .loading-spinner { border-color: #d4d4c8; border-top-color: #1a7f5a; }
+    html[data-public-boot-theme="dark"] { background: #0a0e14; color-scheme: dark; }
+    html[data-public-boot-theme="dark"] #loading { background: #0a0e14; color-scheme: dark; }
     html[data-admin-theme="light"], html[data-admin-theme="light"] body, html[data-admin-theme="light"] #loading { background: #fafafa; color-scheme: light; }
     html[data-admin-theme="light"] #loading .loading-text { color: #525252; }
     html[data-admin-theme="light"] #loading .loading-spinner { border-color: #e5e5e5; border-top-color: #171717; }

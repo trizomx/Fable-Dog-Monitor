@@ -624,6 +624,7 @@ import { applyMikusThemeOptions } from '../../utils/themeOptions.js'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY, STORAGE } from '../../utils/constants.js'
 import { usePasswordVisibility } from '../../composables/usePasswordVisibility'
 import { useTurnstile } from './composables/useTurnstile'
+import { normalizeTrafficResetSchedule } from '../../../shared/traffic-reset-schedule.js'
 import { expiryWallTime, expiryWallDisambiguation, parseExpiryWallTime } from '../../../shared/expiry-schedule.js'
 import { parseRenewalSchedule } from '../../../features/renewal/schedule.js'
 import { detectBillingCycle, detectCurrencySymbol, normalizeBillingCycle, normalizeCurrency, normalizePrice } from '../../utils/server.js'
@@ -1142,6 +1143,9 @@ const editForm = ref({
   traffic_alert_percent: null,
   interface: '',
   reset_day: 1,
+  traffic_reset_precise: false,
+  traffic_reset_time: '',
+  traffic_reset_timezone: '',
   collect_interval: 0,
   report_interval: 60,
   wss_report_interval: 2,
@@ -2109,6 +2113,10 @@ const createEditFormFromServer = (server) => ({
     traffic_alert_percent: server.traffic_alert_percent ?? '',
     interface: server.interface || '',
     reset_day: server.reset_day ?? 1,
+    traffic_reset_precise: !!(server.traffic_reset_time && server.traffic_reset_timezone),
+    traffic_reset_time: server.traffic_reset_time || '',
+    traffic_reset_timezone: server.traffic_reset_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    traffic_next_reset_at_ms: server.traffic_next_reset_at_ms ?? null,
     collect_interval: server.collect_interval ?? 0,
     report_interval: server.report_interval || 60,
     wss_report_interval: server.wss_report_interval || 2,
@@ -2170,12 +2178,21 @@ const buildExpiryPayload = (form, dateOnly = false) => {
   return {expire_mode:'date', expire_date:form.expire_date}
 }
 
+const buildTrafficResetPayload = (form) => {
+  if (!form.traffic_reset_precise || Number(form.reset_day) === 0)
+    return {traffic_reset_time:null,traffic_reset_timezone:null}
+  const rule = normalizeTrafficResetSchedule(form.reset_day,form.traffic_reset_time,form.traffic_reset_timezone)
+  return rule ? {traffic_reset_time:rule.clock,traffic_reset_timezone:rule.zone} : null
+}
+
 const buildEditPayloadFromForm = (form, canonicalDateOnly = false) => {
   const pingNodeValidation = getPingNodeValidation(form)
   if (!pingNodeValidation.valid) {
     return { error: buildPingNodeError(pingNodeValidation.field) }
   }
 
+  const trafficResetPayload = buildTrafficResetPayload(form)
+  if (!trafficResetPayload) return {error:trans.value.invalidTrafficResetSchedule}
   const normalizedBillingCycle = normalizeBillingCycle(form.billing_cycle)
   const normalizedAutoRenewal = form.auto_renewal ? '1' : '0'
   const normalizedPrice = normalizePrice(form.price)
@@ -2202,6 +2219,7 @@ const buildEditPayloadFromForm = (form, canonicalDateOnly = false) => {
       traffic_alert_percent: normalizeTrafficAlertPercentField(form.traffic_alert_percent),
       interface: form.interface,
       reset_day: form.reset_day,
+      ...trafficResetPayload,
       collect_interval: form.collect_interval,
       report_interval: form.report_interval,
       wss_report_interval: form.wss_report_interval,
@@ -2233,6 +2251,9 @@ const saveEdit = async () => {
     notifyWarning(buildPingNodeError(pingNodeValidation.field))
     return
   }
+
+  const trafficResetPayload = buildTrafficResetPayload(editForm.value)
+  if (!trafficResetPayload) return notifyWarning(trans.value.invalidTrafficResetSchedule)
 
   const normalizedBillingCycle = normalizeBillingCycle(editForm.value.billing_cycle)
   const normalizedAutoRenewal = editForm.value.auto_renewal ? '1' : '0'
@@ -2281,6 +2302,7 @@ const saveEdit = async () => {
     traffic_alert_percent: normalizeTrafficAlertPercentField(editForm.value.traffic_alert_percent),
     interface: editForm.value.interface,
     reset_day: editForm.value.reset_day,
+    ...trafficResetPayload,
     collect_interval: editForm.value.collect_interval,
     report_interval: editForm.value.report_interval,
     wss_report_interval: editForm.value.wss_report_interval,

@@ -16,6 +16,7 @@ export async function updateDatabase(db) {
   try {
     const serversCols = await addServerColumns(db);
     await ensureServerExpiryColumns(db);
+    await ensureTrafficResetColumns(db);
     results.push({ name: 'servers 表列更新', ...serversCols });
     
     const cleanupServers = await cleanupServerExtraColumns(db);
@@ -69,6 +70,21 @@ export function ensureServerExpiryColumns(db) {
     await db.prepare('CREATE INDEX IF NOT EXISTS idx_servers_renewal_due ON servers(expire_at_ms,expire_date) WHERE renewal_schedule IS NOT NULL').run();
   })().catch(error => { expiryColumns.delete(db); throw error; }));
   return expiryColumns.get(db);
+}
+
+const trafficResetColumns = new WeakMap();
+export function ensureTrafficResetColumns(db) {
+  if (!trafficResetColumns.has(db)) trafficResetColumns.set(db, (async () => {
+    const {results} = await db.prepare('PRAGMA table_info(servers)').all();
+    const known = new Set(results.map(x=>x.name));
+    for (const name of ['traffic_reset_time','traffic_reset_timezone']) {
+      if (!known.has(name)) {
+        try { await db.prepare(`ALTER TABLE servers ADD COLUMN ${name} TEXT`).run(); }
+        catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
+      }
+    }
+  })().catch(e => {trafficResetColumns.delete(db);throw e;}));
+  return trafficResetColumns.get(db);
 }
 
 export async function addServerColumns(db) {

@@ -258,7 +258,7 @@ func parseNvidiaFloat(raw string) any {
 }
 
 func metricsToMap(m Metrics) map[string]any {
-	return map[string]any{
+	result := map[string]any{
 		"cpu":            m.CPU,
 		"ram_total":      m.RAMTotal,
 		"ram_used":       m.RAMUsed,
@@ -303,6 +303,12 @@ func metricsToMap(m Metrics) map[string]any {
 		"loss_node_3":    m.LossNode3,
 		"loss_node_4":    m.LossNode4,
 	}
+	if m.TrafficResetKey != "" && m.TrafficNextResetAt > 0 {
+		result["traffic_reset_key"] = m.TrafficResetKey
+		result["traffic_period_started_at_ms"] = m.TrafficPeriodStartedAt
+		result["traffic_next_reset_at_ms"] = m.TrafficNextResetAt
+	}
+	return result
 }
 
 func diskIOStatsFromCounters(prev, current DiskIOCounters, elapsedSeconds float64) DiskIOStats {

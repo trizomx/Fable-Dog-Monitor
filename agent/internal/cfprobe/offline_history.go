@@ -16,7 +16,7 @@ func isFableReleaseVersion(version string) bool {
 	case legacyFableReleaseVersion, "1.1.5d", "1.1.5e", "1.1.5f", "1.1.5g", "1.1.5h", "1.1.5i", "1.1.5j", "1.1.5k", "1.1.5l", "1.1.5m":
 		return true
 	}
-	return false
+	return trafficReleaseSupported(version)
 }
 
 func offlineCapableVersion(version string) string {

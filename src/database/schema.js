@@ -1,9 +1,10 @@
+import { normalizeTrafficResetObservation, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
 import { mergeOfflineHistory, pruneOfflineHistory } from './offlineHistory.js';
 import { getAllServers, getLatestMetricsCache, setLatestMetricsCache, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration, clearAllCaches } from '../utils/cache.js';
 import { saveSiteOptions, debug, normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../utils/settings.js';
 import { attachDiskMetricsObject, flattenDiskMetrics, isDisabledProbeMetric, normalizeProbeMetricRow } from '../utils/metrics.js';
 import { ensureServerOptimization, buildHistoryId, getServerHistoryInfo, getHistoryIdRange } from './indexOptimization.js';
-import { addHistoryColumns, ensureServerExpiryColumns } from './updateDatabase.js';
+import { addHistoryColumns, ensureServerExpiryColumns, ensureTrafficResetColumns } from './updateDatabase.js';
 import {
   buildSparseHistoryQuery,
   MAX_HISTORY_HOURS,
@@ -94,6 +95,8 @@ export async function initDatabase(db) {
           traffic_alert_state TEXT,
           "interface" TEXT DEFAULT '',
           reset_day INTEGER DEFAULT 1,
+          traffic_reset_time TEXT,
+          traffic_reset_timezone TEXT,
           collect_interval INTEGER DEFAULT 0,
           report_interval INTEGER DEFAULT 60,
           wss_report_interval INTEGER DEFAULT 2,
@@ -122,6 +125,7 @@ export async function initDatabase(db) {
       debug('检查servers表优化状态');
       await ensureServerOptimization(db);
       await ensureServerExpiryColumns(db);
+      await ensureTrafficResetColumns(db);
     }
 
     // 确保 metrics_history 表存在（主键 id 已编码分区与时间，无需二级索引）
@@ -601,6 +605,7 @@ export async function saveMetricsHistory(db, serverId, historyPartitionId, metri
 
   const insertHistoryRow = async () => {
     const diskMetrics = flattenDiskMetrics(metrics);
+    const traffic = supportsPreciseTrafficReset(agentVersion) ? normalizeTrafficResetObservation(metrics) : null;
 
     await db.prepare(`
     INSERT INTO metrics_history (
@@ -661,7 +666,10 @@ export async function saveMetricsHistory(db, serverId, historyPartitionId, metri
     metrics.ip_v6 || '0',
     metrics.boot_time || '',
     parseFloat(metrics.net_rx_monthly) || 0,
-    parseFloat(metrics.net_tx_monthly) || 0
+    parseFloat(metrics.net_tx_monthly) || 0,
+    traffic?.key ?? null,
+    traffic?.start ?? null,
+    traffic?.next ?? null
     ).run();
   };
 

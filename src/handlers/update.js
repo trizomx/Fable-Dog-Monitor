@@ -1,3 +1,4 @@
+import { normalizeTrafficResetObservation, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
 import { hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { MIGRATION_TRIAL_HEADER, validateMigrationTrial, acknowledgeMigrationTrial } from '../features/agentMigration/handlers.js';
 import { saveMetricsHistory } from '../database/schema.js';
@@ -57,6 +58,12 @@ function buildPayloadForBroadcast(id, metrics = {}, extra = {}) {
   payload.id = id;
   payload.region = extra.region || '';
   payload.agent_version = extra.agentVersion || metrics.agent_version || '';
+  const traffic = supportsPreciseTrafficReset(payload.agent_version) && normalizeTrafficResetObservation(metrics);
+  if (traffic) {
+    payload.traffic_reset_key = traffic.key;
+    payload.traffic_period_started_at_ms = traffic.start;
+    payload.traffic_next_reset_at_ms = traffic.next;
+  }
   payload.last_updated = extra.timestamp || metrics.timestamp || Date.now();
   payload.timestamp = payload.last_updated;
   return coerceNumericMetricFields(payload);
@@ -786,7 +793,7 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
       const settings = await loadSiteSettings(env.DB);
       if (authState) authState.ua = settings.ua;
       const wssStateHeaders = buildAgentWssStateHeaders(settings);
-      const descriptor = await describeAgentConfig(serverDetail, settings, clientConfigSchema, supportsOfflineHistory(agentVersion));
+      const descriptor = await describeAgentConfig(serverDetail, settings, clientConfigSchema, supportsOfflineHistory(agentVersion), supportsPreciseTrafficReset(agentVersion));
       const clientConfigMd5 = (request.headers.get(AGENT_CONFIG_MD5_HEADER) || '').trim().toLowerCase();
       const hasCorrection = descriptor.correction !== null;
       const md5Changed = clientConfigMd5 !== descriptor.md5;

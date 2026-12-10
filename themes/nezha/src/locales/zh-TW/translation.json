@@ -65,6 +65,8 @@
 		"totalDownload": "總下載"
 	},
 	"trafficQuota": {
+		"preciseResetAt": "下次重置：{{time}}",
+		"preciseResetPending": "等待 Agent 確認重置時間",
 		"label": "流量配額",
 		"waiting": "等待回報",
 		"noReset": "不自動重設",

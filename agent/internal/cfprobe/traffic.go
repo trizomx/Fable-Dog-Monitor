@@ -16,6 +16,8 @@ type trafficState struct {
 	LastCheck   int64
 	PeriodStart int64
 	Interface   string
+	ScheduleKey string
+	NextReset   int64
 }
 
 func readTrafficState(path string) trafficState {
@@ -31,6 +33,8 @@ func readTrafficState(path string) trafficState {
 		LastCheck:   atoi64Default(values["LAST_CHECK"], 0),
 		PeriodStart: atoi64Default(values["PERIOD_START"], 0),
 		Interface:   values["INTERFACE"],
+		ScheduleKey: values["RESET_SCHEDULE_KEY"],
+		NextReset:   atoi64Default(values["NEXT_RESET"], 0),
 	}
 }
 
@@ -60,6 +64,9 @@ func writeTrafficState(path string, st trafficState) error {
 	}
 	data := fmt.Sprintf("RX_PREV=%d\nTX_PREV=%d\nRX_PERIOD=%d\nTX_PERIOD=%d\nLAST_CHECK=%d\nPERIOD_START=%d\nINTERFACE=%s\n",
 		st.RXPrev, st.TXPrev, st.RXPeriod, st.TXPeriod, st.LastCheck, st.PeriodStart, st.Interface)
+	if st.ScheduleKey != "" {
+		data += fmt.Sprintf("RESET_SCHEDULE_KEY=%s\nNEXT_RESET=%d\n", st.ScheduleKey, st.NextReset)
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(data), 0o600); err != nil {
 		return err
@@ -75,6 +82,10 @@ func calcMonthlyTraffic(path string, current NetBytes, resetDay int, iface strin
 		st = trafficState{}
 	}
 	periodStart := periodStartTS(nowTime, resetDay)
+	if st.ScheduleKey != "" {
+		st.ScheduleKey, st.NextReset = "", 0
+		st.PeriodStart = periodStart // Switching to legacy must not clear current totals on save.
+	}
 	if st.LastCheck == 0 {
 		st.RXPrev = current.RX
 		st.TXPrev = current.TX
@@ -129,6 +140,9 @@ func applyTrafficCorrection(path string, current NetBytes, iface string, rxGB, t
 	st.RXPeriod = rx
 	st.TXPeriod = tx
 	st.LastCheck = time.Now().Unix()
+	if st.Interface != iface {
+		st.PeriodStart, st.NextReset, st.ScheduleKey = 0, 0, ""
+	}
 	st.Interface = iface
 	return writeTrafficState(path, st)
 }

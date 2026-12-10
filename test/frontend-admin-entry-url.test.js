@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import { serveFrontend } from '../src/handlers/frontend.js'
 
 import {
   ADMIN_ENTRY_URL,
@@ -129,4 +132,42 @@ test('非浏览器环境调用 normalizeAdminEntryUrl 不抛错', () => {
   assert.equal(ADMIN_ENTRY_URL, '/admin#/admin')
   assert.equal(resolveAdminEntryUrl({ pathname: '/admin' }), ADMIN_ENTRY_URL)
   assert.doesNotThrow(() => normalizeAdminEntryUrl())
+})
+
+
+const pageHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+const bootScript = pageHtml.match(/<script>([\s\S]*?)<\/script>/)[1]
+const firstPalette = ({ pathname = '/', hash = '', dark = false, stored, site = 'auto', denyStorage = false } = {}) => {
+  const dataset = {}
+  runInNewContext(bootScript, {
+    location: { pathname, hash },
+    document: { documentElement: { dataset }, querySelector: () => ({ content: site }) },
+    localStorage: { getItem: () => {
+      if (denyStorage) throw new Error('Storage disabled')
+      return stored
+    } },
+    matchMedia: () => ({ matches: dark })
+  })
+  return dataset
+}
+
+test('fresh public and admin pages choose the first palette before the module loads', () => {
+  assert.deepEqual(firstPalette(), { publicBootTheme: 'light' })
+  assert.deepEqual(firstPalette({ dark: true }), { publicBootTheme: 'dark' })
+  assert.deepEqual(firstPalette({ denyStorage: true }), { publicBootTheme: 'light' })
+  assert.deepEqual(firstPalette({ pathname: '/admin' }), { adminTheme: 'light' })
+  assert.deepEqual(firstPalette({ hash: '#/admin?x=1', dark: true }), { adminTheme: 'dark' })
+  assert.deepEqual(firstPalette({ site: 'dark', denyStorage: true }), { publicBootTheme: 'dark' })
+  assert.deepEqual(firstPalette({ site: 'dark', stored: 'light' }), { publicBootTheme: 'light' })
+  assert.deepEqual(firstPalette({ site: 'dark', stored: 'auto' }), { publicBootTheme: 'light' })
+})
+
+test('Worker renders a safe configured first-paint preference into the built-in page', async () => {
+  const env = { ASSETS: { fetch: async () => new Response(pageHtml) } }
+  for (const [preferred_theme, expected] of [['dark', 'dark'], ['light', 'light'], ['invalid"><script>', 'auto']]) {
+    const response = await serveFrontend(new Request('https://monitor.example/'), env, { preferred_theme })
+    const html = await response.text()
+    assert.match(html, new RegExp('<meta name="cfsm-startup-theme" content="' + expected + '">'))
+    assert.doesNotMatch(html, /invalid"><script>/)
+  }
 })

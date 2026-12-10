@@ -58,6 +58,9 @@ function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
 		limit,
 		mode: mode === "max" || mode === "ul" || mode === "dl" ? mode : "total",
 		resetDay,
+		...(typeof row.traffic_reset_time === "string" && typeof row.traffic_reset_timezone === "string" && row.traffic_reset_timezone
+			? {preciseReset:true, resetTimezone:row.traffic_reset_timezone, nextResetAt:numeric(row.traffic_next_reset_at_ms)}
+			: {}),
 	};
 	if (quota.mode === "ul") quota.used = tx;
 	else if (quota.mode === "dl") quota.used = rx;
@@ -191,7 +194,15 @@ export function updateNodes(
 				time(data.last_updated),
 				at,
 			);
-			Object.assign(node, data, { last_updated: updated, live_sample_at: at });
+			const { traffic_reset_key, traffic_period_started_at_ms, traffic_next_reset_at_ms, ...values } = data;
+			if (
+				traffic_reset_key &&
+				traffic_reset_key === [node.reset_day, node.traffic_reset_time, node.traffic_reset_timezone].join("|")
+			) {
+				node.traffic_next_reset_at_ms = traffic_next_reset_at_ms;
+				node.traffic_period_started_at_ms = traffic_period_started_at_ms;
+			}
+			Object.assign(node, values, { last_updated: updated, live_sample_at: at });
 		}
 	}
 }

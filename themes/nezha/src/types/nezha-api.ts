@@ -32,6 +32,9 @@ export interface TrafficQuota {
 	used?: number;
 	mode: "total" | "ul" | "dl" | "max";
 	resetDay?: number;
+	preciseReset?: boolean;
+	resetTimezone?: string;
+	nextResetAt?: number;
 }
 
 export interface NezhaServerHost {

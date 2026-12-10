@@ -1,3 +1,4 @@
+import { normalizeTrafficResetSchedule } from '../shared/traffic-reset-schedule.js';
 import { optIntoRenewalScan } from '../features/renewal/store.js';
 import { makeRenewalSchedule } from '../features/renewal/schedule.js';
 import { expiryWallTime, normalizeExpiryZone, parseExpiryWallTime } from '../shared/expiry-schedule.js';
@@ -17,7 +18,7 @@ import { mergeMetricsIntoServer } from '../utils/metrics.js';
 import { normalizePctOrNull } from '../utils/traffic.js';
 import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
 import { AppError, createSuccessResponse, createBadRequestResponse, createUnauthorizedResponse, createErrorResponse } from '../utils/errors.js';
-import { ensureServerExpiryColumns, addServerColumns } from '../database/updateDatabase.js';
+import { ensureServerExpiryColumns, ensureTrafficResetColumns, addServerColumns } from '../database/updateDatabase.js';
 import { clearResourceAlertState, isSmtpNotificationTarget, isValidSmtpNotificationToken, sendNotification } from '../services/notification.js';
 import { getNotificationMessages } from '../services/notificationMessages.js';
 import { HISTORY_PARTITION_PICK_SQL, insertServerWithPartition } from '../database/indexOptimization.js';
@@ -46,10 +47,10 @@ const IMPORT_SERVER_SQL = `
   )
   INSERT INTO servers (id, name, server_group, region, tags, note, price, billing_cycle, auto_renewal,
     currency, expire_date, expire_at_ms, expire_timezone, renewal_schedule,
-    traffic_limit, traffic_calc_type, "interface", reset_day, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
+    traffic_limit, traffic_calc_type, "interface", reset_day, traffic_reset_time, traffic_reset_timezone, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
     auto_update, custom_ct, custom_cu, custom_cm, custom_bd, node_1, node_2, node_3, node_4, rx_correction, tx_correction,
     offline_notify_disabled, is_hidden, sort_order, history_partition_id, timestamp, traffic_alert_percent)
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
   FROM next
   WHERE pid IS NOT NULL
 `;
@@ -1404,6 +1405,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         return createBadRequestResponse(agentConfigResult.error);
       }
       const normalizedAgentConfig = agentConfigResult.config;
+      const keepTrafficSchedule = data.traffic_reset_time === undefined && data.traffic_reset_timezone === undefined;
+      const trafficSchedule = normalizeTrafficResetSchedule(reset_day,data.traffic_reset_time,data.traffic_reset_timezone);
+      if (trafficSchedule === false) return createBadRequestResponse('invalidTrafficResetSchedule');
 
       const pingNodes = normalizePingNodeFields({ custom_ct, custom_cu, custom_cm, custom_bd, node_1, node_2, node_3, node_4 });
       if (!pingNodes.valid) {
@@ -1433,6 +1437,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
       try {
         await ensureServerExpiryColumns(env.DB);
+        await ensureTrafficResetColumns(env.DB);
         const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule FROM servers WHERE id = ?').bind(id).first() || {};
         const incomingRule = data.renewal_schedule;
         const legacyAdvance = incomingRule === undefined ? !oldExpiry.renewal_schedule : incomingRule === null || incomingRule?.mode === 'legacy';
@@ -1451,7 +1456,10 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             expire_at_ms = CASE WHEN ? = 1 AND expire_date = ? THEN expire_at_ms ELSE ? END,
             expire_timezone = CASE WHEN ? = 1 AND expire_date = ? THEN expire_timezone ELSE ? END,
             renewal_schedule = ?,
-            traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = ?, collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
+            traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = ?,
+            traffic_reset_time = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_time ELSE ? END,
+            traffic_reset_timezone = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_timezone ELSE ? END,
+            collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
           WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ?
         `).bind(
           name || '',
@@ -1471,6 +1479,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           traffic_calc_type || 'total',
           networkInterfaces.value,
           normalizedAgentConfig.reset_day,
+          +keepTrafficSchedule, normalizedAgentConfig.reset_day, trafficSchedule?.clock ?? null,
+          +keepTrafficSchedule, normalizedAgentConfig.reset_day, trafficSchedule?.zone ?? null,
           normalizedAgentConfig.collect_interval,
           normalizedAgentConfig.report_interval,
           normalizedAgentConfig.wss_report_interval,
@@ -1563,6 +1573,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         try {
           await addServerColumns(env.DB);
           await ensureServerExpiryColumns(env.DB);
+          await ensureTrafficResetColumns(env.DB);
         } catch (e) {
           console.error('[import_servers] 导入前补列失败:', e);
         }
@@ -1602,7 +1613,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         const billingData = normalizeServerBillingData(server,!server.renewal_schedule);
         const schedule = billingData && makeRenewalSchedule(server.renewal_schedule,billingData,{},null,{backup:true});
         const networkInterfaces = normalizeNetworkInterfaceField(server.interface);
-        if (!billingData || schedule === false || !networkInterfaces.valid) {
+        const trafficSchedule = normalizeTrafficResetSchedule(server.reset_day ?? 1,server.traffic_reset_time,server.traffic_reset_timezone);
+        if (!billingData || schedule === false || trafficSchedule === false || !networkInterfaces.valid) {
           skipped++;
           skippedIds.push(server.id);
           continue;
@@ -1630,6 +1642,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             server.traffic_calc_type || 'total',
             networkInterfaces.value,
             server.reset_day ?? 1,
+            trafficSchedule?.clock ?? null,
+            trafficSchedule?.zone ?? null,
             server.collect_interval ?? 0,
             server.report_interval ?? 60,
             normalizeWssReportInterval(server.wss_report_interval),

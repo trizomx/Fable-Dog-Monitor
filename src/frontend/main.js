@@ -384,6 +384,7 @@ async function initApp() {
     await router.isReady()
     await app.mount('#app').$nextTick()
     document.getElementById('loading')?.remove()
+    delete document.documentElement.dataset.publicBootTheme
   } catch (error) {
     console.error('Could not load initial page:', error)
     const loading = document.getElementById('loading')

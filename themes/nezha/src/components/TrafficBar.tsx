@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Progress } from "@/components/ui/progress";
+import { formatExpiryInstant } from "@/lib/expiry";
 import { formatBytes } from "@/lib/format";
 import type { TrafficQuota } from "@/types/nezha-api";
 
@@ -28,7 +29,7 @@ function daysUntilReset(now: number, day?: number) {
 
 // Usage colors and the rotating summary are adapted from BITJEBE/nezha-BITJEBE (Apache-2.0).
 export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const [summaryIndex, setSummaryIndex] = useState(0);
 	const [summaryFading, setSummaryFading] = useState(false);
 	useEffect(() => {
@@ -58,13 +59,16 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 	const used = quota.used === undefined ? undefined : Math.max(0, quota.used);
 	const percent = used === undefined ? null : (used / quota.limit) * 100;
 	const fill = percent === null ? null : Math.min(100, percent);
-	const resetDays = daysUntilReset(Date.now(), quota.resetDay);
+	const now=Date.now();
+	const resetDays = daysUntilReset(now, quota.resetDay);
+	const exactReset = quota.nextResetAt !== undefined && quota.nextResetAt > now
+		? formatExpiryInstant(quota.nextResetAt,quota.resetTimezone,i18n.resolvedLanguage ?? "en") : undefined;
 	const amounts = `${used === undefined ? "—" : formatBytes(used)} / ${formatBytes(quota.limit)}`;
 	const summary = [
 		percent === null ? t("trafficQuota.waiting") : `${percent.toFixed(2)}%`,
-		resetDays === undefined
-			? t("trafficQuota.noReset")
-			: t("trafficQuota.resetIn", { days: resetDays }),
+		quota.preciseReset
+			? (exactReset ? t("trafficQuota.preciseResetAt", {time: exactReset}) : t("trafficQuota.preciseResetPending"))
+			: resetDays === undefined ? t("trafficQuota.noReset") : t("trafficQuota.resetIn", { days: resetDays }),
 		t(`trafficQuota.modes.${quota.mode}`),
 	];
 
@@ -76,7 +80,8 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 					{amounts}
 				</span>
 				<span
-					className="text-muted-foreground transition-opacity motion-reduce:transition-none"
+					className="min-w-0 text-right break-words text-muted-foreground transition-opacity motion-reduce:transition-none"
+					title={summaryIndex === 1 && exactReset ? quota.resetTimezone : undefined}
 					style={{
 						opacity: summaryFading ? 0 : 1,
 						transitionDuration: `${summaryFadeMs}ms`,

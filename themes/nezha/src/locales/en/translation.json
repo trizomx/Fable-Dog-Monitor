@@ -65,6 +65,8 @@
 		"totalDownload": "Download"
 	},
 	"trafficQuota": {
+		"preciseResetAt": "Next reset: {{time}}",
+		"preciseResetPending": "Waiting for Agent reset time",
 		"label": "Traffic quota",
 		"waiting": "Awaiting data",
 		"noReset": "No automatic reset",

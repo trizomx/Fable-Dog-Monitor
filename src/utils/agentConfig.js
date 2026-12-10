@@ -1,3 +1,4 @@
+import { normalizeTrafficResetSchedule } from '../shared/traffic-reset-schedule.js';
 import { isFableAgentReleaseVersion } from '../shared/fableAgentRelease.js';
 import { md5Hash } from './common.js';
 import { isWssReportConfigured, sanitizeUserAgent } from './settings.js';
@@ -272,7 +273,7 @@ export function supportsOfflineHistory(version) {
   return isFableAgentReleaseVersion(version) || /(?:\+|\.)fablehistory1(?:$|\.)/.test(String(version || ''));
 }
 
-export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false) {
+export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false) {
   const version = normalizeSchemaVersion(schemaVersion);
   const collectInterval = storedInteger(server?.collect_interval, ALLOWED_COLLECT_INTERVALS, 0);
   let reportInterval = storedInteger(server?.report_interval, ALLOWED_REPORT_INTERVALS, 60);
@@ -345,6 +346,14 @@ export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_
     config.ping_mode = normalizePingMode(server?.ping_mode) || PING_MODE_TCP;
   }
 
+  if (trafficResetCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
+    const precise = normalizeTrafficResetSchedule(resetDay,server?.traffic_reset_time,server?.traffic_reset_timezone);
+    if (precise) {
+      config.traffic_reset_time = precise.clock;
+      config.traffic_reset_timezone = precise.zone;
+    }
+  }
+
   if (offlineCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
     config.offline_history = server?.offline_history === 1 || server?.offline_history === '1' ? 1 : 0;
   }
@@ -377,6 +386,9 @@ export function serializeAgentConfig(config) {
   if (Object.prototype.hasOwnProperty.call(config, 'ping_mode')) {
     serialized += `&ping_mode=${config.ping_mode}`;
   }
+  if (Object.hasOwn(config, 'traffic_reset_time')) {
+    serialized += `&traffic_reset_time=${encodeURIComponent(config.traffic_reset_time)}&traffic_reset_timezone=${encodeURIComponent(config.traffic_reset_timezone)}`;
+  }
   if (Object.hasOwn(config, 'offline_history')) {
     serialized += `&offline_history=${config.offline_history}`;
   }
@@ -390,8 +402,8 @@ export function serializeCorrection(correction) {
     `&tx_correction=${correction.tx_correction}`;
 }
 
-export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false) {
-  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable);
+export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false) {
+  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable, trafficResetCapable);
   const serialized = serializeAgentConfig(config);
   const md5 = await md5Hash(serialized);
 

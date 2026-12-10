@@ -44,6 +44,8 @@ type Config struct {
 	Node4                    string
 	Interface                string
 	ResetDay                 int
+	TrafficResetTime         string
+	TrafficResetZone         string
 	ConnectionMode           string
 	PingMode                 string
 	// PingSource 是探测使用的源 IP，本地安装参数 -ping_source 独占：
@@ -117,49 +119,52 @@ type ProbeSnapshot struct {
 }
 
 type Metrics struct {
-	CPU          string
-	RAMTotal     string
-	RAMUsed      string
-	SwapTotal    string
-	SwapUsed     string
-	DiskTotal    string
-	DiskUsed     string
-	Disk         DiskIOStats
-	LoadAvg      string
-	BootTime     string
-	NetRX        string
-	NetTX        string
-	NetRXMonthly string
-	NetTXMonthly string
-	NetInSpeed   string
-	NetOutSpeed  string
-	OS           string
-	Arch         string
-	Kernel       string
-	CPUInfo      string
-	CPUCores     string
-	GPUInfo      any
-	Processes    string
-	TCPConn      string
-	UDPConn      string
-	IPv4         string
-	IPv6         string
-	PingCT       any
-	PingCU       any
-	PingCM       any
-	PingBD       any
-	PingNode1    any
-	PingNode2    any
-	PingNode3    any
-	PingNode4    any
-	LossCT       any
-	LossCU       any
-	LossCM       any
-	LossBD       any
-	LossNode1    any
-	LossNode2    any
-	LossNode3    any
-	LossNode4    any
+	CPU                    string
+	RAMTotal               string
+	RAMUsed                string
+	SwapTotal              string
+	SwapUsed               string
+	DiskTotal              string
+	DiskUsed               string
+	Disk                   DiskIOStats
+	LoadAvg                string
+	BootTime               string
+	NetRX                  string
+	NetTX                  string
+	NetRXMonthly           string
+	NetTXMonthly           string
+	TrafficResetKey        string
+	TrafficPeriodStartedAt int64
+	TrafficNextResetAt     int64
+	NetInSpeed             string
+	NetOutSpeed            string
+	OS                     string
+	Arch                   string
+	Kernel                 string
+	CPUInfo                string
+	CPUCores               string
+	GPUInfo                any
+	Processes              string
+	TCPConn                string
+	UDPConn                string
+	IPv4                   string
+	IPv6                   string
+	PingCT                 any
+	PingCU                 any
+	PingCM                 any
+	PingBD                 any
+	PingNode1              any
+	PingNode2              any
+	PingNode3              any
+	PingNode4              any
+	LossCT                 any
+	LossCU                 any
+	LossCM                 any
+	LossBD                 any
+	LossNode1              any
+	LossNode2              any
+	LossNode3              any
+	LossNode4              any
 }
 
 type BasicStats struct {
