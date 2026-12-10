@@ -19,11 +19,13 @@ export function normalizeTrafficResetObservation(metrics) {
   const key = metrics?.traffic_reset_key;
   const fields = typeof key === 'string' && key.length < 96 ? key.split('|') : [];
   const recurrence = normalizeTrafficRecurrence(key);
+  const isFollow = isExpiryTrafficObservation(key);
   const schedule = recurrence || (fields.length === 3 ? normalizeTrafficResetSchedule(...fields) : null);
-  if (!schedule || schedule.key !== key) return null;
+  if (!isFollow && (!schedule || schedule.key !== key)) return null;
   const start = metrics.traffic_period_started_at_ms, next = metrics.traffic_next_reset_at_ms;
   if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(next) ||
       next > 253402300800000 || start > 253402300800000) return null;
+  if (isFollow) return next === 0 || next > start ? {key,start,next} : null;
   if (next === 0) {
     if (recurrence?.mode !== 'once' || (start !== 0 && start !== recurrence.first * 1000)) return null;
   } else if (next <= start || (recurrence && next < recurrence.first * 1000) ||
@@ -36,6 +38,7 @@ export function normalizeTrafficResetObservation(metrics) {
 // Canonical, versioned and identical on the Worker and Agent. The first
 // boundary is absolute; the provider zone supplies the wall clock for months.
 export function normalizeTrafficRecurrence(value) {
+  if (value === 'expiry') return {mode:'expiry', key:'expiry'};
   if (value == null || value === '') return null;
   const parts = typeof value === 'string' && value.length <= 120 ? value.split('|') : [];
   if (parts.length !== 5 || parts[0] !== 'r1') return false;
@@ -52,3 +55,9 @@ export function normalizeTrafficRecurrence(value) {
 export function supportsTrafficRecurrence(version) {
   return /^v?1\.1\.5[o-z]$/i.test(String(version ?? '').trim());
 }
+
+
+export function supportsExpiryTrafficReset(version) {
+  return /^v?1\.1\.5[p-z]$/i.test(String(version ?? '').trim());
+}
+export const isExpiryTrafficObservation = key => typeof key === 'string' && /^e1\|[a-f0-9]{32}$/.test(key);

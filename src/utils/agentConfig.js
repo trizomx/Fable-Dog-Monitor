@@ -1,3 +1,4 @@
+import { expiryTrafficDirective, refreshExpiryTrafficConfig } from '../features/trafficExpiry/follow.js';
 import { normalizeTrafficResetSchedule, normalizeTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { isFableAgentReleaseVersion } from '../shared/fableAgentRelease.js';
 import { md5Hash } from './common.js';
@@ -273,7 +274,7 @@ export function supportsOfflineHistory(version) {
   return isFableAgentReleaseVersion(version) || /(?:\+|\.)fablehistory1(?:$|\.)/.test(String(version || ''));
 }
 
-export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false) {
+export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false, expiryTrafficCapable = false) {
   const version = normalizeSchemaVersion(schemaVersion);
   const collectInterval = storedInteger(server?.collect_interval, ALLOWED_COLLECT_INTERVALS, 0);
   let reportInterval = storedInteger(server?.report_interval, ALLOWED_REPORT_INTERVALS, 60);
@@ -347,7 +348,12 @@ export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_
     config.ping_mode = normalizePingMode(server?.ping_mode) || PING_MODE_TCP;
   }
 
-  if (recurrence && trafficRecurrenceCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
+  if (recurrence?.mode === 'expiry') {
+    if (expiryTrafficCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
+      const directive = expiryTrafficDirective(server);
+      if (directive) config.traffic_reset_follow = directive;
+    }
+  } else if (recurrence && trafficRecurrenceCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
     config.traffic_reset_recurrence = recurrence.key;
   } else if (!recurrence && trafficResetCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
     const precise = normalizeTrafficResetSchedule(resetDay,server?.traffic_reset_time,server?.traffic_reset_timezone);
@@ -389,6 +395,7 @@ export function serializeAgentConfig(config) {
   if (Object.prototype.hasOwnProperty.call(config, 'ping_mode')) {
     serialized += `&ping_mode=${config.ping_mode}`;
   }
+  if (Object.hasOwn(config, 'traffic_reset_follow')) serialized += `&traffic_reset_follow=${encodeURIComponent(config.traffic_reset_follow)}`;
   if (Object.hasOwn(config, 'traffic_reset_recurrence')) serialized += `&traffic_reset_recurrence=${encodeURIComponent(config.traffic_reset_recurrence)}`;
   if (Object.hasOwn(config, 'traffic_reset_time')) {
     serialized += `&traffic_reset_time=${encodeURIComponent(config.traffic_reset_time)}&traffic_reset_timezone=${encodeURIComponent(config.traffic_reset_timezone)}`;
@@ -406,8 +413,8 @@ export function serializeCorrection(correction) {
     `&tx_correction=${correction.tx_correction}`;
 }
 
-export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false) {
-  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable, trafficResetCapable, trafficRecurrenceCapable);
+export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false, expiryTrafficCapable = false) {
+  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable, trafficResetCapable, trafficRecurrenceCapable, expiryTrafficCapable);
   const serialized = serializeAgentConfig(config);
   const md5 = await md5Hash(serialized);
 
@@ -422,4 +429,15 @@ export async function describeAgentConfig(server, settings = null, schemaVersion
 
   // ua 不参与 md5/body，只作为独立通道下发（HTTP 响应头 / WSS ack），复用已加载的 settings，不产生额外查询。
   return { config, serialized, md5, correction, ua: sanitizeUserAgent(settings?.ua) };
+}
+
+// Only when a new confirmation would be delivered, verify the currently
+// configured boundary / revision on the primary. Ordinary WSS packets and
+// already-received confirmations do not add per-packet database queries.
+export async function describeConfirmedAgentConfig(db, server, settings, schema, offline, precise, recurring, follow, clientMd5 = '') {
+  const descriptor = await describeAgentConfig(server, settings, schema, offline, precise, recurring, follow);
+  if (!(Number(descriptor.config.traffic_reset_follow?.split('|')[3]) > 0) ||
+      (clientMd5 === descriptor.md5 && descriptor.correction === null)) return descriptor;
+  const refreshed = await refreshExpiryTrafficConfig(db, server, follow);
+  return refreshed ? describeAgentConfig(refreshed, settings, schema, offline, precise, recurring, follow) : null;
 }

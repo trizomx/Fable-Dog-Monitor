@@ -1,3 +1,4 @@
+import { expiryTrafficBoundary } from '../features/trafficExpiry/follow.js';
 import { configuredOffSlots, disabledLegacySlots, projectLegacyLiveUpdates, projectLegacyServer } from '../features/monitoring/legacyProjection.js';
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from '../middleware/auth.js';
 import { getDashboardLatencyHistory, getLatestMetrics, getLatestMetricsForAllServers } from '../database/schema.js';
@@ -63,7 +64,22 @@ function withoutPrivateServerFields(server, showExpiry) {
   delete item.note;
   delete item.auto_update;
   delete item.renewal_schedule;
-  if (!showExpiry) { delete item.expire_at_ms; delete item.expire_timezone; }
+  delete item.traffic_expiry_revision;
+  delete item.traffic_expiry_zone;
+  delete item.traffic_expiry_due_ms;
+  if (showExpiry && server.traffic_reset_recurrence === 'expiry' && !item.traffic_expiry_state) {
+    item.traffic_expiry_state = expiryTrafficBoundary(server) ? 'following' : 'waiting';
+  }
+  if (!showExpiry) {
+    delete item.expire_at_ms;
+    delete item.expire_timezone;
+    if (item.traffic_reset_recurrence === 'expiry') {
+      delete item.traffic_period_started_at_ms;
+      delete item.traffic_next_reset_at_ms;
+      delete item.traffic_expiry_display_zone;
+      if (item.traffic_expiry_state !== 'unsupported') item.traffic_expiry_state = 'following';
+    }
+  }
   return normalizePublicIpFields(item);
 }
 
@@ -225,7 +241,7 @@ export async function handleServersAPI(request, env, sys) {
   }
   markFrontendRealtimeActive();
   
-  const results = (await getAllServers(env.DB, canViewPrivate)).map(server => withoutPrivateServerFields(server, sys.show_expire === 'true'));
+  const results = (await getAllServers(env.DB, canViewPrivate)).map(server => ({...server}));
   const shouldIncludeLatencyHistory = sys.show_three_net_details === 'true';
   
   const serverIds = results.map(server => server.id).filter(Boolean);
@@ -278,7 +294,7 @@ export async function handleServersAPI(request, env, sys) {
   }));
 
   const data = {
-    servers: results.map(server => ({ ...projectLegacyServer(server, masks.get(String(server.id))),
+    servers: results.map(server => ({ ...withoutPrivateServerFields(projectLegacyServer(server, masks.get(String(server.id))), sys.show_expire === 'true'),
       disabled_legacy_probes: configuredOffSlots(server, sys) })),
     latestReportUpdates: projectLegacyLiveUpdates(realtimeState.latestReportUpdates, masks),
     stats: {

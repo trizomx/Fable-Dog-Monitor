@@ -13,13 +13,14 @@ import (
 var trafficZonePattern = regexp.MustCompile(`^(UTC|[A-Za-z_+-]+(/[A-Za-z0-9_+-]+)+)$`)
 
 type trafficResetSchedule struct {
-	day            int
-	hour, min, sec int
-	loc            *time.Location
-	key            string
-	mode           string
-	first          time.Time
-	every          int
+	day                   int
+	hour, min, sec        int
+	loc                   *time.Location
+	key                   string
+	mode                  string
+	first                 time.Time
+	every                 int
+	followNext, followDue int64
 }
 
 func parseTrafficResetSchedule(day int, clock, zone string) (*trafficResetSchedule, error) {
@@ -143,6 +144,9 @@ func (r *trafficResetSchedule) bounds(now time.Time) (time.Time, time.Time) {
 }
 
 func calcPreciseTraffic(path string, current NetBytes, rule *trafficResetSchedule, iface string, now time.Time) (trafficState, error) {
+	if rule.mode == "expiry" {
+		return calcExpiryFollowTraffic(path, current, rule, iface, now)
+	}
 	st := readTrafficState(path)
 	if st.Interface != iface {
 		if rule.mode != "" && st.ScheduleKey == rule.key {

@@ -1,4 +1,5 @@
-import { normalizeTrafficResetObservation, normalizeTrafficResetSchedule, normalizeTrafficRecurrence, supportsTrafficRecurrence, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
+import { expiryTrafficBoundary, expiryTrafficZone } from '../features/trafficExpiry/follow.js';
+import { normalizeTrafficResetObservation, normalizeTrafficResetSchedule, normalizeTrafficRecurrence, supportsTrafficRecurrence, supportsPreciseTrafficReset, supportsExpiryTrafficReset } from '../shared/traffic-reset-schedule.js';
 import {
   NUMERIC_METRIC_FIELDS,
   PROBE_METRIC_FIELDS
@@ -260,7 +261,20 @@ export function mergeMetricsIntoServer(server, metrics) {
   const precise = recurrence || normalizeTrafficResetSchedule(server.reset_day,server.traffic_reset_time,server.traffic_reset_timezone);
   delete server.traffic_period_started_at_ms;
   delete server.traffic_next_reset_at_ms;
-  if (precise && (recurrence ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(metrics.agent_version ?? server.agent_version)) {
+  if (recurrence?.mode === 'expiry') {
+    const expected = expiryTrafficBoundary(server);
+    const version = metrics.agent_version ?? server.agent_version;
+    const reported = supportsExpiryTrafficReset(version) ? normalizeTrafficResetObservation(metrics) : null;
+    server.traffic_expiry_display_zone = expiryTrafficZone(server);
+    server.traffic_expiry_state = !expected ? 'waiting'
+      : version && !supportsExpiryTrafficReset(version) ? 'unsupported'
+      : reported?.key === `e1|${server.traffic_expiry_revision}` && reported.start === Math.floor(expected/1000)*1000 ? 'completed'
+      : 'following';
+    if (reported?.key === `e1|${server.traffic_expiry_revision}`) {
+      server.traffic_period_started_at_ms = reported.start;
+      if (expected && reported.next === Math.floor(expected/1000)*1000) server.traffic_next_reset_at_ms = reported.next;
+    }
+  } else if (precise && (recurrence ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(metrics.agent_version ?? server.agent_version)) {
     const reported = normalizeTrafficResetObservation(metrics);
     if (reported && reported.key === precise.key) {
       server.traffic_period_started_at_ms = reported.start;

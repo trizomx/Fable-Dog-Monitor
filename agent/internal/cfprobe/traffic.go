@@ -9,15 +9,17 @@ import (
 )
 
 type trafficState struct {
-	RXPrev      uint64
-	TXPrev      uint64
-	RXPeriod    uint64
-	TXPeriod    uint64
-	LastCheck   int64
-	PeriodStart int64
-	Interface   string
-	ScheduleKey string
-	NextReset   int64
+	RXPrev                             uint64
+	TXPrev                             uint64
+	RXPeriod                           uint64
+	TXPeriod                           uint64
+	LastCheck                          int64
+	PeriodStart                        int64
+	Interface                          string
+	ScheduleKey                        string
+	NextReset                          int64
+	FollowArmed, FollowSnapshotAt      int64
+	FollowSnapshotRX, FollowSnapshotTX uint64
 }
 
 func readTrafficState(path string) trafficState {
@@ -26,15 +28,19 @@ func readTrafficState(path string) trafficState {
 		return trafficState{}
 	}
 	return trafficState{
-		RXPrev:      parseUintDefault(values["RX_PREV"], 0),
-		TXPrev:      parseUintDefault(values["TX_PREV"], 0),
-		RXPeriod:    parseUintDefault(values["RX_PERIOD"], 0),
-		TXPeriod:    parseUintDefault(values["TX_PERIOD"], 0),
-		LastCheck:   atoi64Default(values["LAST_CHECK"], 0),
-		PeriodStart: atoi64Default(values["PERIOD_START"], 0),
-		Interface:   values["INTERFACE"],
-		ScheduleKey: values["RESET_SCHEDULE_KEY"],
-		NextReset:   atoi64Default(values["NEXT_RESET"], 0),
+		RXPrev:           parseUintDefault(values["RX_PREV"], 0),
+		TXPrev:           parseUintDefault(values["TX_PREV"], 0),
+		RXPeriod:         parseUintDefault(values["RX_PERIOD"], 0),
+		TXPeriod:         parseUintDefault(values["TX_PERIOD"], 0),
+		LastCheck:        atoi64Default(values["LAST_CHECK"], 0),
+		PeriodStart:      atoi64Default(values["PERIOD_START"], 0),
+		Interface:        values["INTERFACE"],
+		ScheduleKey:      values["RESET_SCHEDULE_KEY"],
+		NextReset:        atoi64Default(values["NEXT_RESET"], 0),
+		FollowArmed:      atoi64Default(values["FOLLOW_ARMED"], 0),
+		FollowSnapshotAt: atoi64Default(values["FOLLOW_SNAPSHOT_AT"], 0),
+		FollowSnapshotRX: parseUintDefault(values["FOLLOW_SNAPSHOT_RX"], 0),
+		FollowSnapshotTX: parseUintDefault(values["FOLLOW_SNAPSHOT_TX"], 0),
 	}
 }
 
@@ -66,6 +72,9 @@ func writeTrafficState(path string, st trafficState) error {
 		st.RXPrev, st.TXPrev, st.RXPeriod, st.TXPeriod, st.LastCheck, st.PeriodStart, st.Interface)
 	if st.ScheduleKey != "" {
 		data += fmt.Sprintf("RESET_SCHEDULE_KEY=%s\nNEXT_RESET=%d\n", st.ScheduleKey, st.NextReset)
+	}
+	if trafficExpiryKeyPattern.MatchString(st.ScheduleKey) {
+		data += fmt.Sprintf("FOLLOW_ARMED=%d\nFOLLOW_SNAPSHOT_AT=%d\nFOLLOW_SNAPSHOT_RX=%d\nFOLLOW_SNAPSHOT_TX=%d\n", st.FollowArmed, st.FollowSnapshotAt, st.FollowSnapshotRX, st.FollowSnapshotTX)
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(data), 0o600); err != nil {
@@ -142,6 +151,7 @@ func applyTrafficCorrection(path string, current NetBytes, iface string, rxGB, t
 	st.LastCheck = time.Now().Unix()
 	if st.Interface != iface {
 		st.PeriodStart, st.NextReset, st.ScheduleKey = 0, 0, ""
+		st.FollowArmed, st.FollowSnapshotAt, st.FollowSnapshotRX, st.FollowSnapshotTX = 0, 0, 0, 0
 	}
 	st.Interface = iface
 	return writeTrafficState(path, st)

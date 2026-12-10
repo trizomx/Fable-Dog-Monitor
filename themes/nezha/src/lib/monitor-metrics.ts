@@ -55,10 +55,15 @@ function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
 	const mode = row.traffic_calc_type;
 	const resetDay = numeric(row.reset_day);
 	const recurrence = string(row.traffic_reset_recurrence).split("|");
+	const followsExpiry = row.traffic_reset_recurrence === "expiry";
 	const recurring = recurrence.length === 5 && recurrence[0] === "r1";
 	const next = numeric(row.traffic_next_reset_at_ms);
 	const version = string(row.agent_version);
-	const recurrenceStatus = !recurring ? undefined
+	const followState = row.traffic_expiry_state;
+	const recurrenceStatus = followsExpiry
+		? (followState === "waiting" ? "followWaiting" : followState === "completed" ? "followCompleted"
+			: followState === "unsupported" ? "unsupported" : !next ? "followExpiry" : undefined)
+		: !recurring ? undefined
 		: version && !/^v?1\.1\.5[o-z]$/i.test(version) ? "unsupported"
 		: next === 0 && recurrence[1] === "once"
 			? (numeric(row.traffic_period_started_at_ms) === 0 ? "missed" : "completed")
@@ -67,7 +72,9 @@ function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
 		limit,
 		mode: mode === "max" || mode === "ul" || mode === "dl" ? mode : "total",
 		resetDay,
-		...(recurring
+		...(followsExpiry
+			? { preciseReset:true, resetTimezone:string(row.traffic_expiry_display_zone), nextResetAt:next, recurrenceStatus }
+			: recurring
 			? { preciseReset:true, resetTimezone:recurrence[3], nextResetAt:next, recurrenceStatus }
 			: (typeof row.traffic_reset_time === "string" && typeof row.traffic_reset_timezone === "string" && row.traffic_reset_timezone
 			? {preciseReset:true, resetTimezone:row.traffic_reset_timezone, nextResetAt:numeric(row.traffic_next_reset_at_ms)}

@@ -62,7 +62,7 @@ export function expiryWallDisambiguation(ms,timeZone) {
   return matches.length > 1 && ms === matches.at(-1) ? 'later' : 'earlier';
 }
 
-function recurrenceTime(wall, timeZone) {
+export function resolveExpiryWallTime(wall, timeZone) {
   const {matches, after} = wallCandidates(wall,timeZone);
   // When clocks jump forward, use the later corresponding instant; a repeated hour uses the first occurrence.
   return matches[0] ?? after[0] ?? null;
@@ -74,7 +74,7 @@ export function shiftExpiryDays(ms, timeZone, days) {
   if (!Number.isFinite(wall)) return null;
   const target = wall + days*DAY_MS;
   if (target < 0 || target >= 253402300800000) return null;
-  return recurrenceTime(new Date(target).toISOString().slice(0,19),timeZone);
+  return resolveExpiryWallTime(new Date(target).toISOString().slice(0,19),timeZone);
 }
 
 export function advanceExpiryMonths(ms,timeZone,months,anchorDay = null) {
@@ -86,7 +86,7 @@ export function advanceExpiryMonths(ms,timeZone,months,anchorDay = null) {
   const month = next%12+1;
   if (year>9999) return null;
   const day = Math.min(anchorDay ?? Number(wall.slice(8,10)),new Date(Date.UTC(year,month,0)).getUTCDate());
-  return recurrenceTime(`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}T${wall.slice(11)}`,timeZone);
+  return resolveExpiryWallTime(`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}T${wall.slice(11)}`,timeZone);
 }
 
 export function formatServerExpiry(server) {

@@ -77,9 +77,10 @@ export function ensureTrafficResetColumns(db) {
   if (!trafficResetColumns.has(db)) trafficResetColumns.set(db, (async () => {
     const {results} = await db.prepare('PRAGMA table_info(servers)').all();
     const known = new Set(results.map(x=>x.name));
-    for (const name of ['traffic_reset_time','traffic_reset_timezone','traffic_reset_recurrence']) {
+    for (const [name,type] of Object.entries({traffic_reset_time:'TEXT', traffic_reset_timezone:'TEXT', traffic_reset_recurrence:'TEXT',
+      traffic_expiry_revision:'TEXT',traffic_expiry_zone:'TEXT',traffic_expiry_due_ms:'INTEGER'})) {
       if (!known.has(name)) {
-        try { await db.prepare(`ALTER TABLE servers ADD COLUMN ${name} TEXT`).run(); }
+        try { await db.prepare(`ALTER TABLE servers ADD COLUMN ${name} ${type}`).run(); }
         catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
       }
     }

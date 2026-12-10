@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: agent/go.sum
       - name: Test compatibility, replay, endpoint migration, and precise traffic resets
         working-directory: agent
-        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade|EndpointMigration|PreciseTraffic|RecurringTraffic|OnceTraffic'
+        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade|EndpointMigration|PreciseTraffic|RecurringTraffic|OnceTraffic|ExpiryTraffic'
       - name: Build and verify release assets
         id: assets
         run: |

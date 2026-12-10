@@ -146,6 +146,7 @@
             <option value="once">{{ trans.trafficRecurrenceOnce }}</option>
             <option value="days">{{ trans.trafficRecurrenceDays }}</option>
             <option value="months">{{ trans.trafficRecurrenceMonths }}</option>
+            <option value="expiry">{{ trans.trafficRecurrenceExpiry }}</option>
           </select>
         </label>
         <div v-if="usingTrafficRecurrence && editForm.traffic_recurrence_mode !== 'once'" class="form-group flex-1">
@@ -178,7 +179,10 @@
           </select>
         </label>
       </div>
-      <p v-if="unmodifiedTrafficRecurrence" class="text-muted text-sm">{{ trans.trafficLegacyLocalClock.replace('{day}',editForm.traffic_recurrence_legacy.day).replace('{zone}', editForm.traffic_recurrence_legacy.zone || trans.trafficLegacyServerTime) }}</p>
+      <p v-if="editForm.traffic_recurrence_mode === 'expiry'" class="text-muted text-sm">
+        {{ trafficFollowPreview ? trans.trafficRecurrenceExpiryPoint.replace('{time}',trafficFollowPreview) : trans.trafficRecurrenceExpiryWaiting }}
+      </p>
+      <p v-else-if="unmodifiedTrafficRecurrence" class="text-muted text-sm">{{ trans.trafficLegacyLocalClock.replace('{day}',editForm.traffic_recurrence_legacy.day).replace('{zone}', editForm.traffic_recurrence_legacy.zone || trans.trafficLegacyServerTime) }}</p>
       <p v-else-if="usingTrafficRecurrence" class="text-muted text-sm">{{ trans.trafficRecurrenceHint }}</p>
 
       <div class="form-row mobile-two-row">
@@ -295,8 +299,8 @@ import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
 import SuggestionInput from './SuggestionInput.vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { currentLang } from '../../../utils/i18n.js'
-import { formatServerExpiry, parseExpiryWallTime } from '../../../../shared/expiry-schedule.js'
-import { makeRenewalSchedule, nextRenewal } from '../../../../features/renewal/schedule.js'
+import { expiryWallTime, formatServerExpiry, parseExpiryWallTime, resolveExpiryWallTime } from '../../../../shared/expiry-schedule.js'
+import { makeRenewalSchedule, nextRenewal, parseRenewalSchedule } from '../../../../features/renewal/schedule.js'
 import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePrice } from '../../../utils/server.js'
 
 const editForm = defineModel('editForm', { type: Object, required: true })
@@ -404,6 +408,25 @@ function changeRenewalRule(event) {
     if (next === 'months') editForm.value.renewal_interval = 1
   }
 }
+
+
+const currentExpiryLabel = computed(() => {
+  const f = editForm.value
+  if (!f.expire_date) return ''
+  if (f.expire_mode !== 'precise') return `${f.expire_date} 00:00:00`
+  const expiry = parseExpiryWallTime(`${f.expire_date}T${f.expire_time}`, f.expire_timezone, f.expire_disambiguation)
+  return expiry ? formatServerExpiry(expiry) : ''
+})
+
+const trafficFollowPreview = computed(() => {
+  const f = editForm.value
+  if (!f.expire_date) return ''
+  if (f.expire_mode === 'precise') return currentExpiryLabel.value
+  const paused = f.renewal_mode === 'manual' ? parseRenewalSchedule(f.renewal_original)?.resume : null
+  const zone = (['days','months'].includes(f.renewal_mode) ? f.renewal_zone : paused?.zone) || f.traffic_follow_zone || 'UTC'
+  const instant = resolveExpiryWallTime(`${f.expire_date}T00:00:00`,zone)
+  return instant === null ? '' : `${expiryWallTime(instant,zone).replace('T',' ')} (${zone})`
+})
 
 const renewalPreview = computed(() => {
   const f = editForm.value

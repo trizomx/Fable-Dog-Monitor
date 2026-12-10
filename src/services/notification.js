@@ -1,3 +1,4 @@
+import { isExpiryTrafficMode, expiryTrafficBoundary, expiryTrafficZone } from '../features/trafficExpiry/follow.js';
 import { parseRenewalSchedule } from '../features/renewal/schedule.js';
 import { advanceExpiryMonths, expiryWallTime, formatServerExpiry, shiftExpiryDays } from '../shared/expiry-schedule.js';
 import { collectDateNotices } from '../features/publicNotices/events.js';
@@ -1561,14 +1562,19 @@ export async function checkExpiringServers(db, options = {}) {
     for (const s of allServers) {
       if (!s.expire_date) continue;
       // New schedules are advanced by the minute job only. Keep the legacy early-renewal path intact when absent.
+      const followTrafficExpiry = isExpiryTrafficMode(s);
+      const currentTrafficDue = followTrafficExpiry ? expiryTrafficBoundary(s) : null;
+      const followReady = !followTrafficExpiry || Boolean(currentTrafficDue && currentTrafficDue <= now);
+      const trafficRuleGuard = Object.hasOwn(s,'traffic_reset_recurrence') ? ' AND traffic_reset_recurrence IS ?' : '';
+      const trafficGuardParam = trafficRuleGuard ? [s.traffic_reset_recurrence] : [];
       const legacyAutoRenewal = !s.renewal_schedule && isEnabledFlag(s.auto_renewal);
       const ongoingSchedule = s.renewal_schedule ? parseRenewalSchedule(s.renewal_schedule) : null;
       const automaticallyRenewed = legacyAutoRenewal || (ongoingSchedule && ongoingSchedule.mode !== 'manual');
 
       const billingCycle = normalizeBillingCycle(detectBillingCycle(s.price) || s.billing_cycle);
       if (Number.isSafeInteger(s.expire_at_ms) && s.expire_timezone) {
-        if (legacyAutoRenewal) {
-          const before = Math.min(reminderDays,5);
+        if (legacyAutoRenewal && followReady) {
+          const before = followTrafficExpiry ? 0 : Math.min(reminderDays,5);
           let ts = s.expire_at_ms;
           const cycleMonths = getBillingCycleOption(billingCycle).months;
           for (let i=0;i<1200 && (shiftExpiryDays(ts,s.expire_timezone,-before) ?? Infinity) <= now;i++) {
@@ -1578,9 +1584,13 @@ export async function checkExpiringServers(db, options = {}) {
           }
           if (ts !== s.expire_at_ms) {
             const date = expiryWallTime(ts,s.expire_timezone).slice(0,10);
-            const result = await db.prepare(`UPDATE servers SET expire_date = ?, expire_at_ms = ?, billing_cycle = ?
-              WHERE id = ? AND expire_at_ms = ? AND expire_timezone = ? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL`)
-              .bind(date,ts,billingCycle,s.id,s.expire_at_ms,s.expire_timezone).run();
+            const result = followTrafficExpiry ? await db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
+              WHERE id=? AND expire_at_ms=? AND expire_timezone=? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL
+              AND traffic_reset_recurrence='expiry' AND traffic_expiry_revision IS ?`)
+              .bind(date,ts,billingCycle,currentTrafficDue,s.id,s.expire_at_ms,s.expire_timezone,s.traffic_expiry_revision).run()
+            : await db.prepare(`UPDATE servers SET expire_date = ?, expire_at_ms = ?, billing_cycle = ?
+              WHERE id = ? AND expire_at_ms = ? AND expire_timezone = ? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL${trafficRuleGuard}`)
+              .bind(date,ts,billingCycle,s.id,s.expire_at_ms,s.expire_timezone,...trafficGuardParam).run();
             if (result.meta?.changes > 0) {
               s.expire_date = date;
               s.expire_at_ms = ts;
@@ -1595,11 +1605,16 @@ export async function checkExpiringServers(db, options = {}) {
         continue;
       }
       // 续费时机 = 到期日 - min(提醒天数, 5)，最长提前 5 天
-      const renewal = renewExpireDateIfNeeded(s.expire_date, billingCycle, legacyAutoRenewal, now, Math.min(reminderDays, 5));
+      const dateNow = followTrafficExpiry ? Date.parse(expiryWallTime(now,expiryTrafficZone(s)).slice(0,10)) : now;
+      const renewal = renewExpireDateIfNeeded(s.expire_date, billingCycle, legacyAutoRenewal && followReady, dateNow, followTrafficExpiry ? 0 : Math.min(reminderDays, 5));
       if (renewal.renewed) {
-        const saved = await db.prepare(
-          'UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ? AND expire_at_ms IS NULL AND auto_renewal IN (\'1\',\'true\')'
-        ).bind(renewal.expire_date, billingCycle, s.id, s.expire_date).run();
+        const saved = followTrafficExpiry ? await db.prepare(`UPDATE servers SET expire_date=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
+          WHERE id=? AND renewal_schedule IS NULL AND expire_date IS ? AND expire_at_ms IS NULL AND auto_renewal IN ('1','true')
+          AND traffic_reset_recurrence='expiry' AND traffic_expiry_revision IS ?`)
+          .bind(renewal.expire_date,billingCycle,currentTrafficDue,s.id,s.expire_date,s.traffic_expiry_revision).run()
+        : await db.prepare(`UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ?
+          AND expire_at_ms IS NULL AND auto_renewal IN ('1','true')${trafficRuleGuard}`)
+          .bind(renewal.expire_date,billingCycle,s.id,s.expire_date,...trafficGuardParam).run();
         if (saved.meta?.changes === 0) continue;
         s.expire_date = renewal.expire_date;
         s.billing_cycle = billingCycle;

@@ -1,4 +1,4 @@
-import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
+import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset, isExpiryTrafficObservation } from '../shared/traffic-reset-schedule.js';
 import { mergeOfflineHistory, pruneOfflineHistory } from './offlineHistory.js';
 import { getAllServers, getLatestMetricsCache, setLatestMetricsCache, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration, clearAllCaches } from '../utils/cache.js';
 import { saveSiteOptions, debug, normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../utils/settings.js';
@@ -98,6 +98,9 @@ export async function initDatabase(db) {
           traffic_reset_time TEXT,
           traffic_reset_timezone TEXT,
           traffic_reset_recurrence TEXT,
+          traffic_expiry_revision TEXT,
+          traffic_expiry_zone TEXT,
+          traffic_expiry_due_ms INTEGER,
           collect_interval INTEGER DEFAULT 0,
           report_interval INTEGER DEFAULT 60,
           wss_report_interval INTEGER DEFAULT 2,
@@ -606,7 +609,7 @@ export async function saveMetricsHistory(db, serverId, historyPartitionId, metri
 
   const insertHistoryRow = async () => {
     const diskMetrics = flattenDiskMetrics(metrics);
-    const traffic = (String(metrics?.traffic_reset_key ?? '').startsWith('r1|') ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(agentVersion)
+    const traffic = (isExpiryTrafficObservation(metrics?.traffic_reset_key) ? supportsExpiryTrafficReset : String(metrics?.traffic_reset_key ?? '').startsWith('r1|') ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(agentVersion)
       ? normalizeTrafficResetObservation(metrics) : null;
 
     await db.prepare(`

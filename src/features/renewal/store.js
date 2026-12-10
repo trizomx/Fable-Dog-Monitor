@@ -1,3 +1,4 @@
+import { isExpiryTrafficMode, expiryTrafficBoundary } from '../trafficExpiry/follow.js';
 import { clearServersListCache } from '../../utils/cache.js';
 import { nextRenewal, parseRenewalSchedule } from './schedule.js';
 import { loadSiteSettings, saveSiteOptions } from '../../utils/settings.js';
@@ -22,7 +23,7 @@ export async function advanceDueRenewals(db, now = Date.now()) {
   const dateHorizon = new Date(now+14*3600000).toISOString().slice(0,10);
   let results;
   try {
-    ({results} = await db.prepare(`SELECT id,expire_date,expire_at_ms,renewal_schedule FROM servers
+    ({results} = await db.prepare(`SELECT * FROM servers
     WHERE renewal_schedule IS NOT NULL AND CASE WHEN json_valid(renewal_schedule)
       THEN json_extract(renewal_schedule,'$.mode') IN ('days','months') ELSE 0 END AND ((expire_at_ms IS NOT NULL AND expire_at_ms <= ?) OR
       (expire_at_ms IS NULL AND expire_date != '' AND expire_date <= ?))`).bind(now,dateHorizon).all());
@@ -34,11 +35,25 @@ export async function advanceDueRenewals(db, now = Date.now()) {
   }
   const changes = [];
   for (const row of results) {
+    const follow = isExpiryTrafficMode(row);
+    const due = follow ? expiryTrafficBoundary(row) : null;
+    if (follow && (!due || due > now)) continue;
     const next = nextRenewal(row,row.renewal_schedule,now);
     if (!next) continue;
-    changes.push(db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?
-      WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND renewal_schedule IS ?`)
-      .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.renewal_schedule));
+    if (follow) {
+      changes.push(db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
+        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ?
+        AND traffic_reset_recurrence='expiry' AND traffic_expiry_revision IS ?`)
+        .bind(next.expire_date,next.expire_at_ms,due,row.id,row.expire_date,row.expire_at_ms,row.expire_timezone,row.renewal_schedule,row.traffic_expiry_revision));
+    } else if (Object.hasOwn(row,'traffic_reset_recurrence')) {
+      changes.push(db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?
+        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND renewal_schedule IS ? AND traffic_reset_recurrence IS ?`)
+        .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.renewal_schedule,row.traffic_reset_recurrence));
+    } else {
+      changes.push(db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?
+        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND renewal_schedule IS ?`)
+        .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.renewal_schedule));
+    }
   }
   let count = 0;
   try {

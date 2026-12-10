@@ -2128,15 +2128,16 @@ function renewalFormFields(server) {
 
 function trafficRecurrenceFormFields(server) {
   const r = normalizeTrafficRecurrence(server.traffic_reset_recurrence)
-  const wall = r ? expiryWallTime(r.first * 1000,r.zone) : ''
+  const wall = r && r.mode !== 'expiry' ? expiryWallTime(r.first * 1000,r.zone) : ''
   const legacyDay = Number(server.reset_day ?? 1)
   const legacyClock = server.traffic_reset_time || '00:00:00'
   const legacyZone = server.traffic_reset_timezone || ''
   return {
     traffic_recurrence_mode:r?.mode || (legacyDay ? 'months' : 'never'), traffic_recurrence_interval:r?.every || 1,
-    traffic_recurrence_date:wall.slice(0,10), traffic_recurrence_clock:r ? wall.slice(11) : legacyClock,
+    traffic_recurrence_date:wall.slice(0,10), traffic_recurrence_clock:wall ? wall.slice(11) : legacyClock,
+    traffic_follow_zone:server.traffic_expiry_zone || currentExpiryZone(),
     traffic_recurrence_zone:r?.zone || legacyZone,
-    traffic_recurrence_choice:r ? expiryWallDisambiguation(r.first * 1000,r.zone) : '',
+    traffic_recurrence_choice:wall ? expiryWallDisambiguation(r.first * 1000,r.zone) : '',
     traffic_recurrence_legacy:r ? null : { day:legacyDay, clock:legacyClock, zone:legacyZone }
   }
 }
@@ -2230,6 +2231,7 @@ const buildExpiryPayload = (form) => {
 
 const buildTrafficResetPayload = (form) => {
   const mode = form.traffic_recurrence_mode || (Number(form.reset_day) ? 'months' : 'never')
+  if (mode === 'expiry') return {reset_day:0,traffic_reset_recurrence:'expiry',traffic_reset_time:null,traffic_reset_timezone:null}
   if (mode === 'never') return {reset_day:0,traffic_reset_recurrence:null,traffic_reset_time:null,traffic_reset_timezone:null}
   const legacy = form.traffic_recurrence_legacy
   const clock = String(form.traffic_recurrence_clock || '')

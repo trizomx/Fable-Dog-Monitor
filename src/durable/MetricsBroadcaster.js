@@ -1,4 +1,4 @@
-import { supportsPreciseTrafficReset, supportsTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
+import { supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset } from '../shared/traffic-reset-schedule.js';
 // Durable Object: 服务器监控指标广播中心
 // 负责维护 WebSocket 连接并在收到新指标时向订阅者实时推送
 //
@@ -24,7 +24,7 @@ import {
   AGENT_CONFIG_SCHEMA_HEADER,
   AGENT_CONFIG_SCHEMA_VERSION,
   DEFAULT_WSS_REPORT_INTERVAL,
-  describeAgentConfig,
+  describeConfirmedAgentConfig,
   supportsOfflineHistory,
   normalizeWssReportInterval,
   normalizeAgentConfigSchemaVersion,
@@ -827,13 +827,13 @@ export class MetricsBroadcaster {
     };
   }
 
-  async _loadAgentConfigDescriptor(serverId, forceRefresh = false, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false) {
+  async _loadAgentConfigDescriptor(serverId, forceRefresh = false, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false, expiryTrafficCapable = false, clientMd5 = '') {
     const [serverDetail, settings] = await Promise.all([
       this._getAgentServerDetail(serverId, forceRefresh),
       loadSiteSettings(this.env.DB, { forceRefresh })
     ]);
     if (!serverDetail) return null;
-    return describeAgentConfig(serverDetail, settings, schemaVersion, offlineCapable, trafficResetCapable, trafficRecurrenceCapable);
+    return describeConfirmedAgentConfig(this.env.DB, serverDetail, settings, schemaVersion, offlineCapable, trafficResetCapable, trafficRecurrenceCapable, expiryTrafficCapable, clientMd5);
   }
 
   _buildAgentConfigFrame(descriptor) {
@@ -861,7 +861,7 @@ export class MetricsBroadcaster {
     const clientMd5 = normalizeConfigMd5(context.agentConfig.md5);
     try {
       const version = context.agentVersion ?? context.attachment?.agentVersion;
-      const descriptor = await this._loadAgentConfigDescriptor(context.serverId, false, schemaVersion, supportsOfflineHistory(version), supportsPreciseTrafficReset(version), supportsTrafficRecurrence(version));
+      const descriptor = await this._loadAgentConfigDescriptor(context.serverId, false, schemaVersion, supportsOfflineHistory(version), supportsPreciseTrafficReset(version), supportsTrafficRecurrence(version), supportsExpiryTrafficReset(version), clientMd5);
       if (!descriptor) return null;
 
       const { configBody, configPayload, hasCorrection } = this._buildAgentConfigFrame(descriptor);
@@ -899,6 +899,8 @@ export class MetricsBroadcaster {
       if (!schemaVersion) return null;
       if (descriptors instanceof Map) {
         const capable = supportsOfflineHistory(agentVersion);
+        const expiryKey = `expiry:${schemaVersion}`;
+        if (supportsExpiryTrafficReset(agentVersion) && descriptors.has(expiryKey)) return descriptors.get(expiryKey);
         return (supportsTrafficRecurrence(agentVersion) ? descriptors.get(`recurrence:${schemaVersion}`) : null)
           || (supportsPreciseTrafficReset(agentVersion) ? descriptors.get(`traffic:${schemaVersion}`) : null)
           || (capable ? descriptors.get(`offline:${schemaVersion}`) : null) || descriptors.get(schemaVersion) || null;
@@ -1095,6 +1097,13 @@ export class MetricsBroadcaster {
     })) {
       const recurringDescriptor = await this._loadAgentConfigDescriptor(serverId, false, AGENT_CONFIG_SCHEMA_VERSION, true, true, true);
       if (recurringDescriptor) descriptors.set(`recurrence:${AGENT_CONFIG_SCHEMA_VERSION}`, recurringDescriptor);
+    }
+    if (this._getAgentReportWebSockets().some(ws => {
+      const a = ws.deserializeAttachment() || {};
+      return a.serverId === serverId && supportsExpiryTrafficReset(a.agentVersion);
+    })) {
+      const expiryDescriptor = await this._loadAgentConfigDescriptor(serverId, false, AGENT_CONFIG_SCHEMA_VERSION, true, true, true, true);
+      descriptors.set(`expiry:${AGENT_CONFIG_SCHEMA_VERSION}`, expiryDescriptor);
     }
     const result = this._pushAgentConfigFrame(serverId, descriptors);
     return new Response(JSON.stringify({ ok: true, ...result }), {

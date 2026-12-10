@@ -84,6 +84,7 @@
               <option value="once">{{ trans.trafficRecurrenceOnce }}</option>
               <option value="days">{{ trans.trafficRecurrenceDays }}</option>
               <option value="months">{{ trans.trafficRecurrenceMonths }}</option>
+              <option value="expiry">{{ trans.trafficRecurrenceExpiry }}</option>
             </select>
             <template v-if="enabled.reset_day && ['once','days','months'].includes(form.traffic_recurrence_mode)">
               <div v-if="form.traffic_recurrence_mode !== 'once'" class="form-group">
@@ -114,6 +115,7 @@
               </label>
               <p class="text-muted text-sm">{{ trans.trafficRecurrenceHint }}</p>
             </template>
+            <p v-if="enabled.reset_day && form.traffic_recurrence_mode === 'expiry'" class="text-muted text-sm">{{ trans.trafficRecurrenceExpiryBatch }}</p>
           </BatchEditField>
           <BatchEditField :enabled="enabled.traffic_alert_percent" :label="`${trans.trafficAlertPercent} (%)`" @toggle="toggleField('traffic_alert_percent', $event)">
             <input type="number" v-model="form.traffic_alert_percent" class="form-input" :disabled="!enabled.traffic_alert_percent" min="0" max="100" step="1">

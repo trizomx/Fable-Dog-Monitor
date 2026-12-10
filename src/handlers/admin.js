@@ -2,6 +2,7 @@ import { getD1DailyUsage } from '../features/cloudflareUsage/analytics.js';
 import { readAdminCloudflareUsage, storeManualCloudflareUsage } from '../features/cloudflareUsage/store.js';
 import { normalizeCloudflareUsageRule, parseCloudflareUsageDisplayTimezone } from '../shared/cloudflare-usage.js';
 export { estimateDurableObjectsBillableRequests, summarizeDurableObjectsUsage } from '../features/cloudflareUsage/analytics.js';
+import { expiryTrafficBoundary, newExpiryTrafficRevision } from '../features/trafficExpiry/follow.js';
 import { normalizeTrafficResetSchedule, normalizeTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { optIntoRenewalScan } from '../features/renewal/store.js';
 import { makeRenewalSchedule } from '../features/renewal/schedule.js';
@@ -50,10 +51,10 @@ const IMPORT_SERVER_SQL = `
   )
   INSERT INTO servers (id, name, server_group, region, tags, note, price, billing_cycle, auto_renewal,
     currency, expire_date, expire_at_ms, expire_timezone, renewal_schedule,
-    traffic_limit, traffic_calc_type, "interface", reset_day, traffic_reset_time, traffic_reset_timezone, traffic_reset_recurrence, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
+    traffic_limit, traffic_calc_type, "interface", reset_day, traffic_reset_time, traffic_reset_timezone, traffic_reset_recurrence, traffic_expiry_revision, traffic_expiry_zone, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
     auto_update, custom_ct, custom_cu, custom_cm, custom_bd, node_1, node_2, node_3, node_4, rx_correction, tx_correction,
     offline_notify_disabled, is_hidden, sort_order, history_partition_id, timestamp, traffic_alert_percent)
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
   FROM next
   WHERE pid IS NOT NULL
 `;
@@ -1251,7 +1252,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       try {
         await ensureServerExpiryColumns(env.DB);
         await ensureTrafficResetColumns(env.DB);
-        const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule,auto_renewal FROM servers WHERE id = ?').bind(id).first() || {};
+        const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule,auto_renewal,traffic_reset_recurrence,traffic_expiry_revision,traffic_expiry_zone FROM servers WHERE id = ?').bind(id).first() || {};
         if (data.expected_expiry !== undefined) {
           const expected = data.expected_expiry;
           if (!expected || typeof expected !== 'object' || Array.isArray(expected) ||
@@ -1261,7 +1262,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           }
         }
         const incomingRule = data.renewal_schedule;
-        const legacyAdvance = incomingRule === undefined ? !oldExpiry.renewal_schedule : incomingRule === null || incomingRule?.mode === 'legacy';
+        const followExpiry = data.traffic_reset_recurrence === undefined ? oldExpiry.traffic_reset_recurrence === 'expiry' : recurrence?.mode === 'expiry';
+        const legacyAdvance = !followExpiry && (incomingRule === undefined ? !oldExpiry.renewal_schedule : incomingRule === null || incomingRule?.mode === 'legacy');
         const billingData = normalizeServerBillingData(data, legacyAdvance);
         if (!billingData) return createBadRequestResponse('invalidPreciseExpiry');
         const legacyPreserve = data.expire_mode === undefined && !billingData.precise;
@@ -1270,6 +1272,14 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         const schedule = makeRenewalSchedule(incomingRule,effectiveExpiry,oldExpiry,oldExpiry.renewal_schedule);
         if (schedule === false) return createBadRequestResponse('invalidRenewalSchedule');
         await optIntoRenewalScan(env.DB,schedule);
+        let followZone = followExpiry ? oldExpiry.traffic_expiry_zone : null;
+        if (followExpiry && !followZone) {
+          const site = await loadSiteSettings(env.DB);
+          followZone = normalizeExpiryZone(site.expire_notification_timezone || site.notification_timezone) || 'UTC';
+        }
+        const followUnchanged = followExpiry && oldExpiry.traffic_reset_recurrence === 'expiry' && oldExpiry.traffic_expiry_revision &&
+          expiryTrafficBoundary(oldExpiry) === expiryTrafficBoundary({...effectiveExpiry,renewal_schedule:schedule,traffic_expiry_zone:followZone});
+        const revision = followExpiry ? followUnchanged ? oldExpiry.traffic_expiry_revision : newExpiryTrafficRevision() : null;
         const saved = await env.DB.prepare(`
           UPDATE servers
           SET name = ?, server_group = ?, region = ?, tags = ?, note = ?, price = ?, billing_cycle = ?, auto_renewal = ?, currency = ?,
@@ -1281,8 +1291,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             traffic_reset_time = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_time ELSE ? END,
             traffic_reset_timezone = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_timezone ELSE ? END,
             traffic_reset_recurrence = CASE WHEN ? = 1 THEN traffic_reset_recurrence ELSE ? END,
+            traffic_expiry_revision = ?, traffic_expiry_zone = ?, traffic_expiry_due_ms = CASE WHEN ? THEN traffic_expiry_due_ms ELSE NULL END,
             collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
-          WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ? AND auto_renewal IS ?
+          WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ? AND auto_renewal IS ? AND traffic_reset_recurrence IS ? AND traffic_expiry_revision IS ?
         `).bind(
           name || '',
           server_group || 'Default',
@@ -1304,6 +1315,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           +keepTrafficSchedule, normalizedAgentConfig.reset_day, trafficSchedule?.clock ?? null,
           +keepTrafficSchedule, normalizedAgentConfig.reset_day, trafficSchedule?.zone ?? null,
           Number(data.traffic_reset_recurrence === undefined), recurrence?.key ?? null,
+          revision, followZone, Number(!!followUnchanged),
           normalizedAgentConfig.collect_interval,
           normalizedAgentConfig.report_interval,
           normalizedAgentConfig.wss_report_interval,
@@ -1324,7 +1336,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           offline_history === undefined ? null : Number(normalizeBooleanFlag(offline_history)),
           normalizeBooleanFlag(is_hidden),
           normalizePctOrNull(traffic_alert_percent),
-          id, oldExpiry.expire_date ?? null, oldExpiry.expire_at_ms ?? null, oldExpiry.expire_timezone ?? null, oldExpiry.renewal_schedule ?? null, oldExpiry.auto_renewal ?? null
+          id, oldExpiry.expire_date ?? null, oldExpiry.expire_at_ms ?? null, oldExpiry.expire_timezone ?? null, oldExpiry.renewal_schedule ?? null, oldExpiry.auto_renewal ?? null, oldExpiry.traffic_reset_recurrence ?? null, oldExpiry.traffic_expiry_revision ?? null
         ).run();
         if (saved.meta?.changes === 0 && oldExpiry.expire_date !== undefined) return createBadRequestResponse('settingsWriteConflict');
       } catch (e) {
@@ -1371,7 +1383,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         const appearanceSettings = await loadAppearanceOptions(env.DB);
         return createSuccessResponse({
           success: true,
-          servers: servers.results || [],
+          servers: (servers.results || []).map(({traffic_expiry_revision,traffic_expiry_due_ms,...row})=>row),
           settings: pickExportableSettings(siteSettings, appearanceSettings),
           message: 'serversExported'
         });
@@ -1433,7 +1445,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
         existingIds.add(server.id);
 
-        const billingData = normalizeServerBillingData(server,!server.renewal_schedule);
+        const billingData = normalizeServerBillingData(server,!server.renewal_schedule && server.traffic_reset_recurrence !== 'expiry');
         const schedule = billingData && makeRenewalSchedule(server.renewal_schedule,billingData,{},null,{backup:true});
         const networkInterfaces = normalizeNetworkInterfaceField(server.interface);
         const trafficSchedule = normalizeTrafficResetSchedule(server.reset_day ?? 1,server.traffic_reset_time,server.traffic_reset_timezone);
@@ -1469,6 +1481,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             recurrence ? null : trafficSchedule?.clock ?? null,
             recurrence ? null : trafficSchedule?.zone ?? null,
             recurrence?.key ?? null,
+            recurrence?.mode === 'expiry' ? newExpiryTrafficRevision() : null,
+            recurrence?.mode === 'expiry' ? normalizeExpiryZone(server.traffic_expiry_zone) || 'UTC' : null,
             server.collect_interval ?? 0,
             server.report_interval ?? 60,
             normalizeWssReportInterval(server.wss_report_interval),
