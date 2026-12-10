@@ -206,7 +206,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 		const dotColor = usageSeverity ? cloudflareDots[usageSeverity] :
 			recovered || item.kind === "renewal_manual" || item.kind === "renewal_auto" ? "bg-emerald-500" :
 			item.kind === "renewal_undo" || item.kind === "billing" ? "bg-blue-500" : "bg-red-500";
-		const key = recovered ? `publicNotice.recovery_${item.kind}` : `publicNotice.${item.kind}`;
+		const key = recovered ? `publicNotice.recovery_${item.kind}` : item.kind === "billing" ? "publicNotice.billingDue" : `publicNotice.${item.kind}`;
 		const billing = item.expires_on && item.kind !== "expiry_online" ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
 		const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
 		const expiryLabel = formatExpiryInstant(item.expire_at_ms, item.expire_timezone, locale) || item.expires_on;
@@ -287,8 +287,16 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 									</div>
 									<div className="flex min-w-0 items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
 										<Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
-										<span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${summaryColor}`}>{summary}
-											{amount && <span data-notice-billing="" className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {amount}</span>}
+										<span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${summaryColor}`}>
+											{item.kind === "billing" ? <>
+												<span className="block">{t("publicNotice.billing")}</span>
+												<span data-notice-billing="" className="mt-1 block tabular-nums">
+													{summary}{amount && <> <span aria-hidden="true" className="text-muted-foreground">｜</span> <span className="whitespace-nowrap">{amount}</span></>}
+												</span>
+											</> : <>
+												{summary}
+												{amount && <span data-notice-billing="" className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {amount}</span>}
+											</>}
 										</span>
 										{clickable && <ChevronRight aria-hidden="true" data-notice-details-arrow="" className="me-[1px] mt-[2px] size-3.5 shrink-0 text-muted-foreground" />}
 									</div>
