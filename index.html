@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="cfsm-startup-theme" content="auto">
     <meta name="theme-color" content="hsl(0 0% 98%)" />
     <script>
       ;(() => {
@@ -34,7 +36,9 @@
           updateThemeColor(resolvedTheme)
         }
 
-        let theme = "system"
+        const siteTheme = document.querySelector('meta[name="cfsm-startup-theme"]')?.content
+        const defaultTheme = siteTheme === "light" || siteTheme === "dark" ? siteTheme : "system"
+        let theme = defaultTheme
 
         try {
           const storedTheme = localStorage.getItem(storageKey)
@@ -42,7 +46,7 @@
             theme = storedTheme
           }
         } catch (_e) {
-          theme = "system"
+          theme = defaultTheme
         }
 
         applyResolvedTheme(resolveTheme(theme))
@@ -200,16 +204,16 @@
       @media (min-width: 768px) { .detail-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       @media (min-width: 1024px) { .detail-chart-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     </style>
-    <script type="module" crossorigin src="./assets/index-DpsYhFFq.js"></script>
+    <script type="module" crossorigin src="./assets/index-CAme76AX.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/utc-BgtHggI5.js">
     <link rel="modulepreload" crossorigin href="./assets/utils-CHjncTub.js">
     <link rel="modulepreload" crossorigin href="./assets/useQuery-CQngO1H6.js">
     <link rel="modulepreload" crossorigin href="./assets/runtime-config-QvX698A8.js">
     <link rel="modulepreload" crossorigin href="./assets/button-BEBk6tOq.js">
-    <link rel="modulepreload" crossorigin href="./assets/use-active-indicator-ikaBNUS9.js">
+    <link rel="modulepreload" crossorigin href="./assets/use-active-indicator-DYuMKVWP.js">
     <link rel="modulepreload" crossorigin href="./assets/chunk-OB3PAWPO-Oql2Mkfo.js">
     <link rel="modulepreload" crossorigin href="./assets/format-CJHZsM9e.js">
-    <link rel="modulepreload" crossorigin href="./assets/badge-CVcwLTes.js">
+    <link rel="modulepreload" crossorigin href="./assets/badge-N_7Nyqwh.js">
     <link rel="modulepreload" crossorigin href="./assets/tooltip-context-Ctyuu1Ch.js">
     <link rel="modulepreload" crossorigin href="./assets/monitor-metrics-BKZY_T0S.js">
     <link rel="stylesheet" crossorigin href="./assets/index-BzcCMw4Z.css">
