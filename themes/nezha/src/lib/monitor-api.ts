@@ -120,6 +120,18 @@ export function fetchNoticePage(page: number, signal?: AbortSignal) {
 	return read<SiteConfig>(`/api/config?notice_page=${page}`, signal);
 }
 
+export async function markDashboardNoticeRead(id: string, signal?: AbortSignal): Promise<number> {
+	const headers = new Headers({"Content-Type":"application/json"});
+	const token = safeLocalStorage.getItem("jwt_token");
+	if (token) headers.set("Authorization", `Bearer ${token}`);
+	const result = await requestJson<{success?:boolean; unread?:number}>(new URL("/admin/api", monitorOrigin).href, {
+		method:"POST", headers, credentials:"include", signal, body:JSON.stringify({action:"read_public_notice", id})
+	});
+	if (result.success !== true || typeof result.unread !== "number" || !Number.isSafeInteger(result.unread) || result.unread < 0)
+		throw new Error("Notice read was not confirmed");
+	return result.unread;
+}
+
 export async function fetchConfig(signal?: AbortSignal, challenge?: string) {
 	try {
 		const config = await read<SiteConfig>("/api/config", signal, challenge);

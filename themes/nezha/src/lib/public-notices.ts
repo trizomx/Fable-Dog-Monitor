@@ -68,24 +68,25 @@ export function parseSeen(raw: string | null): string[] {
 
 export type NoticeEvent = {
 	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "billing";
-	phase: "notice" | "recovery"; started_at: number; read: boolean; pinned?: boolean;
+	phase: "notice" | "recovery"; started_at: number; read?: boolean; pinned?: boolean;
 	metric?: string; expires_on?: string; price?: number; currency?: string; billing_cycle?: string;
 };
 
 export function readNoticeLedger(value: unknown) {
 	if (!value || typeof value !== "object") return null;
-	const ledger = value as {version?: unknown; events?:unknown; unread?:unknown; more?:unknown};
+	const ledger = value as {version?: unknown; events?:unknown; unread?:unknown; more?:unknown; mode?:unknown};
 	if (ledger.version !== 1 || !Array.isArray(ledger.events) || ledger.events.length > 100 || typeof ledger.more !== "boolean") return null;
+	const guestDot = ledger.mode === "guest-dot";
 	const events = ledger.events.filter((entry): entry is NoticeEvent => {
 		if (!entry || typeof entry !== "object") return false;
 		const e = entry as Partial<NoticeEvent>;
 		return typeof e.id === "string" && typeof e.name === "string" && !!e.name.trim() &&
 			["offline", "resource", "traffic", "expiry", "billing"].includes(e.kind ?? "") &&
-			(e.phase === "notice" || e.phase === "recovery") && typeof e.read === "boolean" &&
+			(e.phase === "notice" || e.phase === "recovery") && (guestDot ? e.read === undefined : typeof e.read === "boolean") &&
 			Number.isSafeInteger(e.started_at) && Number(e.started_at) > 0 && Number(e.started_at) <= 8.64e15 &&
 			((e.kind !== "expiry" && e.kind !== "billing") || (typeof e.expires_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.expires_on))) &&
 			(e.metric === undefined || metrics.includes(e.metric));
 	});
-	return {events, more:ledger.more, unread:typeof ledger.unread === "number" && Number.isSafeInteger(ledger.unread) && ledger.unread >= 0
+	return {events, guestDot, more:ledger.more, unread:typeof ledger.unread === "number" && Number.isSafeInteger(ledger.unread) && ledger.unread >= 0
 		? ledger.unread : events.filter(e => !e.read).length};
 }

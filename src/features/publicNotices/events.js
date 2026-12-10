@@ -108,20 +108,21 @@ function billingView(row) {
   return {...(price === undefined ? {} : {price}), ...(currency ? {currency} : {}), ...(cycle ? {billing_cycle:cycle} : {})};
 }
 
+const VISIBLE_EVENT = `e.is_hidden = 0 AND s.is_hidden = '0' AND trim(s.name) != ''
+      AND json_extract(st.value,'$.public_notice_enabled') = 'true'
+      AND (e.expires_on IS NULL OR COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true')`;
+const LIVE_EVENTS = `FROM fable_notice_events e LEFT JOIN servers s ON s.id = e.server_id
+    LEFT JOIN settings st ON st.key = 'site_options' WHERE e.is_deleted = 0`;
+
 export async function listNoticeEvents(db, view, page = 0) {
   await ensureEventLog(db);
   const admin = view === 'management';
-  const visible = `e.is_hidden = 0 AND s.is_hidden = '0' AND trim(s.name) != ''
-      AND json_extract(st.value,'$.public_notice_enabled') = 'true'
-      AND (e.expires_on IS NULL OR COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true')`;
-  const source = `FROM fable_notice_events e LEFT JOIN servers s ON s.id = e.server_id
-    LEFT JOIN settings st ON st.key = 'site_options' WHERE e.is_deleted = 0`;
   const {results} = await db.prepare(`SELECT e.*, COALESCE(s.name,e.server_id) AS name,
       COALESCE(json_extract(st.value,'$.show_price'),'true') = 'true' AS show_price
-    ${source} ${admin ? '' : 'AND ' + visible}
+    ${LIVE_EVENTS} ${admin ? '' : 'AND ' + VISIBLE_EVENT}
     ORDER BY e.is_pinned DESC, e.occurred_at DESC, CASE WHEN e.phase = 'recovery' THEN 0 ELSE 1 END, e.id DESC
     LIMIT ? OFFSET ?`).bind(LIMIT+1,page*LIMIT).all();
-  const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${source} AND e.is_read = 0 AND ${visible}`).first('n') : undefined;
+  const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${VISIBLE_EVENT}`).first('n') : undefined;
   return {unread, events:results.slice(0,LIMIT).map(r => ({
     id:r.id, name:r.name, kind:r.kind, phase:r.phase, started_at:r.occurred_at, read:!!r.is_read, pinned:!!r.is_pinned,
     ...(r.metric ? {metric:r.metric} : {}), ...(r.expires_on ? {expires_on:r.expires_on,...billingView(r)} : {}),
@@ -137,4 +138,16 @@ export async function updateNoticeEvent(db, id, data) {
   await ensureEventLog(db);
   const {meta} = await db.prepare(`UPDATE fable_notice_events SET ${fields[keys[0]]} = ? WHERE id = ? AND is_deleted = 0`).bind(+data[keys[0]],id).run();
   return meta.changes > 0;
+}
+
+// The dashboard disclosure can change only the read bit of a currently public event.
+export async function readVisibleNoticeEvent(db, id) {
+  if (typeof id !== 'string' || !id.length || id.length > 310) return null;
+  await ensureEventLog(db);
+  const [update, total] = await db.batch([
+    db.prepare(`UPDATE fable_notice_events SET is_read = 1 WHERE id = ? AND id IN
+      (SELECT e.id ${LIVE_EVENTS} AND e.id = ? AND ${VISIBLE_EVENT})`).bind(id,id),
+    db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${VISIBLE_EVENT}`)
+  ]);
+  return update.meta.changes > 0 ? Number(total.results[0]?.n ?? 0) : null;
 }

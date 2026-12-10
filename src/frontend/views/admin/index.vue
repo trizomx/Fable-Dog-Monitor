@@ -995,6 +995,8 @@ const settings = ref({
   show_price: true,
   show_expire: true,
   public_notice_enabled: false,
+  public_notice_guest_enabled: true,
+  public_notice_guest_shared: true,
   show_tf: true,
   show_three_net_details: true,
   wss_report_enabled: true,
@@ -1607,6 +1609,8 @@ const loadSettings = async () => {
         show_price: settingsData.show_price === 'true',
         show_expire: settingsData.show_expire === 'true',
         public_notice_enabled: settingsData.public_notice_enabled === 'true',
+        public_notice_guest_enabled: settingsData.public_notice_guest_enabled !== 'false',
+        public_notice_guest_shared: settingsData.public_notice_guest_shared !== 'false',
         show_tf: settingsData.show_tf === 'true',
         show_three_net_details: settingsData.show_three_net_details === 'true' || settingsData.show_three_net_details === true,
         wss_report_enabled: settingsData.wss_report_enabled === 'true' || settingsData.wss_report_enabled === true,
@@ -1758,7 +1762,11 @@ const saveSettingsCard = async (section) => {
       appearance_options: { theme_options: themeOptions }
     }
   } else if (section === 'public-notices') {
-    fields = { public_notice_enabled: settings.value.public_notice_enabled ? 'true' : 'false' }
+    fields = {
+      public_notice_enabled: String(settings.value.public_notice_enabled),
+      public_notice_guest_enabled: String(settings.value.public_notice_guest_enabled),
+      public_notice_guest_shared: String(settings.value.public_notice_guest_shared),
+    }
   } else if (section === 'display') {
     const current = settings.value
     fields = {

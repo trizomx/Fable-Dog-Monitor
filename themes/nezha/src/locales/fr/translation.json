@@ -1,5 +1,9 @@
 {
 	"publicNotice": {
+		"showTimeDetails": "Afficher l’heure détaillée de {{name}}",
+		"hideTimeDetails": "Masquer l’heure détaillée de {{name}}",
+		"eventTime": "Heure de notification",
+		"readRetry": "Impossible de marquer comme lu. Réessayer",
 		"unreadLabel": "Non lu",
 		"billing": "Rappel de facturation (expire le {{date}})",
 		"recovery_offline": "Nœud de nouveau en ligne",

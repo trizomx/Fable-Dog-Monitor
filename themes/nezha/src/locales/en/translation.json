@@ -1,5 +1,9 @@
 {
 	"publicNotice": {
+		"showTimeDetails": "Show time details for {{name}}",
+		"hideTimeDetails": "Hide time details for {{name}}",
+		"eventTime": "Notification time",
+		"readRetry": "Could not mark as read. Retry",
 		"unreadLabel": "Unread",
 		"billing": "Bill reminder (expires {{date}})",
 		"recovery_offline": "Node back online",

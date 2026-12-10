@@ -1,4 +1,4 @@
-import { collectDateNotices, listNoticeEvents, updateNoticeEvent } from './events.js';
+import { collectDateNotices, listNoticeEvents, readVisibleNoticeEvent, updateNoticeEvent } from './events.js';
 import { listActiveAlertPage, seedNoticeEvents } from './alerts.js';
 import { createBadRequestResponse, createSuccessResponse } from '../../utils/errors.js';
 import { listNoticeItems, parseNoticeStateUpdate, setNoticeState } from './store.js';
@@ -30,6 +30,18 @@ async function getNotices({ env, sys, data }) {
 
 export const publicNoticeAdminActions = {
   list_public_notices: getNotices,
+  async read_public_notice({request, env, data}) {
+    // Require the same JSON request shape as other authenticated settings actions.
+    if (request.headers.get('Content-Type')?.split(';',1)[0].trim().toLowerCase() !== 'application/json')
+      return createBadRequestResponse('operationFailed');
+    try {
+      const unread = await readVisibleNoticeEvent(env.DB, data.id);
+      if (unread === null) return createBadRequestResponse('publicNoticeRefreshNeeded');
+      return createSuccessResponse({success:true,unread}, {'Cache-Control':'private, no-store'});
+    } catch {
+      return createBadRequestResponse('operationFailed');
+    }
+  },
   async set_public_notice_state(context) {
     if (context.data?.ledger === true) {
       try {

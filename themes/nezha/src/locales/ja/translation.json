@@ -1,5 +1,9 @@
 {
 	"publicNotice": {
+		"showTimeDetails": "{{name}} の時刻詳細を表示",
+		"hideTimeDetails": "{{name}} の時刻詳細を閉じる",
+		"eventTime": "通知時刻",
+		"readRetry": "既読にできませんでした。再試行",
 		"unreadLabel": "未読",
 		"billing": "請求の通知（{{date}} に期限切れ）",
 		"recovery_offline": "ノードが復旧しました",

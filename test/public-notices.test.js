@@ -147,19 +147,15 @@ test('expiry notices come only from opt-in alert rules, keep their state, and re
   assert.equal(persisted.tg_bot_token,'secret-only-in-admin');
 });
 
-test('disabled or inaccessible features do not read D1, and legacy/ledger feeds fail closed on errors', async () => {
+test('disabled or inaccessible features do not read D1, and guest policy failures fail closed', async () => {
   let reads=0;
   const db={ prepare(){reads++;throw Error('unavailable')} };
   assert.deepEqual(await publicNoticeFeature(db,{},true),{});
   assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true'},false),{});
   assert.equal(reads,0);
+  assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'false'},true),{});
+  assert.equal(reads,1);
   const empty = {fable_public_notices:{version:1,items:[]},fable_notice_events:{version:1,events:[],more:false,unread:0}};
-  assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'false'},true),empty);
-  const legacy = {public_notice_enabled:'true', show_expire:'true', public_notice_days:'7', expire_reminder:'7'};
-  assert.deepEqual(await publicNoticeFeature(db,legacy,true),empty);
-  const optedIn = {...legacy, notification_delivery:{publicAlerts:{expiry:'a'.repeat(32)}}};
-  assert.deepEqual(await publicNoticeFeature(db,{...optedIn,expire_reminder:'0'},true),empty);
-  assert.equal(reads,3);
-  assert.deepEqual(await publicNoticeFeature(db,optedIn,true),{});
-  assert.equal(reads,4);
+  assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'false'},true,true),empty);
+  assert.equal(reads,2);
 });

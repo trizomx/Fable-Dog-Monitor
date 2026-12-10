@@ -1,5 +1,9 @@
 {
 	"publicNotice": {
+		"showTimeDetails": "Tampilkan waktu untuk {{name}}",
+		"hideTimeDetails": "Sembunyikan waktu untuk {{name}}",
+		"eventTime": "Waktu pemberitahuan",
+		"readRetry": "Gagal menandai sebagai dibaca. Coba lagi",
 		"unreadLabel": "Belum dibaca",
 		"billing": "Pengingat tagihan (kedaluwarsa {{date}})",
 		"recovery_offline": "Node kembali daring",

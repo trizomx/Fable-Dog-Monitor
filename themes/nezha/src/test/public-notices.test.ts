@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatNoticeBilling, noticeIsUnread, parseSeen, readPublicNotices } from "../lib/public-notices";
+import { formatNoticeBilling, noticeIsUnread, parseSeen, readNoticeLedger, readPublicNotices } from "../lib/public-notices";
 
 describe("Fable public notice capability", () => {
 	const item = { id: "expiry:demo:2027-01-01", name: "Demo", expires_on: "2027-01-01" };
@@ -47,4 +47,14 @@ it("formats actual renewal costs and cycles without inventing unavailable fields
 		.toEqual({amount:"¥0",period:"1年"});
 	expect(formatNoticeBilling({...item,price:-20,billing_cycle:"unknown"},"en-US"))
 		.toEqual({amount:undefined,period:undefined});
+});
+
+it("uses a separate dot-only ledger for visitors without administrator read flags", () => {
+	const event = { id:"bill:demo", name:"Example", kind:"expiry", phase:"notice", started_at:123, expires_on:"2026-12-15" };
+	const guest = readNoticeLedger({version:1,mode:"guest-dot",more:false,events:[event]});
+	expect(guest).toMatchObject({guestDot:true,events:[event]});
+	expect(guest?.events[0]).not.toHaveProperty("read");
+	const standard = readNoticeLedger({version:1,more:false,events:[{...event,read:false}],unread:1});
+	expect(standard).toMatchObject({guestDot:false,unread:1,events:[{...event,read:false}]});
+	expect(readNoticeLedger({version:1,more:false,events:[event]})?.events).toEqual([]);
 });

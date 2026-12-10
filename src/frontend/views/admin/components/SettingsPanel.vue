@@ -303,6 +303,14 @@
             <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeBell }}</span><HelpTooltip :text="trans.publicNoticeHint" /></div>
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeBell" :aria-checked="Boolean(settings.public_notice_enabled)" @click="settings.public_notice_enabled = !settings.public_notice_enabled"><span aria-hidden="true"></span></button>
           </div>
+          <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeGuestEnabled }}</span></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeGuestEnabled" :aria-checked="settings.public_notice_guest_enabled" :disabled="!settings.public_notice_enabled" @click="settings.public_notice_guest_enabled = !settings.public_notice_guest_enabled"><span aria-hidden="true"></span></button>
+          </div>
+          <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeGuestShared }}</span><HelpTooltip :text="trans.publicNoticeGuestHint" /></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeGuestShared" :aria-checked="settings.public_notice_guest_shared" :disabled="!settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.public_notice_guest_shared = !settings.public_notice_guest_shared"><span aria-hidden="true"></span></button>
+          </div>
         </div>
         <div class="nz-settings-card-actions"><button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'public-notices')">{{ saving ? trans.saving : trans.saveConfig }}</button></div>
       </section>

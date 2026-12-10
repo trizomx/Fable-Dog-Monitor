@@ -7,6 +7,18 @@ export async function publicNoticeFeature(db, settings, mayView, isAdministrator
   if (!mayView || settings.public_notice_enabled !== 'true') return {};
 
   try {
+    let guestDot = false;
+    if (!isAdministrator) {
+      // Do not let a stale per-isolate settings cache disclose notices after guest access is disabled.
+      const primary = typeof db.withSession === 'function' ? db.withSession('first-primary') : db;
+      const policy = await primary.prepare(`SELECT
+        json_extract(value,'$.public_notice_enabled') AS enabled,
+        COALESCE(json_extract(value,'$.public_notice_guest_enabled'),'true') AS guest,
+        COALESCE(json_extract(value,'$.public_notice_guest_shared'),'true') AS shared
+        FROM settings WHERE key = 'site_options'`).first();
+      if (!policy || policy.enabled !== 'true' || policy.guest !== 'true') return {};
+      guestDot = policy.shared === 'false';
+    }
     const view = isAdministrator ? 'signed-in' : 'visitor';
     const [items, alerts] = await Promise.all([
       settings.show_expire === 'true' ? listNoticeItems(db, settings, view, now) : [],
@@ -17,9 +29,13 @@ export async function publicNoticeFeature(db, settings, mayView, isAdministrator
     try {
       await seedNoticeEvents(db, settings);
       const ledger = await listNoticeEvents(db, 'public', eventPage);
+      if (guestDot) {
+        const events = ledger.events.map(({read, ...event}) => event);
+        return {...legacy, fable_notice_events: {version:1, mode:'guest-dot', events, more:ledger.more}};
+      }
       return {...legacy, fable_notice_events: {version:1, ...ledger}};
     } catch {
-      return {...legacy, fable_notice_events: {version:1, events:[], more:false, unread:0}};
+      return {...legacy, fable_notice_events: {version:1, events:[], more:false, unread:0, ...(guestDot ? {mode:'guest-dot'} : {})}};
     }
   } catch {
     // Never serve all notices without suppression if state lookup fails.

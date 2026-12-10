@@ -1,5 +1,9 @@
 {
 	"publicNotice": {
+		"showTimeDetails": "展开 {{name}} 的时间详情",
+		"hideTimeDetails": "收起 {{name}} 的时间详情",
+		"eventTime": "通知时间",
+		"readRetry": "未能标为已读，重试",
 		"unreadLabel": "未读",
 		"billing": "账单提醒（{{date}} 到期）",
 		"recovery_offline": "节点恢复在线",

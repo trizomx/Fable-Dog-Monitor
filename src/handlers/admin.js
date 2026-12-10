@@ -1234,7 +1234,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeFrontendWsTimeoutMinutes(settings[field]);
           } else if (field === 'resource_alert_rules') {
             siteOptions[field] = normalizedResourceAlertRules;
-          } else if (field === 'wss_report_enabled' || field === 'public_notice_enabled') {
+          } else if (['wss_report_enabled', 'public_notice_enabled', 'public_notice_guest_enabled', 'public_notice_guest_shared'].includes(field)) {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
           } else if (field === 'wss_report_hours') {
             siteOptions[field] = normalizeWssReportHours(settings[field]);
