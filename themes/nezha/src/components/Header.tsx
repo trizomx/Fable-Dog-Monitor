@@ -197,7 +197,7 @@ function Header({
 						aria-busy={visitorsLoading || undefined}
 						title={visitorLabel}
 						className={cn(
-							"hover:bg-white dark:hover:bg-black cursor-default rounded-full flex items-center px-[9px] bg-white dark:bg-black",
+							"hover:bg-white dark:hover:bg-black cursor-default rounded-full flex items-center px-0 ps-[6px] pe-[9px] bg-white dark:bg-black",
 							{
 								"bg-white/70 dark:bg-black/70": customBackgroundImage,
 							},

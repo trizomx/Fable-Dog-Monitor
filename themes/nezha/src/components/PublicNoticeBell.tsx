@@ -1,5 +1,5 @@
 import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, ChevronLeft, ChevronRight, CircleCheck, ReceiptText, Pin } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
@@ -10,6 +10,50 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 type NoticeRow = Omit<NoticeEvent, "started_at" | "read"> & {started_at?: number; read?: boolean};
 const guestSeenKey = "fable:notice-guest-seen:v1:" + monitorOrigin;
+
+function NoticePaneBody({ open, pane, children }: {open:boolean; pane?:string; children:ReactNode}) {
+	const body = useRef<HTMLDivElement>(null);
+	const content = useRef<HTMLDivElement>(null);
+	const previous = useRef<{ pane: string | undefined; height: number } | null>(null);
+	const active = useRef<Animation | null>(null);
+	useLayoutEffect(() => {
+		const surface = body.current;
+		const inner = content.current;
+		if (!open || !surface || !inner) {
+			active.current?.cancel();
+			active.current = null;
+			previous.current = null;
+			return;
+		}
+		const target = inner.offsetHeight;
+		const last = previous.current;
+		if (last && last.pane !== pane) {
+			const from = active.current ? surface.offsetHeight : last.height;
+			active.current?.cancel();
+			active.current = null;
+			if (Math.abs(from-target) > 1 && typeof surface.animate === "function"
+				&& !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+				const motion = surface.animate([{height:`${from}px`},{height:`${target}px`}], {
+					duration:240, easing:"cubic-bezier(0.22, 0.8, 0.3, 1)",
+				});
+				active.current = motion;
+				motion.onfinish = () => { if (active.current === motion) active.current = null; };
+			}
+		}
+		previous.current = {pane,height:target};
+		if (typeof ResizeObserver === "function") {
+			const observer = new ResizeObserver(() => {
+				if (previous.current?.pane === pane && previous.current) previous.current.height = inner.offsetHeight;
+			});
+			observer.observe(inner);
+			return () => observer.disconnect();
+		}
+	}, [open, pane]);
+	useEffect(() => () => active.current?.cancel(), []);
+	return <div ref={body} data-notice-pane="" className="overflow-hidden rounded-b-[inherit]">
+		<div ref={content} key={pane ?? "list"} className={pane ? "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200" : undefined}>{children}</div>
+	</div>;
+}
 
 function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }: {
 	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean; requestedAt?: number;
@@ -158,15 +202,16 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }:
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent align="center" sideOffset={8} collisionPadding={16} aria-label={title} className="w-[21rem] max-w-[calc(100vw-32px)] p-0 [transform-origin:var(--radix-popover-content-transform-origin)] motion-reduce:animate-none">
-				<div className="flex items-center gap-2 border-b px-4 py-3">
-					{selected && (
-						<button type="button" ref={backButton} aria-label={t("publicNotice.backToList")} title={t("publicNotice.backToList")}
-							className="-my-1 -ms-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" onClick={() => setExpanded(null)}>
-							<ChevronLeft aria-hidden="true" className="size-4" />
-						</button>
-					)}
-					<h2 className="text-sm font-semibold">{title}</h2>
+				<div className="relative flex items-center border-b px-4 py-3">
+					<button type="button" ref={backButton} aria-label={t("publicNotice.backToList")} title={t("publicNotice.backToList")}
+						aria-hidden={!selected || undefined} tabIndex={selected ? 0 : -1} disabled={!selected}
+						className={`absolute start-3 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-[opacity,translate] duration-200 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none ${selected ? "opacity-100" : "pointer-events-none -translate-x-1 opacity-0"}`}
+						onClick={() => setExpanded(null)}>
+						<ChevronLeft aria-hidden="true" className="size-4" />
+					</button>
+					<h2 data-notice-heading="" className={`text-sm font-semibold transition-[margin-inline-start] duration-200 ease-out motion-reduce:transition-none ${selected ? "ms-7" : "ms-0"}`}>{title}</h2>
 				</div>
+				<NoticePaneBody open={open} pane={showingId}>
 				{selected && details && exactTime ? (
 					<section data-notice-time-details="" aria-label={selected.name} className="max-h-[min(55vh,24rem)] overflow-y-auto px-4 py-4">
 						<div className="flex items-start gap-2.5">
@@ -227,6 +272,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }:
 						</li>}
 					</ul>
 				)}
+				</NoticePaneBody>
 			</PopoverContent>
 		</Popover>
 	);
