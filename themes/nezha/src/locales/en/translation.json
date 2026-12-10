@@ -136,12 +136,11 @@
 		"followWaiting": "Waiting for an expiry time",
 		"followCompleted": "Reset at expiry",
 		"followExpiry": "Follows expiry",
-		"preciseResetAt": "Next reset: {{time}}",
 		"preciseResetPending": "Waiting for Agent reset time",
 		"label": "Traffic quota",
 		"waiting": "Awaiting data",
 		"noReset": "No automatic reset",
-		"resetIn": "Resets in {{days}}d",
+		"resetOnDay": "Traffic reset: day {{day}}",
 		"modes": {
 			"total": "Upload + download",
 			"ul": "Upload only",

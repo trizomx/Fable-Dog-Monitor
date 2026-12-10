@@ -136,12 +136,11 @@
 		"followWaiting": "等待设置到期时间",
 		"followCompleted": "已按到期时间重置",
 		"followExpiry": "跟随到期时间",
-		"preciseResetAt": "下次重置：{{time}}",
 		"preciseResetPending": "等待 Agent 确认重置时间",
 		"label": "流量配额",
 		"waiting": "等待上报",
 		"noReset": "不自动重置",
-		"resetIn": "{{days}} 天后重置",
+		"resetOnDay": "流量重置：{{day}}日",
 		"modes": {
 			"total": "双向合计",
 			"ul": "只计上传",

@@ -1,31 +1,12 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Progress } from "@/components/ui/progress";
-import { formatExpiryInstant } from "@/lib/expiry";
 import { formatBytes } from "@/lib/format";
+import { trafficResetCalendarDay } from "@/lib/traffic-reset-display";
 import type { TrafficQuota } from "@/types/nezha-api";
 
-const dayMs = 86_400_000;
 const summaryIntervalMs = 3000;
 const summaryFadeMs = 500;
-
-function daysUntilReset(now: number, day?: number) {
-	if (day === undefined || !Number.isInteger(day) || day < 1 || day > 31)
-		return undefined;
-
-	// The agent resets at midnight UTC and uses the last day of shorter months.
-	const date = new Date(now);
-	const year = date.getUTCFullYear();
-	const month = date.getUTCMonth();
-	const resetAt = (month: number) => {
-		const end = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-		return Date.UTC(year, month, Math.min(day, end));
-	};
-	const current = resetAt(month);
-	return Math.ceil(
-		((current > now ? current : resetAt(month + 1)) - now) / dayMs,
-	);
-}
 
 // Usage colors and the rotating summary are adapted from BITJEBE/nezha-BITJEBE (Apache-2.0).
 export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
@@ -59,18 +40,14 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 	const used = quota.used === undefined ? undefined : Math.max(0, quota.used);
 	const percent = used === undefined ? null : (used / quota.limit) * 100;
 	const fill = percent === null ? null : Math.min(100, percent);
-	const now=Date.now();
-	const resetDays = daysUntilReset(now, quota.resetDay);
-	const exactReset = quota.nextResetAt !== undefined && quota.nextResetAt > now
-		? formatExpiryInstant(quota.nextResetAt,quota.resetTimezone,i18n.resolvedLanguage ?? "en") : undefined;
+	const resetDay = trafficResetCalendarDay(quota, Date.now(), i18n.resolvedLanguage ?? "en");
 	const amounts = `${used === undefined ? "—" : formatBytes(used)} / ${formatBytes(quota.limit)}`;
 	const summary = [
 		percent === null ? t("trafficQuota.waiting") : `${percent.toFixed(2)}%`,
 		quota.recurrenceStatus
 			? t(`trafficQuota.${quota.recurrenceStatus}`)
-			: quota.preciseReset
-			? (exactReset ? t("trafficQuota.preciseResetAt", {time: exactReset}) : t("trafficQuota.preciseResetPending"))
-			: resetDays === undefined ? t("trafficQuota.noReset") : t("trafficQuota.resetIn", { days: resetDays }),
+			: resetDay !== undefined ? t("trafficQuota.resetOnDay", { day: resetDay })
+			: quota.preciseReset ? t("trafficQuota.preciseResetPending") : t("trafficQuota.noReset"),
 		t(`trafficQuota.modes.${quota.mode}`),
 	];
 
@@ -83,7 +60,6 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 				</span>
 				<span
 					className="min-w-0 text-right break-words text-muted-foreground transition-opacity motion-reduce:transition-none"
-					title={summaryIndex === 1 && exactReset ? quota.resetTimezone : undefined}
 					style={{
 						opacity: summaryFading ? 0 : 1,
 						transitionDuration: `${summaryFadeMs}ms`,

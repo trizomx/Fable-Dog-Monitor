@@ -33,8 +33,8 @@ vi.mock("@/hooks/use-theme", () => ({
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
 		i18n: { changeLanguage: vi.fn() },
-		t: (text: string, values?: { days: number }) =>
-			values?.days === undefined ? text : `${text} ${values.days}`,
+		t: (text: string, values?: { day?: string }) =>
+			values?.day === undefined ? text : `${text} ${values.day}`,
 	}),
 }));
 
@@ -213,7 +213,7 @@ test.each([
 });
 
 test.each([
-	[31, "trafficQuota.resetIn 1"],
+	[31, "trafficQuota.resetOnDay 28"],
 	[0, "trafficQuota.noReset"],
 ])("quota summary honors reset day %s near the end of February", (resetDay, text) => {
 	vi.useFakeTimers();
