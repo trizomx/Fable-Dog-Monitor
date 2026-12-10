@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: agent/go.sum
       - name: Test compatibility, replay, endpoint migration, and precise traffic resets
         working-directory: agent
-        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade|EndpointMigration|PreciseTraffic'
+        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|AgentUpgrade|EndpointMigration|PreciseTraffic|RecurringTraffic|OnceTraffic'
       - name: Build and verify release assets
         id: assets
         run: |
@@ -105,4 +105,4 @@ jobs:
           gh release create "$tag" release/* \
             --target "$RELEASE_SHA" --title "Fable Dog Agent $RELEASE_VERSION" \
             --prerelease --latest=false \
-            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Manual update migrates the published 1.1.5c Fable installation and retains node configuration and SQLite. 中文常驻管理菜单，支持独立更新管理脚本和 Agent。不定时升级，允许节点管理员开启面板手动更新。支持面板按节点选择精确流量重置时刻（秒级、服务商时区），不修改已有重置规则。"
+            --notes "Linux systemd or Alpine/OpenRC, amd64/arm64. Based on upstream cfsm-agent 1.1.5. Optional SQLite offline history is off unless enabled. Source: $RELEASE_SHA. Manual update migrates the published 1.1.5c Fable installation and retains node configuration and SQLite. 中文常驻管理菜单，支持独立更新管理脚本和 Agent。不定时升级，允许节点管理员开启面板手动更新。支持每台节点的秒级一次性、固定天数和自然月重置规则；保持已有按月规则不变。"
