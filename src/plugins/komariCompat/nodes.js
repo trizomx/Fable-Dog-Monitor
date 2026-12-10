@@ -173,7 +173,7 @@ export async function handleKomariNodes(request, env, isTurnstileVerified) {
     const policy = await getKomariCompat(db);
     if (!policy?.enabled) return reject(404, 'Not found');
     if (request.method !== 'GET') return reject(405, 'Method not allowed', { Allow: 'GET' });
-    if (!requestIsAllowed(request, policy.ranges)) return reject(403, 'Forbidden');
+    if (!policy.allowAnyIp && !requestIsAllowed(request, policy.ranges)) return reject(403, 'Forbidden');
 
     const sys = await loadSiteSettings(env.DB, { requireFresh: true });
     const hasAppAccess = hasAppPasswordAccess(request, sys);

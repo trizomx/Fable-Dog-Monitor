@@ -995,7 +995,6 @@ const settings = ref({
   show_price: true,
   show_expire: true,
   public_notice_enabled: false,
-  public_notice_days: '7',
   show_tf: true,
   show_three_net_details: true,
   wss_report_enabled: true,
@@ -1606,7 +1605,6 @@ const loadSettings = async () => {
         show_price: settingsData.show_price === 'true',
         show_expire: settingsData.show_expire === 'true',
         public_notice_enabled: settingsData.public_notice_enabled === 'true',
-        public_notice_days: String(settingsData.public_notice_days || 7),
         show_tf: settingsData.show_tf === 'true',
         show_three_net_details: settingsData.show_three_net_details === 'true' || settingsData.show_three_net_details === true,
         wss_report_enabled: settingsData.wss_report_enabled === 'true' || settingsData.wss_report_enabled === true,
@@ -1757,11 +1755,6 @@ const saveSettingsCard = async (section) => {
     }
   } else if (section === 'public-notices') {
     fields = { public_notice_enabled: settings.value.public_notice_enabled ? 'true' : 'false' }
-    if (settings.value.public_notice_enabled) {
-      const days = Number(settings.value.public_notice_days)
-      if (!Number.isInteger(days) || days < 1 || days > 30) return notifyWarning(trans.value.publicNoticeDaysInvalid)
-      fields.public_notice_days = String(days)
-    }
   } else if (section === 'display') {
     const current = settings.value
     fields = {

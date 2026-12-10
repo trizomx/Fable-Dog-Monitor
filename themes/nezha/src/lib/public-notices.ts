@@ -1,4 +1,28 @@
-export type ExpiryNotice = { id: string; name: string; expires_on: string; read?: boolean };
+import { billingCycleMonths } from "./monitor-metrics";
+
+export type ExpiryNotice = {
+	id: string; name: string; expires_on: string; read?: boolean;
+	price?: number; currency?: string; billing_cycle?: string;
+};
+
+export function formatNoticeBilling(notice: ExpiryNotice, locale: string) {
+	const price = notice.price;
+	const currency = typeof notice.currency === "string" ? notice.currency.trim() : "";
+	const months = billingCycleMonths.get(notice.billing_cycle ?? "");
+	let amount: string | undefined;
+	if (typeof price === "number" && Number.isFinite(price) && price >= 0) {
+		if (/^[A-Z]{3}$/.test(currency)) {
+			amount = new Intl.NumberFormat(locale, { style: "currency", currency }).format(price);
+		} else {
+			amount = (currency.length <= 16 ? currency : "") +
+				new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(price);
+		}
+	}
+	const period = months === undefined ? undefined : new Intl.NumberFormat(locale, {
+		style: "unit", unit: months % 12 === 0 ? "year" : "month", unitDisplay: "long",
+	}).format(months % 12 === 0 ? months / 12 : months);
+	return { amount, period };
+}
 
 const metrics = ["cpu", "ram", "disk", "tcpConn", "udpConn", "netIn", "netOut"];
 export type AlertNotice = { id: string; name: string; kind: "offline" | "resource" | "traffic"; started_at: number; metric?: string; read?: boolean };

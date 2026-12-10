@@ -1,6 +1,5 @@
 import { discardAlertScope } from '../features/publicNotices/alerts.js';
 import { OFFLINE_HISTORY_BATCH_LIMIT } from '../shared/offline-history-settings.js';
-import { validNoticeDays } from '../features/publicNotices/store.js';
 import { publicNoticeAdminActions } from '../features/publicNotices/handlers.js';
 import { normalizeNotificationDelivery, notificationDeliveryDraft, withNotificationChannel, NOTIFICATION_CATEGORIES } from '../shared/notification-channels.js';
 import { migrationAdminActions } from '../features/agentMigration/handlers.js';
@@ -1072,9 +1071,6 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       if (!String(sys?.password || '').trim() && !String(settings.password || '')) {
         return createBadRequestResponse('passwordRequired');
       }
-      if (settings.public_notice_days !== undefined && !validNoticeDays(settings.public_notice_days)) {
-        return createBadRequestResponse('publicNoticeDaysInvalid');
-      }
       const normalizedThemeUrl = normalizeThemeUrl(settings.theme_url);
       if (normalizedThemeUrl === null) {
         return createBadRequestResponse('invalidThemeUrl');
@@ -1219,8 +1215,6 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeFrontendWsTimeoutMinutes(settings[field]);
           } else if (field === 'resource_alert_rules') {
             siteOptions[field] = normalizedResourceAlertRules;
-          } else if (field === 'public_notice_days') {
-            siteOptions[field] = String(settings[field]);
           } else if (field === 'wss_report_enabled' || field === 'public_notice_enabled') {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
           } else if (field === 'wss_report_hours') {

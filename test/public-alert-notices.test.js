@@ -104,13 +104,13 @@ test('opt-in rules drive independent, recoverable public episodes through the re
   assert.equal(await DB.prepare("SELECT value FROM settings WHERE key='resource_alert_state'").first(),null);
 
   const day = n => new Date(Date.now()+n*86400000).toISOString().slice(0,10);
-  await saveSiteOptions(DB,{show_expire:'true',public_notice_days:'3',expire_notification_timezone:'UTC'});
+  await saveSiteOptions(DB,{show_expire:'true',expire_notification_timezone:'UTC'});
   await DB.prepare("UPDATE servers SET expire_date=? WHERE id='visible'").bind(day(5)).run();
   assert.equal((await read()).items.length,0);
   await saveRule({kind:'category',category:'expiry',ids:[],value:'7',timezone:'UTC',hour:'9',showPublicNotice:true});
   assert.equal((await read()).items.length,1);
   await DB.prepare("UPDATE servers SET expire_date=? WHERE id='visible'").bind(day(2)).run();
-  assert.equal((await read()).items.length,1,'overlapping expiry windows use the same row');
+  assert.equal((await read()).items.length,1,'the current alert window retains one row per node and expiry date');
 
   // The first 100 newest incidents have been hidden: visitors must still see the one older
   // public incident. Management paginates all of them and can edit an incident on page two.

@@ -5,9 +5,8 @@ import worker from '../src/index.js';
 import { AUTH_COOKIE_NAME, generateToken } from '../src/middleware/auth.js';
 import { clearSiteSettingsCache, loadSiteSettings } from '../src/utils/settings.js';
 import { publicNoticeFeature } from '../src/features/publicNotices/feed.js';
-import { validNoticeDays } from '../src/features/publicNotices/store.js';
 
-test('public notices opt in, respect visibility, survive reload and do not modify alert channels', async t => {
+test('expiry notices come only from opt-in alert rules, keep their state, and respect billing visibility', async t => {
   const mf = new Miniflare({ modules: true, script: 'export default {fetch(){return new Response()}}', d1Databases: ['DB'] });
   t.after(() => mf.dispose());
   const DB = await mf.getD1Database('DB');
@@ -24,7 +23,7 @@ test('public notices opt in, respect visibility, survive reload and do not modif
   const get = (headers) => worker.fetch(new Request('https://local.invalid/api/config', { headers }), env, ctx);
   clearSiteSettingsCache();
   await get(); // Initialize a real blank schema, including all other dashboard plugins.
-  const settings = { is_public:'true', show_expire:'true', notification_timezone:'UTC', expire_notification_timezone:'UTC',
+  const settings = { is_public:'true', show_expire:'true', show_price:'true', public_notice_enabled:'true', public_notice_days:'30', notification_timezone:'UTC', expire_notification_timezone:'UTC',
     app_password:'test-app-only-password', password:'fixture-hash', jwt_secret:'a'.repeat(32), tg_bot_token:'secret-only-in-admin', expire_reminder:'15' };
   await DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('site_options',?)").bind(JSON.stringify(settings)).run();
   clearSiteSettingsCache();
@@ -47,28 +46,56 @@ test('public notices opt in, respect visibility, survive reload and do not modif
   const list = () => action('list_public_notices').then(r => r.json()).then(r => r.items);
   const change = (id, flags, auth = true) => action('set_public_notice_state', {id, ...flags}, auth);
   const date = offset => new Date(Date.now()+offset*86400000).toISOString().slice(0,10);
-  const rows = [['today','0',0],['tomorrow','0',1],['boundary','0',7],['too-late','0',8],['expired','0',-1],['private-node','1',2]];
-  for (const [id,hidden,day] of rows) await DB.prepare('INSERT INTO servers (id,name,is_hidden,expire_date,note) VALUES (?,?,?,?,?)').bind(
-    id,id,hidden,date(day),'internal note').run();
-  assert.equal(await cap(),undefined);
+  const rows = [
+    ['today','0',0,'1.00','¥','month','0'], ['tomorrow','0',1,'39.50','$','quarter','0'],
+    ['boundary','0',7,'0','¥','month','0'], ['too-late','0',8,'','¥','unknown','0'],
+    ['expired','0',-1,'','¥','month','0'], ['private-node','1',2,'777.77','HK$','year','0'],
+    ['auto-renews','0',3,'20.00','¥','month','1'], ['free-sentinel','0',5,'-1','€','annuaL','0'],
+    ['unknown-price','0',6,'unknown','HK$','half_year','0'], ['invalid','0',6,'-3','unknown','unknown','0']
+  ];
+  for (const [id,hidden,day,price,currency,cycle,auto] of rows) await DB.prepare(
+    'INSERT INTO servers (id,name,is_hidden,expire_date,note,price,currency,billing_cycle,auto_renewal) VALUES (?,?,?,?,?,?,?,?,?)'
+  ).bind(id,id,hidden,date(day),'internal note',price,currency,cycle,auto).run();
+  const rule = (value, showPublicNotice) => action('save_notification_card', {
+    kind:'category', category:'expiry', ids:[], value, hour:'9', timezone:'UTC', showPublicNotice
+  });
+  const noItems = {version:1,items:[]};
+  // A previously enabled bell and 30-day window are not interpreted as rule publication.
+  assert.deepEqual(await cap(),noItems);
   assert.equal((await action('list_public_notices',{},false)).status,401);
   assert.equal((await change('expiry:today:'+date(0),{hidden:true},false)).status,401);
-  assert.deepEqual((await list()).map(x=>[x.name,x.read,x.hidden]),[['today',false,false],['tomorrow',false,false],['boundary',false,false]]);
-  assert.equal((await save({public_notice_enabled:'true'},false)).status,401);
-  assert.equal((await save({public_notice_enabled:'true',public_notice_days:0})).status,400);
+  assert.deepEqual(await list(),[]);
+  assert.equal((await save({public_notice_enabled:'false'},false)).status,401);
+  assert.equal((await save({public_notice_enabled:'false'})).status,200);
   assert.equal(await cap(),undefined);
-  assert.equal((await save({public_notice_enabled:'true',public_notice_days:'7'})).status,200);
-  clearSiteSettingsCache();
+  assert.equal((await save({public_notice_enabled:'true',public_notice_days:'30'})).status,200);
+  assert.deepEqual(await cap(),noItems);
+  assert.equal((await rule('7',false)).status,200);
+  assert.deepEqual(await cap(),noItems);
+  assert.equal((await rule('7',true)).status,200);
   const initial = await cap();
   assert.equal(initial.version,1);
-  assert.deepEqual(initial.items.map(x=>x.name),['today','tomorrow','boundary']);
-  assert.deepEqual(initial.items[0],{id:'expiry:today:'+date(0),name:'today',expires_on:date(0)});
-  const tomorrow = initial.items[1].id;
+  assert.deepEqual(initial.items,[
+    {id:'expiry:tomorrow:'+date(1),name:'tomorrow',expires_on:date(1),price:39.5,currency:'$',billing_cycle:'quarter'},
+    {id:'expiry:free-sentinel:'+date(5),name:'free-sentinel',expires_on:date(5),price:0,currency:'€',billing_cycle:'year'},
+    {id:'expiry:invalid:'+date(6),name:'invalid',expires_on:date(6)},
+    {id:'expiry:unknown-price:'+date(6),name:'unknown-price',expires_on:date(6),billing_cycle:'half_year'},
+    {id:'expiry:boundary:'+date(7),name:'boundary',expires_on:date(7),price:0,currency:'¥',billing_cycle:'month'}
+  ]);
+  const tomorrow = initial.items[0].id;
+  const hiddenBilling = initial.items.map(({price,currency,billing_cycle,...item}) => item);
+  const oldPublishedSettings = await loadSiteSettings(DB);
+  assert.equal((await save({show_price:'false'})).status,200);
+  assert.deepEqual((await cap()).items,hiddenBilling);
+  assert.deepEqual(await list(),hiddenBilling.map(item=>({...item,read:false,hidden:false})));
+  assert.deepEqual((await publicNoticeFeature(DB,oldPublishedSettings,true)).fable_public_notices.items,hiddenBilling,
+    'cached show_price enabled must not disclose billing after it is disabled');
+  assert.equal((await save({show_price:'true'})).status,200);
   const concurrent = await Promise.all([change(tomorrow,{read:true}),change(tomorrow,{hidden:true})]);
   assert.deepEqual(concurrent.map(r=>r.status),[200,200]);
-  assert.deepEqual((await list()).find(x=>x.id===tomorrow),{...initial.items[1],read:true,hidden:true});
-  assert.deepEqual((await cap()).items,[initial.items[0],initial.items[2]]);
-  assert.deepEqual((await cap({Authorization:'Bearer '+token})).items, [initial.items[0],initial.items[2]].map(x=>({...x,read:false})));
+  assert.deepEqual((await list()).find(x=>x.id===tomorrow),{...initial.items[0],read:true,hidden:true});
+  assert.deepEqual((await cap()).items,initial.items.slice(1));
+  assert.deepEqual((await cap({Authorization:'Bearer '+token})).items, initial.items.slice(1).map(x=>({...x,read:false})));
   assert.equal((await change(tomorrow,{hidden:false})).status,200);
   assert.deepEqual((await cap()).items,initial.items);
   const signedIn = await cap({Authorization:'Bearer '+token});
@@ -87,8 +114,23 @@ test('public notices opt in, respect visibility, survive reload and do not modif
   assert.equal((await list()).find(x=>x.name==='tomorrow').hidden,false);
   assert.equal((await cap()).items.find(x=>x.name==='tomorrow').id,'expiry:tomorrow:'+date(2));
   assert.equal((await change(tomorrow,{hidden:false})).status,400);
-  assert.equal((await save({public_notice_days:'2'})).status,200);
-  assert.equal((await cap()).items.length,2);
+  assert.equal((await rule('2',true)).status,200);
+  assert.equal((await cap()).items.length,1);
+  assert.deepEqual(await publicNoticeFeature(DB,oldPublishedSettings,true),{fable_public_notices:noItems},
+    'cached longer window must not publish more after the window is shortened');
+  const todayExpiry = 'expiry:today:'+date(0);
+  const nextExpiry = 'expiry:tomorrow:'+date(2);
+  assert.equal((await change(todayExpiry,{hidden:true})).status,400);
+  assert.equal((await change(nextExpiry,{read:true})).status,200);
+  assert.equal((await rule('2',false)).status,200);
+  assert.deepEqual(await cap(),noItems);
+  assert.equal((await change(nextExpiry,{read:false})).status,400);
+  assert.deepEqual(await publicNoticeFeature(DB,oldPublishedSettings,true),{fable_public_notices:noItems},
+    'cached opt-in must not disclose rows after revocation');
+  assert.equal((await rule('0',true)).status,200);
+  assert.deepEqual(await cap(),noItems);
+  assert.equal((await rule('2',true)).status,200);
+  assert.equal((await list())[0].read,true,'disable and re-enable preserve the item state');
   assert.equal((await save({show_expire:'false'})).status,200);
   assert.deepEqual(await cap(),{version:1,items:[]});
   assert.equal((await save({is_public:'false'})).status,200);
@@ -98,19 +140,24 @@ test('public notices opt in, respect visibility, survive reload and do not modif
   assert.equal((await save({turnstile_enabled:'false',public_notice_enabled:'false'})).status,200);
   assert.equal(await cap(),undefined);
   const persisted = await loadSiteSettings(DB);
-  assert.equal(persisted.expire_reminder,'15');
+  assert.equal(persisted.expire_reminder,'2');
+  assert.equal(persisted.expire_notification_time,'9');
+  assert.equal(persisted.expire_notification_timezone,'UTC');
+  assert.equal(Object.hasOwn(persisted,'public_notice_days'),false);
   assert.equal(persisted.tg_bot_token,'secret-only-in-admin');
 });
 
-test('disabled and unauthorized paths never query; malformed ranges or a DB error cannot expand the public feed', async () => {
+test('disabled, inaccessible and opted-out expiry rules do not read D1, and public feed fails closed on errors', async () => {
   let reads=0;
   const db={ prepare(){reads++;throw Error('unavailable')} };
   assert.deepEqual(await publicNoticeFeature(db,{},true),{});
   assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true'},false),{});
   assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'false'},true),{fable_public_notices:{version:1,items:[]}});
+  const legacy = {public_notice_enabled:'true', show_expire:'true', public_notice_days:'7', expire_reminder:'7'};
+  assert.deepEqual(await publicNoticeFeature(db,legacy,true),{fable_public_notices:{version:1,items:[]}});
+  const optedIn = {...legacy, notification_delivery:{publicAlerts:{expiry:'a'.repeat(32)}}};
+  assert.deepEqual(await publicNoticeFeature(db,{...optedIn,expire_reminder:'0'},true),{fable_public_notices:{version:1,items:[]}});
   assert.equal(reads,0);
-  assert.deepEqual(await publicNoticeFeature(db,{public_notice_enabled:'true',show_expire:'true'},true),{});
+  assert.deepEqual(await publicNoticeFeature(db,optedIn,true),{});
   assert.equal(reads,1);
-  for(const bad of [0,'',NaN,31,'7.5','7x',-1])assert.equal(validNoticeDays(bad),false);
-  for(const good of [1,'7',30])assert.equal(validNoticeDays(good),true);
 });

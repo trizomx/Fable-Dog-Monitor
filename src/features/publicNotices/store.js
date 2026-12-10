@@ -1,5 +1,6 @@
 import { setActiveAlertState } from './alerts.js';
 import { getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
+import { normalizeCurrency, normalizeOptionalBillingCycle } from '../../utils/serverBilling.js';
 
 const DAY = 86400000;
 const NOTICE_LIMIT = 100;
@@ -7,20 +8,18 @@ const STATE_LIMIT = 500;
 const noticeSchema = new WeakMap();
 const noticeIdPattern = /^expiry:([a-z0-9_-]{1,128}):(\d{4}-\d{2}-\d{2})$/i;
 
-export function validNoticeDays(value) {
-  return /^(?:[1-9]|[12]\d|30)$/.test(String(value));
-}
+function expiryNoticeRange(settings, now) {
+  const scope = settings.notification_delivery?.publicAlerts?.expiry;
+  const days = getExpireReminderDays(settings.expire_reminder);
+  if (!scope || days <= 0) return null;
 
-function noticeRange(settings, now) {
   const zone = normalizeNotificationTimezone(settings.expire_notification_timezone || settings.notification_timezone);
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
     timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(now).map(p => [p.type, p.value]));
   const start = `${parts.year}-${parts.month}-${parts.day}`;
-  const days = validNoticeDays(settings.public_notice_days) ? Number(settings.public_notice_days) : 7;
-  const end = n => new Date(Date.parse(start) + DAY * n).toISOString().slice(0, 10);
-  const ruleDays = settings.notification_delivery?.publicAlerts?.expiry ? getExpireReminderDays(settings.expire_reminder) : 0;
-  return [start, end(days), start, end(ruleDays)];
+  const end = new Date(Date.parse(start) + DAY * days).toISOString().slice(0, 10);
+  return [start, end, scope, String(days)];
 }
 
 function ensureNoticeState(db) {
@@ -44,30 +43,58 @@ function ensureNoticeState(db) {
 // Both views operate on the same bounded inventory. Suppression can't cause
 // unmanageable rows outside the admin list to appear in the visitor feed.
 const upcoming = `
-  SELECT id, name, expire_date FROM servers
-  WHERE is_hidden = '0' AND length(trim(name)) > 0 AND (expire_date BETWEEN ? AND ?
-    OR (expire_date > ? AND expire_date <= ? AND COALESCE(auto_renewal,'0') NOT IN ('1','true')))
+  SELECT id, name, expire_date, price, currency, billing_cycle FROM servers
+  WHERE is_hidden = '0' AND length(trim(name)) > 0
+    AND expire_date > ? AND expire_date <= ?
+    AND COALESCE(auto_renewal,'0') NOT IN ('1','true')
     AND date(expire_date, '+0 days') = expire_date
+    AND EXISTS (SELECT 1 FROM settings WHERE key = 'site_options'
+      AND json_extract(value, '$.notification_delivery.publicAlerts.expiry') = ?
+      AND CAST(json_extract(value, '$.expire_reminder') AS TEXT) = ?)
   ORDER BY expire_date, id LIMIT ${NOTICE_LIMIT}
 `;
+
+const billingProjection = `, s.price, s.currency, s.billing_cycle,
+  EXISTS (SELECT 1 FROM settings WHERE key = 'site_options'
+    AND COALESCE(json_extract(value, '$.show_price'), 'true') = 'true') AS show_price`;
+
+function noticeBilling(row) {
+  if (row.show_price !== 1) return {};
+  // Prices are normalized on write; the -1 sentinel is the application's explicit "free" value.
+  const raw = String(row.price ?? '').trim();
+  const amount = /^-?\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
+  const price = amount === -1 ? 0 : Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+  const currency = price !== undefined ? normalizeCurrency(row.currency) : '';
+  const cycle = normalizeOptionalBillingCycle(row.billing_cycle);
+  return {
+    ...(price !== undefined ? { price } : {}),
+    ...(currency ? { currency } : {}),
+    ...(cycle ? { billing_cycle: cycle } : {})
+  };
+}
 
 export async function listNoticeItems(db, settings, view = 'visitor', now = Date.now()) {
   // The authenticated front page may know its read state, but its display
   // scope is identical to the visitor feed, not the management inventory.
+  const range = expiryNoticeRange(settings, now);
+  if (!range) return [];
+
   const management = view === 'management';
   const includeRead = management || view === 'signed-in';
   await ensureNoticeState(db);
   const { results } = await db.prepare(`
     SELECT s.id, s.name, s.expire_date${includeRead ? ', state.is_read' : ''}${management ? ', state.is_hidden' : ''}
+      ${settings.show_price === 'true' ? billingProjection : ''}
     FROM (${upcoming}) AS s
     LEFT JOIN fable_notice_state AS state ON state.server_id = s.id AND state.expires_on = s.expire_date
     ${management ? '' : 'WHERE COALESCE(state.is_hidden, 0) = 0'}
     ORDER BY s.expire_date, s.id
-  `).bind(...noticeRange(settings, now)).all();
+  `).bind(...range).all();
   return results.map(s => ({
     id: `expiry:${s.id}:${s.expire_date}`,
     name: s.name,
     expires_on: s.expire_date,
+    ...noticeBilling(s),
     ...(includeRead ? { read: s.is_read === 1 } : {}),
     ...(management ? { hidden: s.is_hidden === 1 } : {})
   }));
@@ -86,8 +113,10 @@ export function parseNoticeStateUpdate(data) {
 
 export async function setNoticeState(db, settings, update, now = Date.now()) {
   if (update.alertId) return setActiveAlertState(db, settings, update);
+  const range = expiryNoticeRange(settings, now);
+  if (!range) return false;
+
   await ensureNoticeState(db);
-  const range = noticeRange(settings, now);
   const [start] = range;
   const { serverId, expiresOn, read, hidden } = update;
   const [, result] = await db.batch([

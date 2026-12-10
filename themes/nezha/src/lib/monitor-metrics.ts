@@ -66,7 +66,7 @@ function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
 	return quota;
 }
 
-const billingCycleMonths = new Map([
+export const billingCycleMonths = new Map([
 	["month", 1],
 	["quarter", 3],
 	["half_year", 6],

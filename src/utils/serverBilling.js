@@ -155,14 +155,12 @@ export function detectBillingCycle(value) {
   return '';
 }
 
+export function normalizeOptionalBillingCycle(value) {
+  return CYCLE_ALIASES.get(String(value || '').trim().toLowerCase()) || '';
+}
+
 export function normalizeBillingCycle(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return 'month';
-
-  const direct = BILLING_CYCLES.find(item => item.value === raw);
-  if (direct) return direct.value;
-
-  return CYCLE_ALIASES.get(raw.toLowerCase()) || 'month';
+  return normalizeOptionalBillingCycle(value) || 'month';
 }
 
 function getBillingCycleOption(value) {

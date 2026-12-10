@@ -77,6 +77,8 @@
               </summary>
               <div class="plugin-menu-items">
                 <button type="button" @click="openPluginDialog(plugin, $event)">{{ trans.pluginDetails }}</button>
+                <button v-if="plugin.id === KOMARI_COMPAT_PACKAGE.id" type="button"
+                  @click="openPluginDialog(plugin, $event, 'settings')">{{ trans.settings }}</button>
                 <button v-if="canRemovePlugin(plugin)" type="button" :disabled="busy || !confirmed"
                   class="plugin-danger-action" @click="openPluginDialog(plugin, $event, 'delete')">{{ trans.pluginRemove }}</button>
               </div>
@@ -177,26 +179,27 @@
       @cancel="preventCloseWhileBusy" @close="clearDetails">
       <template v-if="activePlugin">
         <div class="plugin-dialog-header">
-          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : nameOf(activePlugin) }}</h2>
+          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : editingKomari ? trans.settings : nameOf(activePlugin) }}</h2>
           <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="detailDialog.close()">×</button>
         </div>
-        <div v-if="!confirmRemove">
+        <KomariCompatDetails v-if="editingKomari" v-model="komariDraft" v-model:allow-any-ip="komariAllowAnyIp"
+          :copy="komariCopy" :disabled="busy || !confirmed" :save-label="trans.save"
+          :error="detailError === 'komariInvalidAllowlist' ? komariCopy.invalid : trans[detailError]" configurable
+          @save="saveKomariSettings" />
+        <div v-else-if="!confirmRemove">
           <p class="plugin-subtle">{{ trans.pluginDeveloper }}：{{ activePlugin.developer }} · v{{ activePlugin.version }}</p>
           <p>{{ descriptionOf(activePlugin) }}</p>
           <p v-if="activePlugin.id === HISTORY_PACKAGE.id && activePlugin.removable === true && activePlugin.version === HISTORY_PACKAGE.version">
             <a :href="HISTORY_PACKAGE_URL" :download="HISTORY_PACKAGE_FILE">{{ trans.pluginExportPackage }}</a>
           </p>
           <p v-if="activePlugin.source === 'imported'" class="plugin-message">{{ activePlugin.config.message }}</p>
-          <KomariCompatDetails v-if="activePlugin.id === KOMARI_COMPAT_PACKAGE.id" v-model="komariDraft"
-            :copy="komariCopy" :disabled="busy || !confirmed" :save-label="trans.save"
-            :error="detailError === 'komariInvalidAllowlist' ? komariCopy.invalid : trans[detailError]" configurable
-            @save="saveKomariAllowlist" />
+          <KomariCompatDetails v-if="activePlugin.id === KOMARI_COMPAT_PACKAGE.id" :copy="komariCopy" />
         </div>
         <div v-else id="plugin-delete-description">
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
           <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
         </div>
-        <p v-if="detailError && (confirmRemove || activePlugin.id !== KOMARI_COMPAT_PACKAGE.id)"
+        <p v-if="detailError && !editingKomari"
           class="plugin-error" role="alert">{{ trans[detailError] }}</p>
         <div class="plugin-dialog-actions plugin-dialog-footer">
           <button type="button" class="btn" :autofocus="confirmRemove" :disabled="busy"
@@ -259,6 +262,8 @@ const error = ref('')
 const installError = ref('')
 const detailError = ref('')
 const komariDraft = ref('')
+const komariAllowAnyIp = ref(false)
+const editingKomari = ref(false)
 const komariCopy = computed(() => komariCompatCopy(getLanguage()))
 const busy = ref(false)
 const confirmed = ref(false)
@@ -364,6 +369,8 @@ async function openPluginDialog(plugin, event, action = 'details') {
   menu.open = false
   activePlugin.value = plugin
   komariDraft.value = Array.isArray(plugin.allowlist) ? plugin.allowlist.join('\n') : ''
+  komariAllowAnyIp.value = plugin.allowAnyIp === true
+  editingKomari.value = action === 'settings'
   confirmRemove.value = removing
   await nextTick()
   detailDialog.value?.showModal()
@@ -380,6 +387,8 @@ function clearDetails() {
   confirmRemove.value = false
   detailError.value = ''
   komariDraft.value = ''
+  komariAllowAnyIp.value = false
+  editingKomari.value = false
   if (rowMenuFocus?.isConnected) rowMenuFocus.focus()
   else searchInput.value?.focus()
   rowMenuFocus = null
@@ -505,9 +514,10 @@ const toggle = plugin => mutate(plugin.source === 'built_in'
     if (!visiblePlugins.value.some(row => row.id === plugin.id)) searchInput.value?.focus()
   }
 })
-const saveKomariAllowlist = () => mutate({
+const saveKomariSettings = () => mutate({
   action: 'set_komari_compat',
-  allowlist: komariDraft.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+  allowAnyIp: komariAllowAnyIp.value,
+  ...(!komariAllowAnyIp.value && { allowlist: komariDraft.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean) })
 }, {
   errorTarget: detailError,
   success: 'saveSuccess',
@@ -516,6 +526,7 @@ const saveKomariAllowlist = () => mutate({
     if (current) {
       activePlugin.value = current
       komariDraft.value = current.allowlist.join('\n')
+      komariAllowAnyIp.value = current.allowAnyIp === true
     }
   }
 })

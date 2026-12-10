@@ -3,7 +3,7 @@ import { KOMARI_COMPAT_PACKAGE } from './package.js';
 import { AppError, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
 
 const KEY = 'plugin:komari-compat:policy';
-const DISABLED = JSON.stringify({ enabled: false, allowlist: [] });
+const DISABLED = JSON.stringify({ enabled: false, allowAnyIp: false, allowlist: [] });
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 export async function getKomariCompat(db) {
@@ -12,18 +12,19 @@ export async function getKomariCompat(db) {
   let stored;
   try { stored = JSON.parse(row.value); } catch {}
   const ranges = parseAllowlist(stored?.allowlist);
-  if (!ranges || typeof stored?.enabled !== 'boolean') throw new Error('Invalid Komari compatibility policy');
-  return { enabled: stored.enabled, allowlist: ranges.map(range => range.entry), ranges };
+  if (!ranges || typeof stored?.enabled !== 'boolean' ||
+      (stored.allowAnyIp !== undefined && typeof stored.allowAnyIp !== 'boolean')) throw new Error('Invalid Komari compatibility policy');
+  return { enabled: stored.enabled, allowAnyIp: stored.allowAnyIp === true, allowlist: ranges.map(range => range.entry), ranges };
 }
 
-export function komariCompatEntry({ enabled, allowlist }) {
-  return { ...KOMARI_COMPAT_PACKAGE, source: 'built_in', removable: true, enabled, allowlist };
+export function komariCompatEntry({ enabled, allowAnyIp, allowlist }) {
+  return { ...KOMARI_COMPAT_PACKAGE, source: 'built_in', removable: true, enabled, allowAnyIp, allowlist };
 }
 
 export async function installKomariCompat(db) {
   const { meta } = await db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
     .bind(KEY, DISABLED).run();
-  return meta.changes ? komariCompatEntry({ enabled: false, allowlist: [] }) : null;
+  return meta.changes ? komariCompatEntry({ enabled: false, allowAnyIp: false, allowlist: [] }) : null;
 }
 
 export async function removeKomariCompat(db) {
@@ -32,8 +33,10 @@ export async function removeKomariCompat(db) {
 }
 
 export async function handleSetKomariCompat({ env, data }) {
-  const { enabled, allowlist } = data;
-  if ((enabled === undefined && allowlist === undefined) || (enabled !== undefined && typeof enabled !== 'boolean')) {
+  const { enabled, allowAnyIp, allowlist } = data;
+  if ((enabled === undefined && allowAnyIp === undefined && allowlist === undefined) ||
+      (enabled !== undefined && typeof enabled !== 'boolean') ||
+      (allowAnyIp !== undefined && typeof allowAnyIp !== 'boolean')) {
     return createErrorResponse(new AppError('pluginInvalidState', 400), false);
   }
   const ranges = allowlist === undefined ? null : parseAllowlist(allowlist);
@@ -47,6 +50,10 @@ export async function handleSetKomariCompat({ env, data }) {
   if (enabled !== undefined) {
     operations.push("'$.enabled', json(?)");
     values.push(JSON.stringify(enabled));
+  }
+  if (allowAnyIp !== undefined) {
+    operations.push("'$.allowAnyIp', json(?)");
+    values.push(JSON.stringify(allowAnyIp));
   }
   if (ranges) {
     operations.push("'$.allowlist', json(?)");

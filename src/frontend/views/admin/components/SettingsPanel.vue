@@ -304,10 +304,6 @@
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeBell" :aria-checked="Boolean(settings.public_notice_enabled)" @click="settings.public_notice_enabled = !settings.public_notice_enabled"><span aria-hidden="true"></span></button>
           </div>
         </div>
-        <label class="form-group nz-basic-history">
-          <span class="form-label">{{ trans.publicNoticeDays }}</span>
-          <input v-model="settings.public_notice_days" :disabled="!settings.public_notice_enabled" type="number" class="form-input" min="1" max="30" step="1">
-        </label>
         <div class="nz-settings-card-actions"><button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'public-notices')">{{ saving ? trans.saving : trans.saveConfig }}</button></div>
       </section>
 

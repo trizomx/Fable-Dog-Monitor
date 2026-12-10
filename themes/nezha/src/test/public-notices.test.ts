@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noticeIsUnread, parseSeen, readPublicNotices } from "../lib/public-notices";
+import { formatNoticeBilling, noticeIsUnread, parseSeen, readPublicNotices } from "../lib/public-notices";
 
 describe("Fable public notice capability", () => {
 	const item = { id: "expiry:demo:2027-01-01", name: "Demo", expires_on: "2027-01-01" };
@@ -36,4 +36,15 @@ it("merges active episodes with existing expirations without changing signed-in 
 	expect(readPublicNotices({version:1,items:[item],alerts:[]})).toEqual([item]);
 	expect(readPublicNotices({version:1,items:[item],alerts:[{...active,kind:"unrecognized"}]})).toBeNull();
 	expect(readPublicNotices({version:1,items:[],alerts:[{...active,metric:"private data"}]})).toBeNull();
+});
+
+it("formats actual renewal costs and cycles without inventing unavailable fields", () => {
+	const item = { id: "expiry:demo:2027-01-01", name: "Demo", expires_on: "2027-01-01" };
+	expect(formatNoticeBilling(item, "en-US")).toEqual({amount:undefined,period:undefined});
+	expect(formatNoticeBilling({...item,price:12.5,currency:"USD",billing_cycle:"quarter"},"en-US"))
+		.toEqual({amount:"$12.50",period:"3 months"});
+	expect(formatNoticeBilling({...item,price:0,currency:"¥",billing_cycle:"year"},"zh-CN"))
+		.toEqual({amount:"¥0",period:"1年"});
+	expect(formatNoticeBilling({...item,price:-20,billing_cycle:"unknown"},"en-US"))
+		.toEqual({amount:undefined,period:undefined});
 });
