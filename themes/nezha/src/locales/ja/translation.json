@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"backToList": "通知一覧へ戻る",
 		"showTimeDetails": "{{name}} の時刻詳細を表示",
 		"hideTimeDetails": "{{name}} の時刻詳細を閉じる",
 		"eventTime": "通知時刻",

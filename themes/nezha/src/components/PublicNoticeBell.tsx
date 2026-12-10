@@ -1,5 +1,5 @@
-import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, ChevronRight, CircleCheck, ReceiptText, Pin } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, ChevronLeft, ChevronRight, CircleCheck, ReceiptText, Pin } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
@@ -11,8 +11,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 type NoticeRow = Omit<NoticeEvent, "started_at" | "read"> & {started_at?: number; read?: boolean};
 const guestSeenKey = "fable:notice-guest-seen:v1:" + monitorOrigin;
 
-function NoticePopover({ items, unread, more, signedIn, guestDot }: {
-	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean;
+function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }: {
+	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean; requestedAt?: number;
 }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -24,14 +24,19 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 	const [seen, setSeen] = useState(() => guestDot ? parseSeen(safeLocalStorage.getItem(guestSeenKey)) : []);
 	const [expanded, setExpanded] = useState<string | null>(null);
 	const [readError, setReadError] = useState<string | null>(null);
-	const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
-	const [actualUnread, setActualUnread] = useState<number | null>(null);
+	const [readAck, setReadAck] = useState<{ ids: Set<string>; unread: number; at: number } | null>(null);
 	const pending = useRef(new Map<string, AbortController>());
-	const regionId = useId();
+	const backButton = useRef<HTMLButtonElement>(null);
+	const rowButtons = useRef(new Map<string, HTMLButtonElement>());
+	const returnTo = useRef<string | null>(null);
+	// A config request triggered by focus/polling can finish after the write while
+	// still carrying the old state. Rebase only on a request begun after the ACK.
+	const currentAck = readAck && (requestedAt === undefined || requestedAt <= readAck.at) ? readAck : null;
 	useEffect(() => {
-		setReadIds(new Set());
-		setActualUnread(null);
-	}, [items, unread]);
+		if (requestedAt === undefined) return;
+		setReadAck(ack => ack && requestedAt > ack.at ? null : ack);
+	}, [requestedAt]);
+
 	useEffect(() => {
 		const requests = pending.current;
 		return () => { for (const abort of requests.values()) abort.abort(); };
@@ -70,11 +75,22 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 	const unique = new Map<string, NoticeRow>();
 	for (const item of [...items, ...older]) if (!unique.has(item.id)) unique.set(item.id, item);
 	const shown = [...unique.values()];
-	const displayedUnread = actualUnread ?? unread;
+	const selected = signedIn ? shown.find(item => item.id === expanded && item.started_at !== undefined) : undefined;
+	const showingId = selected?.id;
+	useEffect(() => {
+		if (!open) return;
+		if (showingId) backButton.current?.focus({preventScroll:true});
+		else if (returnTo.current) {
+			rowButtons.current.get(returnTo.current)?.focus({preventScroll:true});
+			returnTo.current = null;
+		}
+	}, [open, showingId]);
+	const displayedUnread = currentAck?.unread ?? unread;
 	const showGuestDot = guestDot && items.some(item => !seen.includes(item.id));
 	function togglePopover(next: boolean) {
 		setOpen(next);
 		if (!next) {
+			returnTo.current = null;
 			setExpanded(null);
 			return;
 		}
@@ -86,16 +102,19 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 	}
 
 	async function markRead(item: NoticeRow) {
-		if (!signedIn || item.read !== false || readIds.has(item.id) || pending.current.has(item.id)) return;
+		if (!signedIn || item.read !== false || currentAck?.ids.has(item.id) || pending.current.has(item.id)) return;
 		const abort = new AbortController();
 		pending.current.set(item.id, abort);
 		setReadError(null);
 		try {
 			const count = await markDashboardNoticeRead(item.id, abort.signal);
 			if (abort.signal.aborted) return;
-			setReadIds(ids => new Set([...ids,item.id]));
+			const at = performance.now();
+			setReadAck(ack => {
+				const active = ack && (requestedAt === undefined || requestedAt <= ack.at) ? ack : null;
+				return {ids:new Set([...(active?.ids ?? []),item.id]), unread:active ? Math.min(active.unread,count) : count, at};
+			});
 			setOlder(entries => entries.map(entry => entry.id === item.id ? {...entry,read:true} : entry));
-			setActualUnread(previous => previous === null ? count : Math.min(previous,count));
 		} catch {
 			if (!abort.signal.aborted) setReadError(item.id);
 		} finally {
@@ -104,7 +123,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 	}
 
 	function toggleDetails(item: NoticeRow) {
-		if (expanded === item.id) { setExpanded(null); return; }
+		returnTo.current = item.id;
 		setExpanded(item.id);
 		void markRead(item);
 	}
@@ -113,6 +132,18 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 	const timeFormat = new Intl.DateTimeFormat(locale, {year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
 	const detailTimeFormat = new Intl.DateTimeFormat(locale, {year:"numeric", month:"long", day:"numeric",
 		hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23", timeZoneName:"shortOffset"});
+	function describe(item: NoticeRow) {
+		const recovered = item.phase === "recovery";
+		const Icon = recovered ? CircleCheck : item.kind === "billing" ? ReceiptText :
+			item.kind === "expiry" ? CalendarDays : item.kind === "offline" ? ArrowRightFromLine : ChartNoAxesColumn;
+		const dotColor = recovered ? "bg-emerald-500" : item.kind === "billing" ? "bg-blue-500" : "bg-red-500";
+		const key = recovered ? `publicNotice.recovery_${item.kind}` : `publicNotice.${item.kind}`;
+		const billing = item.expires_on ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
+		const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
+		return {recovered, Icon, dotColor, key, amount};
+	}
+	const details = selected ? describe(selected) : null;
+	const exactTime = selected?.started_at === undefined ? null : new Date(selected.started_at);
 	return (
 		<Popover open={open} onOpenChange={togglePopover}>
 			<PopoverTrigger asChild>
@@ -127,22 +158,48 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent align="center" sideOffset={8} collisionPadding={16} aria-label={title} className="w-[21rem] max-w-[calc(100vw-32px)] p-0 [transform-origin:var(--radix-popover-content-transform-origin)] motion-reduce:animate-none">
-				<h2 className="border-b px-4 py-3 text-sm font-semibold">{title}</h2>
-				{shown.length === 0 ? <p className="p-4 text-sm text-muted-foreground">{t("publicNotice.empty")}</p> : (
+				<div className="flex items-center gap-2 border-b px-4 py-3">
+					{selected && (
+						<button type="button" ref={backButton} aria-label={t("publicNotice.backToList")} title={t("publicNotice.backToList")}
+							className="-my-1 -ms-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" onClick={() => setExpanded(null)}>
+							<ChevronLeft aria-hidden="true" className="size-4" />
+						</button>
+					)}
+					<h2 className="text-sm font-semibold">{title}</h2>
+				</div>
+				{selected && details && exactTime ? (
+					<section data-notice-time-details="" aria-label={selected.name} className="max-h-[min(55vh,24rem)] overflow-y-auto px-4 py-4">
+						<div className="flex items-start gap-2.5">
+							<span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${details.dotColor}`} />
+							<h3 className="min-w-0 break-words text-sm leading-5 font-semibold">{selected.name}</h3>
+						</div>
+						<div className="mt-3 flex items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
+							<details.Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
+							<span className="min-w-0 [overflow-wrap:anywhere]">{t(details.key, {date:selected.expires_on})}{selected.metric ? ` (${selected.metric.toUpperCase()})` : ""}
+								{details.amount && <span className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {details.amount}</span>}
+							</span>
+						</div>
+						<dl className="mt-4 border-t border-border/70 pt-3 text-xs">
+							<dt className="text-muted-foreground">{t("publicNotice.eventTime")}</dt>
+							<dd className="mt-1 break-words tabular-nums"><time dateTime={exactTime.toISOString()}>{detailTimeFormat.format(exactTime)}</time></dd>
+						</dl>
+						{readError === selected.id && <button type="button" className="mt-3 text-xs text-muted-foreground underline" onClick={() => void markRead(selected)}>{t("publicNotice.readRetry")}</button>}
+					</section>
+				) : shown.length === 0 ? <p className="p-4 text-sm text-muted-foreground">{t("publicNotice.empty")}</p> : (
 					<ul className="max-h-[min(55vh,24rem)] divide-y overflow-y-auto">
-						{shown.map((item, index) => {
-							const recovered = item.phase === "recovery";
-							const Icon = recovered ? CircleCheck : item.kind === "billing" ? ReceiptText :
-								item.kind === "expiry" ? CalendarDays : item.kind === "offline" ? ArrowRightFromLine : ChartNoAxesColumn;
-							const dotColor = recovered ? "bg-emerald-500" : item.kind === "billing" ? "bg-blue-500" : "bg-red-500";
-							const key = recovered ? `publicNotice.recovery_${item.kind}` : `publicNotice.${item.kind}`;
-							const billing = item.expires_on ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
-							const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
-							const isUnread = !guestDot && item.read === false && !readIds.has(item.id);
-							const detailOpen = expanded === item.id;
-							const detailId = `${regionId}-${index}`;
+						{shown.map(item => {
+							const {recovered, Icon, dotColor, key, amount} = describe(item);
+							const isUnread = !guestDot && item.read === false && !currentAck?.ids.has(item.id);
 							const timestamp = item.started_at === undefined ? null : new Date(item.started_at);
-							return <li key={item.id} className={`grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
+							const timeText = timestamp ? timeFormat.format(timestamp) : "";
+							const detailLabel = t("publicNotice.showTimeDetails", {name:item.name});
+							return <li key={item.id} className={`relative grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
+								{timestamp && signedIn && (
+									<button type="button" aria-label={`${detailLabel}, ${timeText}`} data-notice-row-trigger=""
+										ref={element => { if (element) rowButtons.current.set(item.id,element); else rowButtons.current.delete(item.id); }}
+										className="absolute inset-0 z-10 w-full cursor-pointer rounded-sm hover:bg-foreground/[0.025] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+										onClick={() => toggleDetails(item)} />
+								)}
 								<span aria-hidden="true" className={`mt-1.5 size-2 rounded-full ${dotColor}`} />
 								<div className="grid min-w-0 gap-y-[7px]">
 									<div className="flex min-w-0 items-baseline justify-between gap-2">
@@ -151,28 +208,15 @@ function NoticePopover({ items, unread, more, signedIn, guestDot }: {
 											<span title={item.name} className="truncate text-sm leading-5 font-semibold tracking-[-0.015em]">{item.name}</span>
 											{isUnread && <span className="inline-flex h-4 min-w-7 shrink-0 items-center justify-center rounded-[4px] bg-foreground/[0.07] px-[5px] text-center text-[10px] leading-none font-medium text-foreground/80">{t("publicNotice.unreadLabel")}</span>}
 										</div>
-										{timestamp && <div className="flex shrink-0 items-center gap-1">
-											<time className="whitespace-nowrap text-[11px] leading-4 tabular-nums text-muted-foreground" dateTime={timestamp.toISOString()}>{timeFormat.format(timestamp)}</time>
-											{signedIn && <button type="button" aria-label={t(detailOpen ? "publicNotice.hideTimeDetails" : "publicNotice.showTimeDetails", {name:item.name})}
-												aria-expanded={detailOpen} aria-controls={detailOpen ? detailId : undefined} data-notice-details-trigger=""
-												className="-me-1.5 -my-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" onClick={() => toggleDetails(item)}>
-												<ChevronRight aria-hidden="true" className={`size-3.5 transition-transform motion-reduce:transition-none ${detailOpen ? "rotate-90" : ""}`}/>
-											</button>}
-										</div>}
+										{timestamp && <time className="shrink-0 whitespace-nowrap text-[11px] leading-4 tabular-nums text-muted-foreground" dateTime={timestamp.toISOString()}>{timeText}</time>}
 									</div>
 									<div className="flex min-w-0 items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
 										<Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
-										<span className="min-w-0 [overflow-wrap:anywhere]">{t(key, {date:item.expires_on})}{item.metric ? ` (${item.metric.toUpperCase()})` : ""}
+										<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(key, {date:item.expires_on})}{item.metric ? ` (${item.metric.toUpperCase()})` : ""}
 											{amount && <span data-notice-billing="" className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {amount}</span>}
 										</span>
+										{timestamp && signedIn && <ChevronRight aria-hidden="true" data-notice-details-arrow="" className="me-[1px] mt-[2px] size-3.5 shrink-0 text-muted-foreground" />}
 									</div>
-									{detailOpen && timestamp && signedIn && (
-										<div id={detailId} className="rounded-md border border-border/70 px-2.5 py-2 text-xs" data-notice-time-details="">
-											<div className="text-muted-foreground">{t("publicNotice.eventTime")}</div>
-											<time className="mt-0.5 block break-words tabular-nums" dateTime={timestamp.toISOString()}>{detailTimeFormat.format(timestamp)}</time>
-											{readError === item.id && <button type="button" className="mt-1.5 text-muted-foreground underline" onClick={() => void markRead(item)}>{t("publicNotice.readRetry")}</button>}
-										</div>
-									)}
 								</div>
 							</li>;
 						})}
@@ -192,7 +236,7 @@ export function PublicNoticeBell() {
 	const config = useSiteConfig();
 	const ledger = readNoticeLedger(config.features?.fable_notice_events);
 	if (ledger) return <NoticePopover key={`ledger:${config.authorization}:${ledger.guestDot}`} items={ledger.events}
-		unread={ledger.unread} more={ledger.more} signedIn={config.authorization === true} guestDot={ledger.guestDot} />;
+		unread={ledger.unread} more={ledger.more} signedIn={config.authorization === true} guestDot={ledger.guestDot} requestedAt={config.noticeRequestStartedAt} />;
 	const legacy = readPublicNotices(config.features?.fable_public_notices);
 	if (legacy === null) return null;
 	const items: NoticeRow[] = legacy.map(item => ({...item, kind:"kind" in item ? item.kind : "expiry", phase:"notice", read:item.read}));

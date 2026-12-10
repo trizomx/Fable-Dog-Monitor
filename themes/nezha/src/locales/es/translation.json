@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"backToList": "Volver a los avisos",
 		"showTimeDetails": "Mostrar detalles de la hora de {{name}}",
 		"hideTimeDetails": "Ocultar detalles de la hora de {{name}}",
 		"eventTime": "Hora del aviso",

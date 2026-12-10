@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"backToList": "返回通知列表",
 		"showTimeDetails": "展开 {{name}} 的时间详情",
 		"hideTimeDetails": "收起 {{name}} 的时间详情",
 		"eventTime": "通知时间",

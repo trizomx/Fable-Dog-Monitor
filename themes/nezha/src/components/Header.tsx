@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import SkeletonBar from "./loading/SkeletonBar";
-import NumericText from "./NumericText";
+import OnlineVisitorValue from "./OnlineVisitorValue";
 import { PublicNoticeBell } from "./PublicNoticeBell";
 import { SearchButton } from "./SearchButton";
 import { Button } from "./ui/button";
@@ -203,11 +203,7 @@ function Header({
 							},
 						)}
 					>
-						{visitorsLoading ? (
-							<SkeletonBar className="h-4 w-4" />
-						) : (
-							<NumericText value={onlineVisitors ?? "—"} />
-						)}
+						<OnlineVisitorValue count={onlineVisitors} waiting={visitorsLoading} />
 						<p className="text-muted-foreground">{t("online")}</p>
 						<span
 							className={cn("h-2 w-2 rounded-full", {

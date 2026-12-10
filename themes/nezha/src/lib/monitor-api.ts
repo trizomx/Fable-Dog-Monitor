@@ -18,6 +18,8 @@ export type SiteConfig = {
 	features?: { monitor_latency?: boolean; fable_public_notices?: unknown; fable_notice_events?: unknown };
 	/** Local identity generation; never sent to the Worker. */
 	historySession?: number;
+	/** Browser clock at the start of the config request, for ordering notice read acknowledgments. */
+	noticeRequestStartedAt?: number;
 	plugins?: {
 		advanced_history?: {
 			enabled?: boolean;
@@ -133,16 +135,17 @@ export async function markDashboardNoticeRead(id: string, signal?: AbortSignal):
 }
 
 export async function fetchConfig(signal?: AbortSignal, challenge?: string) {
+	const noticeRequestStartedAt = performance.now();
 	try {
 		const config = await read<SiteConfig>("/api/config", signal, challenge);
 		signal?.throwIfAborted();
 		turnstileEnabled = config.turnstile_enabled;
 		if (config.turnstile_verified)
 			safeLocalStorage.setItem(verificationKey, config.turnstile_verified);
-		return config;
+		return { ...config, noticeRequestStartedAt };
 	} catch (error) {
 		if (!challenge && error instanceof ApiError && error.status === 403)
-			return read<SiteConfig>("/api/config", signal);
+			return { ...await read<SiteConfig>("/api/config", signal), noticeRequestStartedAt };
 		throw error;
 	}
 }

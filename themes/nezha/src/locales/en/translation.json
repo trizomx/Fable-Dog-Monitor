@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"backToList": "Back to notifications",
 		"showTimeDetails": "Show time details for {{name}}",
 		"hideTimeDetails": "Hide time details for {{name}}",
 		"eventTime": "Notification time",
