@@ -208,3 +208,15 @@ test('manual renewal presets round-trip deterministic provider wall time across 
   assert.equal(parseExpiryWallTime(preset.date+'T'+preset.clock,preset.zone,preset.choice).expire_at_ms,
     Date.parse('2026-11-01T05:30:59Z'))
 })
+
+test('quarterly and annual manual presets advance once and clamp leap-day anniversaries', () => {
+  const original = parseExpiryWallTime('2028-02-29T19:07:59', 'Asia/Tokyo')
+  const expected = {
+    quarter:'2028-05-29', half_year:'2028-08-29', year:'2029-02-28',
+    two_years:'2030-02-28', three_years:'2031-02-28', four_years:'2032-02-29', five_years:'2033-02-28'
+  }
+  for (const [preset,date] of Object.entries(expected)) {
+    assert.deepEqual(manualRenewalPreset(original,preset), {date,clock:'19:07:59',zone:'Asia/Tokyo',choice:'earlier'})
+  }
+  assert.equal(manualRenewalPreset({expire_date:'2027-01-31'},'quarter').date,'2027-04-30')
+})

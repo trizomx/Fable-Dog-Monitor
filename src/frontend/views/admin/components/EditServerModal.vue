@@ -100,6 +100,9 @@
               <option value="custom">{{ trans.manualRenewalCustom }}</option>
               <option value="month" :disabled="!manualPresets.month">{{ trans.manualRenewalMonth }}</option>
               <option value="days" :disabled="!manualPresets.days">{{ trans.manualRenewalDays }}</option>
+              <option v-for="cycle in billingCycleOptions.slice(1)" :key="cycle.value" :value="cycle.value" :disabled="!manualPresets[cycle.value]">
+                {{ cycleLabel(cycle) }}
+              </option>
             </select>
           </label>
           <fieldset class="form-row mobile-two-row manual-renewal-fields" :disabled="manualPeriod !== 'custom' || manualSaving">
@@ -381,10 +384,11 @@ const manualFallbackZone = computed(() => {
   return (schedule?.resume || schedule)?.zone || normalizeExpiryZone(f.traffic_follow_zone) ||
     normalizeExpiryZone(props.settings.expire_notification_timezone || props.settings.notification_timezone) || 'UTC'
 })
-const manualPresets = computed(() => ({
-  month:manualRenewalPreset(editForm.value.original_expiry,'month',manualFallbackZone.value),
-  days:manualRenewalPreset(editForm.value.original_expiry,'days',manualFallbackZone.value)
-}))
+const manualPresets = computed(() => Object.fromEntries(
+  ['days', ...BILLING_CYCLES.map(cycle => cycle.value)].map(period => [
+    period, manualRenewalPreset(editForm.value.original_expiry, period, manualFallbackZone.value)
+  ])
+))
 function applyManualPeriod() {
   const preset = manualPresets.value[manualPeriod.value]
   if (preset) manualDraft.value = {...preset}
