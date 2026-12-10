@@ -16,7 +16,7 @@
             <p class="notice-detail">
               <span><i class="notice-dot" :class="item.phase === 'recovery' ? 'notice-recovery' : item.kind === 'billing' ? 'notice-billing' : ''" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
               <time :datetime="new Date(item.started_at).toISOString()">{{ new Date(item.started_at).toLocaleString() }}</time>
-              <time v-if="item.expires_on" :datetime="item.expires_on">{{ item.expires_on }}</time>
+              <time v-if="item.expires_on" :datetime="item.expire_at_ms != null ? new Date(item.expire_at_ms).toISOString() : item.expires_on">{{ formatServerExpiry({ ...item, expire_date:item.expires_on }) }}</time>
               <span v-if="item.pinned" class="nz-notify-badge">{{ trans.publicNoticePinned || 'Pinned' }}</span>
               <span class="nz-notify-badge">{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
               <span class="nz-notify-badge">{{ item.hidden ? trans.publicNoticeHidden : trans.publicNoticeShown }}</span>
@@ -40,6 +40,7 @@
 </template>
 
 <script setup>
+import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
 import { onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import { adminApi } from '../../../utils/api.js'

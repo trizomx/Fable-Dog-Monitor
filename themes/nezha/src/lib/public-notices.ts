@@ -70,6 +70,7 @@ export type NoticeEvent = {
 	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "billing";
 	phase: "notice" | "recovery"; started_at: number; read?: boolean; pinned?: boolean;
 	metric?: string; expires_on?: string; price?: number; currency?: string; billing_cycle?: string;
+	expire_at_ms?: number; expire_timezone?: string;
 };
 
 export function readNoticeLedger(value: unknown) {

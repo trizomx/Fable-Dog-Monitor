@@ -1,3 +1,6 @@
+import { optIntoRenewalScan } from '../features/renewal/store.js';
+import { makeRenewalSchedule } from '../features/renewal/schedule.js';
+import { expiryWallTime, normalizeExpiryZone, parseExpiryWallTime } from '../shared/expiry-schedule.js';
 import { collectDateNotices } from '../features/publicNotices/events.js';
 import { discardAlertScope } from '../features/publicNotices/alerts.js';
 import { OFFLINE_HISTORY_BATCH_LIMIT } from '../shared/offline-history-settings.js';
@@ -14,7 +17,7 @@ import { mergeMetricsIntoServer } from '../utils/metrics.js';
 import { normalizePctOrNull } from '../utils/traffic.js';
 import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
 import { AppError, createSuccessResponse, createBadRequestResponse, createUnauthorizedResponse, createErrorResponse } from '../utils/errors.js';
-import { addServerColumns } from '../database/updateDatabase.js';
+import { ensureServerExpiryColumns, addServerColumns } from '../database/updateDatabase.js';
 import { clearResourceAlertState, isSmtpNotificationTarget, isValidSmtpNotificationToken, sendNotification } from '../services/notification.js';
 import { getNotificationMessages } from '../services/notificationMessages.js';
 import { HISTORY_PARTITION_PICK_SQL, insertServerWithPartition } from '../database/indexOptimization.js';
@@ -42,11 +45,11 @@ const IMPORT_SERVER_SQL = `
     FROM pref
   )
   INSERT INTO servers (id, name, server_group, region, tags, note, price, billing_cycle, auto_renewal,
-    currency, expire_date,
+    currency, expire_date, expire_at_ms, expire_timezone, renewal_schedule,
     traffic_limit, traffic_calc_type, "interface", reset_day, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
     auto_update, custom_ct, custom_cu, custom_cm, custom_bd, node_1, node_2, node_3, node_4, rx_correction, tx_correction,
     offline_notify_disabled, is_hidden, sort_order, history_partition_id, timestamp, traffic_alert_percent)
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
   FROM next
   WHERE pid IS NOT NULL
 `;
@@ -70,20 +73,30 @@ function normalizeServerRegion(value) {
   return String(value || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
 }
 
-function normalizeServerBillingData(data = {}) {
+function normalizeServerBillingData(data = {}, legacyAdvance = true) {
   const billingCycle = normalizeBillingCycle(data.billing_cycle || detectBillingCycle(data.price));
   const autoRenewal = normalizeBooleanFlag(data.auto_renewal);
 
+  let exact;
+  if (data.expire_mode === 'precise') {
+    exact = parseExpiryWallTime(data.expire_at_local, data.expire_timezone, data.expire_disambiguation);
+    if (!exact) return null;
+  } else if (data.expire_at_ms != null && data.expire_mode !== 'date') {
+    const zone = normalizeExpiryZone(data.expire_timezone);
+    const wall = expiryWallTime(data.expire_at_ms, zone);
+    if (!wall || data.expire_at_ms % 1000 !== 0) return null;
+    exact = {expire_at_ms:data.expire_at_ms,expire_timezone:zone,expire_date:wall.slice(0,10)};
+  }
   return {
     price: normalizePrice(data.price),
     billing_cycle: billingCycle,
     auto_renewal: autoRenewal,
     currency: normalizeCurrency(data.currency || detectCurrencySymbol(data.price) || '¥'),
-    expire_date: renewExpireDateIfNeeded(
-      data.expire_date || '',
-      billingCycle,
-      autoRenewal
-    ).expire_date
+    ...(exact || {
+      expire_date: renewExpireDateIfNeeded(data.expire_date || '', billingCycle, legacyAdvance && autoRenewal).expire_date,
+      expire_at_ms:null, expire_timezone:null
+    }),
+    precise: Boolean(exact)
   };
 }
 
@@ -1217,6 +1230,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
       const siteOptions = {};
       for (const field of SITE_FIELDS) {
+        if (field === 'renewal_schedule_enabled') continue;
         if (settings[field] !== undefined) {
           if (field === 'password') {
             if (settings[field] && settings[field].length > 0) {
@@ -1417,19 +1431,28 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         return createBadRequestResponse('invalidTrafficCorrection');
       }
 
-      const billingData = normalizeServerBillingData({
-        price,
-        billing_cycle,
-        auto_renewal,
-        currency,
-        expire_date
-      });
-      
       try {
-        await env.DB.prepare(`
+        await ensureServerExpiryColumns(env.DB);
+        const oldExpiry = await env.DB.prepare('SELECT expire_date,expire_at_ms,expire_timezone,renewal_schedule FROM servers WHERE id = ?').bind(id).first() || {};
+        const incomingRule = data.renewal_schedule;
+        const legacyAdvance = incomingRule === undefined ? !oldExpiry.renewal_schedule : incomingRule === null || incomingRule?.mode === 'legacy';
+        const billingData = normalizeServerBillingData(data, legacyAdvance);
+        if (!billingData) return createBadRequestResponse('invalidPreciseExpiry');
+        const legacyPreserve = data.expire_mode === undefined && !billingData.precise;
+        const inputDate = String(expire_date || '').trim();
+        const effectiveExpiry = legacyPreserve && oldExpiry.expire_date === inputDate && oldExpiry.expire_at_ms !== null && oldExpiry.expire_at_ms !== undefined ? oldExpiry : billingData;
+        const schedule = makeRenewalSchedule(incomingRule,effectiveExpiry,oldExpiry,oldExpiry.renewal_schedule);
+        if (schedule === false) return createBadRequestResponse('invalidRenewalSchedule');
+        await optIntoRenewalScan(env.DB,schedule);
+        const saved = await env.DB.prepare(`
           UPDATE servers
-          SET name = ?, server_group = ?, region = ?, tags = ?, note = ?, price = ?, billing_cycle = ?, auto_renewal = ?, currency = ?, expire_date = ?, traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = ?, collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
-          WHERE id = ?
+          SET name = ?, server_group = ?, region = ?, tags = ?, note = ?, price = ?, billing_cycle = ?, auto_renewal = ?, currency = ?,
+            expire_date = CASE WHEN ? = 1 AND expire_at_ms IS NOT NULL AND expire_date = ? THEN expire_date ELSE ? END,
+            expire_at_ms = CASE WHEN ? = 1 AND expire_date = ? THEN expire_at_ms ELSE ? END,
+            expire_timezone = CASE WHEN ? = 1 AND expire_date = ? THEN expire_timezone ELSE ? END,
+            renewal_schedule = ?,
+            traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = ?, collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
+          WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ?
         `).bind(
           name || '',
           server_group || 'Default',
@@ -1440,7 +1463,10 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           billingData.billing_cycle,
           billingData.auto_renewal,
           billingData.currency,
-          billingData.expire_date,
+          +legacyPreserve, inputDate, billingData.expire_date,
+          +legacyPreserve, inputDate, billingData.expire_at_ms,
+          +legacyPreserve, inputDate, billingData.expire_timezone,
+          schedule,
           traffic_limit || '',
           traffic_calc_type || 'total',
           networkInterfaces.value,
@@ -1465,8 +1491,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           offline_history === undefined ? null : Number(normalizeBooleanFlag(offline_history)),
           normalizeBooleanFlag(is_hidden),
           normalizePctOrNull(traffic_alert_percent),
-          id
+          id, oldExpiry.expire_date ?? null, oldExpiry.expire_at_ms ?? null, oldExpiry.expire_timezone ?? null, oldExpiry.renewal_schedule ?? null
         ).run();
+        if (saved.meta?.changes === 0 && oldExpiry.expire_date !== undefined) return createBadRequestResponse('settingsWriteConflict');
       } catch (e) {
         return handleServerMutationError(env.DB, e, 'serverUpdateFailed');
       }
@@ -1535,6 +1562,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       if (hasServers) {
         try {
           await addServerColumns(env.DB);
+          await ensureServerExpiryColumns(env.DB);
         } catch (e) {
           console.error('[import_servers] 导入前补列失败:', e);
         }
@@ -1571,15 +1599,17 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
         existingIds.add(server.id);
 
-        const billingData = normalizeServerBillingData(server);
+        const billingData = normalizeServerBillingData(server,!server.renewal_schedule);
+        const schedule = billingData && makeRenewalSchedule(server.renewal_schedule,billingData,{},null,{backup:true});
         const networkInterfaces = normalizeNetworkInterfaceField(server.interface);
-        if (!networkInterfaces.valid) {
+        if (!billingData || schedule === false || !networkInterfaces.valid) {
           skipped++;
           skippedIds.push(server.id);
           continue;
         }
 
         try {
+          await optIntoRenewalScan(env.DB,schedule);
           const result = await env.DB.prepare(IMPORT_SERVER_SQL).bind(
             Number(server.history_partition_id) || 0,
             server.id,
@@ -1593,6 +1623,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             billingData.auto_renewal,
             billingData.currency,
             billingData.expire_date,
+            billingData.expire_at_ms,
+            billingData.expire_timezone,
+            schedule,
             server.traffic_limit || '',
             server.traffic_calc_type || 'total',
             networkInterfaces.value,

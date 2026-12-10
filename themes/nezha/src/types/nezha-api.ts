@@ -23,6 +23,8 @@ export interface NodeBilling {
 	currency: string;
 	cycleMonths: number;
 	expiresOn?: string;
+	expiresAt?: number;
+	expiryTimeZone?: string;
 }
 
 export interface TrafficQuota {

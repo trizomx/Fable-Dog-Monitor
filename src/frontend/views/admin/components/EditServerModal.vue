@@ -63,6 +63,66 @@
       </div>
 
       <div class="form-row mobile-two-row">
+        <label class="form-group flex-1">
+          <span class="form-label">{{ trans.expirePrecision }}</span>
+          <select v-model="editForm.expire_mode" class="form-select" @change="editForm.expire_disambiguation = ''">
+            <option value="date">{{ trans.expireDateOnly }}</option>
+            <option value="precise">{{ trans.expirePreciseTime }}</option>
+          </select>
+        </label>
+        <template v-if="editForm.expire_mode === 'precise'">
+          <label class="form-group flex-1">
+            <span class="form-label">{{ trans.expireClockTime }}</span>
+            <input type="time" step="1" v-model="editForm.expire_time" class="form-input">
+          </label>
+          <label class="form-group flex-1">
+            <span class="form-label">{{ trans.expireProviderZone }}</span>
+            <input v-model.trim="editForm.expire_timezone" type="text" autocomplete="off" spellcheck="false" maxlength="64" list="fable-expiry-zones" class="form-input" placeholder="Asia/Shanghai">
+            <datalist id="fable-expiry-zones">
+              <option v-for="zone in expiryZones" :key="zone" :value="zone" />
+            </datalist>
+          </label>
+          <label v-if="ambiguousExpiry" class="form-group flex-1">
+            <span class="form-label">{{ trans.expireRepeatedTime }}</span>
+            <select v-model="editForm.expire_disambiguation" class="form-select">
+              <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
+              <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
+              <option value="later">{{ trans.expireLaterOccurrence }}</option>
+            </select>
+          </label>
+        </template>
+      </div>
+
+      <div class="form-row mobile-two-row">
+        <label class="form-group flex-1">
+          <span class="form-label">{{ trans.renewalRule }} <HelpTooltip :text="trans.renewalRuleHint" /></span>
+          <select name="renewal_mode" :value="editForm.renewal_mode || 'legacy'" class="form-select" @change="changeRenewalRule">
+            <option value="legacy">{{ trans.renewalLegacy }}</option>
+            <option value="manual">{{ trans.renewalManual }}</option>
+            <option value="days">{{ trans.renewalDays }}</option>
+            <option value="months">{{ trans.renewalMonths }}</option>
+          </select>
+        </label>
+        <label v-if="['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
+          <span class="form-label">{{ editForm.renewal_mode === 'days' ? trans.renewalIntervalDays : trans.renewalIntervalMonths }}</span>
+          <input name="renewal_interval" :list="editForm.renewal_mode === 'months' ? 'fable-renewal-months' : undefined" v-model.number="editForm.renewal_interval" type="number" min="1" :max="editForm.renewal_mode === 'days' ? 36500 : 1200" step="1" class="form-input">
+          <datalist v-if="editForm.renewal_mode === 'months'" id="fable-renewal-months">
+            <option v-for="interval in [1,3,6,12,24,36,48,60]" :key="interval" :value="interval" />
+          </datalist>
+        </label>
+        <label v-if="editForm.renewal_mode === 'months'" class="form-group flex-1">
+          <span class="form-label">{{ trans.renewalMonthDay }}</span>
+          <input name="renewal_day" v-model.number="editForm.renewal_day" type="number" min="1" max="31" step="1" :placeholder="trans.renewalFromExpiryDay" class="form-input">
+        </label>
+        <label v-if="editForm.expire_mode !== 'precise' && ['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
+          <span class="form-label">{{ trans.expireProviderZone }}</span>
+          <input v-model.trim="editForm.renewal_zone" maxlength="64" list="fable-renewal-zones" class="form-input" placeholder="Asia/Shanghai">
+          <datalist id="fable-renewal-zones"><option v-for="zone in expiryZones" :key="zone" :value="zone" /></datalist>
+        </label>
+      </div>
+      <p v-if="renewalPreview" class="text-muted text-sm">{{ trans.renewalPreview }}：{{ renewalPreview }}</p>
+
+      <div class="form-row mobile-two-row">
         <div class="form-group flex-1">
           <label class="form-label">{{ trans.trafficLimit }} (GB)</label>
           <input type="number" name="edit_traffic_limit" autocomplete="off" v-model="editForm.traffic_limit" class="form-input" placeholder="e.g. 1000" min="0" step="1">
@@ -161,7 +221,7 @@
       </div>
 
       <div class="form-row">
-        <div class="form-group flex-1">
+        <div v-if="!editForm.renewal_mode || editForm.renewal_mode === 'legacy'" class="form-group flex-1">
           <div class="checkbox-item no-margin">
             <input type="checkbox" v-model="editForm.auto_renewal">
             <label>
@@ -216,9 +276,19 @@
 import { computed, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { currentLang } from '../../../utils/i18n.js'
+import { formatServerExpiry, parseExpiryWallTime } from '../../../../shared/expiry-schedule.js'
+import { makeRenewalSchedule, nextRenewal } from '../../../../features/renewal/schedule.js'
 import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePrice, renewExpireDateIfNeeded } from '../../../utils/server.js'
 
 const editForm = defineModel('editForm', { type: Object, required: true })
+const expiryZones = [...new Set(['UTC','Asia/Shanghai','Asia/Taipei','Asia/Tokyo','America/Los_Angeles',...(Intl.supportedValuesOf?.('timeZone') || [])])]
+const ambiguousExpiry = computed(() => {
+  const f = editForm.value
+  const wall = `${f.expire_date}T${f.expire_time}`
+  const a = parseExpiryWallTime(wall,f.expire_timezone,'earlier')
+  const b = parseExpiryWallTime(wall,f.expire_timezone,'later')
+  return !!a && !!b && a.expire_at_ms !== b.expire_at_ms
+})
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -274,10 +344,33 @@ const openDatePicker = (event) => {
   } catch (_) {}
 }
 
+function changeRenewalRule(event) {
+  const next = event.target.value
+  if (editForm.value.renewal_mode !== next) {
+    editForm.value.renewal_mode = next
+    if (next === 'days') editForm.value.renewal_interval = 30
+    if (next === 'months') editForm.value.renewal_interval = 1
+  }
+}
+
+const renewalPreview = computed(() => {
+  const f = editForm.value
+  if (!['days','months'].includes(f.renewal_mode) || !f.expire_date) return ''
+  const explicit = f.expire_mode === 'precise'
+  const zone = explicit ? f.expire_timezone : f.renewal_zone
+  const instant = parseExpiryWallTime(`${f.expire_date}T${explicit ? f.expire_time : '12:00:00'}`,zone,explicit ? f.expire_disambiguation : 'earlier')
+  if (!instant) return ''
+  const current = explicit ? instant : {expire_date:f.expire_date,expire_at_ms:null,expire_timezone:null}
+  const raw = makeRenewalSchedule({mode:f.renewal_mode, interval:f.renewal_interval,
+    day:f.renewal_day === '' ? null : f.renewal_day, zone},current,f.original_expiry,f.renewal_original)
+  const next = raw && nextRenewal(current,raw,instant.expire_at_ms)
+  return next ? formatServerExpiry({...next,expire_timezone:explicit ? instant.expire_timezone : null}) : ''
+})
+
 watch(
-  () => [editForm.value.auto_renewal, editForm.value.billing_cycle, editForm.value.expire_date],
+  () => [editForm.value.auto_renewal, editForm.value.billing_cycle, editForm.value.expire_date, editForm.value.expire_mode, editForm.value.renewal_mode],
   () => {
-    if (!editForm.value.auto_renewal) return
+    if (!editForm.value.auto_renewal || editForm.value.expire_mode === 'precise' || (editForm.value.renewal_mode && editForm.value.renewal_mode !== 'legacy')) return
     const renewal = renewExpireDateIfNeeded(
       editForm.value.expire_date,
       editForm.value.billing_cycle,

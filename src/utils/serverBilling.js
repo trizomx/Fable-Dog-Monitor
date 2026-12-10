@@ -163,7 +163,7 @@ export function normalizeBillingCycle(value) {
   return normalizeOptionalBillingCycle(value) || 'month';
 }
 
-function getBillingCycleOption(value) {
+export function getBillingCycleOption(value) {
   const normalized = normalizeBillingCycle(value);
   return BILLING_CYCLES.find(item => item.value === normalized) || BILLING_CYCLES[0];
 }

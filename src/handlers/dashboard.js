@@ -57,11 +57,13 @@ function normalizePublicIpFields(item, ensureFields = true) {
   return item;
 }
 
-function withoutPrivateServerFields(server) {
+function withoutPrivateServerFields(server, showExpiry) {
   const item = { ...server };
   delete item.bandwidth;
   delete item.note;
   delete item.auto_update;
+  delete item.renewal_schedule;
+  if (!showExpiry) { delete item.expire_at_ms; delete item.expire_timezone; }
   return normalizePublicIpFields(item);
 }
 
@@ -211,7 +213,7 @@ export async function handleServerAPI(request, env, sys) {
     long_history_points: Number(normalizeLongHistoryPoints(sys.long_history_points))
   };
   
-  return createSuccessResponse(omitNullLossProbeFields(withoutPrivateServerFields(projectLegacyServer(server, disabledSlots))));
+  return createSuccessResponse(omitNullLossProbeFields(withoutPrivateServerFields(projectLegacyServer(server, disabledSlots), sys.show_expire === 'true')));
 }
 
 export async function handleServersAPI(request, env, sys) {
@@ -223,7 +225,7 @@ export async function handleServersAPI(request, env, sys) {
   }
   markFrontendRealtimeActive();
   
-  const results = (await getAllServers(env.DB, canViewPrivate)).map(withoutPrivateServerFields);
+  const results = (await getAllServers(env.DB, canViewPrivate)).map(server => withoutPrivateServerFields(server, sys.show_expire === 'true'));
   const shouldIncludeLatencyHistory = sys.show_three_net_details === 'true';
   
   const serverIds = results.map(server => server.id).filter(Boolean);

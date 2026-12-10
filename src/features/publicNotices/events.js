@@ -1,3 +1,6 @@
+import { NO_AUTO_RENEWAL } from '../renewal/store.js';
+import { ensureServerExpiryColumns } from '../../database/updateDatabase.js';
+import { shiftExpiryDays } from '../../shared/expiry-schedule.js';
 import { EXPIRE_REMINDER_DAYS_MAX, getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
 import { normalizeCurrency, normalizeOptionalBillingCycle } from '../../utils/serverBilling.js';
 
@@ -12,10 +15,18 @@ export function ensureEventLog(db) {
       phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, metric TEXT, expires_on TEXT,
       is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
       is_pinned INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
-      price TEXT, currency TEXT, billing_cycle TEXT
+      price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_fable_notice_events_order ON fable_notice_events(is_deleted,is_pinned DESC,occurred_at DESC,id DESC)')
-  ]).catch(error => { ready.delete(db); throw error; }));
+  ]).then(async () => {
+    const {results} = await db.prepare('PRAGMA table_info(fable_notice_events)').all();
+    const fields = new Set(results.map(row => row.name));
+    for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT']]) {
+      if (fields.has(name)) continue;
+      try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
+      catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
+    }
+  }).catch(error => { ready.delete(db); throw error; }));
   return ready.get(db);
 }
 
@@ -55,7 +66,7 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
     Object.values(settings.billing_notice_overrides || {}).some(days => days > 0);
   const scope = settings.notification_delivery?.publicAlerts?.expiry;
   if (!billing && (!expiry || !scope)) return;
-  await ensureEventLog(db);
+  await Promise.all([ensureEventLog(db), ensureServerExpiryColumns(db)]);
   const today = serial(now, normalizeNotificationTimezone(settings.expire_notification_timezone || settings.notification_timezone));
   if (expiry && scope) {
     // Preserve existing per-expiry moderation, independent of legacy cleanup.
@@ -68,11 +79,11 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
         COALESCE(old.is_read,0), COALESCE(old.is_hidden,0), s.price, s.currency, s.billing_cycle
       FROM servers s JOIN settings st ON st.key = 'site_options'
       LEFT JOIN fable_notice_state old ON old.server_id = s.id AND old.expires_on = s.expire_date
-      WHERE s.is_hidden = '0' AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
+      WHERE s.is_hidden = '0' AND s.expire_at_ms IS NULL AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
         AND s.expire_date >= ? AND s.expire_date <= ?
         AND json_extract(st.value,'$.public_notice_enabled') = 'true'
         AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true'
-        AND COALESCE(s.auto_renewal,'0') NOT IN ('1','true')
+        AND ${NO_AUTO_RENEWAL}
         AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ?
         AND CAST(json_extract(st.value,'$.expire_reminder') AS TEXT) = ?
       ON CONFLICT(id) DO NOTHING`).bind(now,date(today+DAY),date(today+expiry*DAY),scope,String(expiry)).run();
@@ -88,13 +99,62 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
       SELECT s.id,s.expire_date,s.price,s.currency,s.billing_cycle,COALESCE(o.value,p.default_days,0) AS days
       FROM policy p JOIN servers s
       LEFT JOIN json_each(p.value,'$.billing_notice_overrides') o ON o.key = s.id AND o.type = 'integer'
-      WHERE s.is_hidden = '0' AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
+      WHERE s.is_hidden = '0' AND s.expire_at_ms IS NULL AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
         AND s.expire_date BETWEEN ? AND ?
     )
     INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,expires_on,price,currency,billing_cycle)
     SELECT 'billing:' || id || ':' || expire_date,id,'billing','notice',?,expire_date,price,currency,billing_cycle
     FROM candidates WHERE days BETWEEN 1 AND ${EXPIRE_REMINDER_DAYS_MAX} AND expire_date <= date(?, '+' || days || ' days')
     ON CONFLICT(id) DO NOTHING`).bind(date(today),date(today+EXPIRE_REMINDER_DAYS_MAX*DAY),now,date(today)).run();
+  }
+  await collectPreciseDateNotices(db, settings, now);
+}
+
+export async function collectPreciseDateNotices(db, settings, now = Date.now()) {
+  if (settings.public_notice_enabled !== 'true' || settings.show_expire !== 'true') return;
+  const scopes = settings.notification_delivery?.publicAlerts || {};
+  const expiryDays = scopes.expiry ? getExpireReminderDays(settings.expire_reminder) : 0;
+  const globalDays = getExpireReminderDays(settings.billing_notice_days);
+  const overrides = settings.billing_notice_overrides || {};
+  const maxDays = Math.max(expiryDays, globalDays, ...Object.values(overrides));
+  if (maxDays <= 0) return;
+  await Promise.all([ensureEventLog(db), ensureServerExpiryColumns(db)]);
+  const {results} = await db.prepare(`SELECT s.id,s.expire_at_ms,s.expire_timezone,${NO_AUTO_RENEWAL} AS notify_expiry,
+      NOT EXISTS (SELECT 1 FROM fable_notice_events e WHERE e.id='expiry:' || s.id || ':' || s.expire_date
+        AND (e.is_deleted=1 OR (e.expire_at_ms=s.expire_at_ms AND e.expire_timezone=s.expire_timezone))) AS pending_expiry,
+      NOT EXISTS (SELECT 1 FROM fable_notice_events e WHERE e.id='billing:' || s.id || ':' || s.expire_date
+        AND (e.is_deleted=1 OR (e.expire_at_ms=s.expire_at_ms AND e.expire_timezone=s.expire_timezone))) AS pending_billing
+    FROM servers s JOIN settings st ON st.key = 'site_options'
+    WHERE s.is_hidden = '0' AND trim(s.name) != '' AND s.expire_at_ms BETWEEN ? AND ?
+      AND json_extract(st.value,'$.public_notice_enabled') = 'true'
+      AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true'
+      AND ((? = 1 AND pending_expiry = 1) OR (? = 1 AND pending_billing = 1))
+    `).bind(now,now+(maxDays+2)*DAY,+!!expiryDays,+!!(globalDays || Object.values(overrides).some(days=>days>0))).all();
+  const due = [];
+  for (const row of results) {
+    // Panel input uses the provider's calendar days, not a fixed number of elapsed hours.
+    const billing = Object.hasOwn(overrides,row.id) ? overrides[row.id] : globalDays;
+    if (row.pending_billing && billing > 0 && (shiftExpiryDays(row.expire_at_ms,row.expire_timezone,-billing) ?? Infinity) <= now)
+      due.push(['billing',row.id,row.expire_at_ms,row.expire_timezone,billing]);
+    if (row.pending_expiry && expiryDays > 0 && row.expire_at_ms > now && row.notify_expiry &&
+        (shiftExpiryDays(row.expire_at_ms,row.expire_timezone,-expiryDays) ?? Infinity) <= now)
+      due.push(['expiry',row.id,row.expire_at_ms,row.expire_timezone,expiryDays]);
+  }
+  for (let n=0;n<due.length;n+=40) {
+    await db.batch(due.slice(n,n+40).map(([kind,id,ms,tz,days]) => db.prepare(`
+      INSERT INTO fable_notice_events
+        (id,server_id,kind,phase,occurred_at,expires_on,price,currency,billing_cycle,expire_at_ms,expire_timezone)
+      SELECT ? || ':' || s.id || ':' || s.expire_date,s.id,?,'notice',?,s.expire_date,s.price,s.currency,s.billing_cycle,s.expire_at_ms,s.expire_timezone
+      FROM servers s JOIN settings st ON st.key = 'site_options'
+      WHERE s.id = ? AND s.expire_at_ms = ? AND s.expire_timezone = ? AND s.is_hidden = '0'
+        AND trim(s.name) != '' AND json_extract(st.value,'$.public_notice_enabled') = 'true'
+        AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true' AND (${kind === 'expiry'
+          ? NO_AUTO_RENEWAL + " AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ? AND CAST(json_extract(st.value,'$.expire_reminder') AS INTEGER) = ?"
+          : "COALESCE((SELECT value FROM json_each(st.value,'$.billing_notice_overrides') WHERE key=s.id AND type='integer'),CAST(json_extract(st.value,'$.billing_notice_days') AS INTEGER),0) = ?"})
+      ON CONFLICT(id) DO UPDATE SET expire_at_ms=excluded.expire_at_ms, expire_timezone=excluded.expire_timezone
+        WHERE fable_notice_events.is_deleted = 0 AND (fable_notice_events.expire_at_ms IS NOT excluded.expire_at_ms
+          OR fable_notice_events.expire_timezone IS NOT excluded.expire_timezone)
+      `).bind(kind,kind,now,id,ms,tz,...(kind === 'expiry' ? [scopes.expiry,days] : [days]))));
   }
 }
 
@@ -125,7 +185,8 @@ export async function listNoticeEvents(db, view, page = 0) {
   const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${VISIBLE_EVENT}`).first('n') : undefined;
   return {unread, events:results.slice(0,LIMIT).map(r => ({
     id:r.id, name:r.name, kind:r.kind, phase:r.phase, started_at:r.occurred_at, read:!!r.is_read, pinned:!!r.is_pinned,
-    ...(r.metric ? {metric:r.metric} : {}), ...(r.expires_on ? {expires_on:r.expires_on,...billingView(r)} : {}),
+    ...(r.metric ? {metric:r.metric} : {}), ...(r.expires_on ? {expires_on:r.expires_on,...billingView(r),
+      ...(r.expire_at_ms !== null && r.expire_timezone ? {expire_at_ms:r.expire_at_ms,expire_timezone:r.expire_timezone} : {})} : {}),
     ...(admin ? {hidden:!!r.is_hidden} : {})
   })),more:results.length > LIMIT};
 }

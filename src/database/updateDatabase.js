@@ -15,6 +15,7 @@ export async function updateDatabase(db) {
   
   try {
     const serversCols = await addServerColumns(db);
+    await ensureServerExpiryColumns(db);
     results.push({ name: 'servers 表列更新', ...serversCols });
     
     const cleanupServers = await cleanupServerExtraColumns(db);
@@ -50,6 +51,24 @@ export async function updateDatabase(db) {
       results
     };
   }
+}
+
+const expiryColumns = new WeakMap();
+export function ensureServerExpiryColumns(db) {
+  if (!expiryColumns.has(db)) expiryColumns.set(db, (async () => {
+    const {results} = await db.prepare('PRAGMA table_info(servers)').all();
+    const fields = new Set(results.map(row => row.name));
+    for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['renewal_schedule','TEXT']]) {
+      if (fields.has(name)) continue;
+      try { await db.prepare(`ALTER TABLE servers ADD COLUMN ${name} ${type} DEFAULT NULL`).run(); }
+      catch (error) {
+        if (!/duplicate column name/i.test(String(error?.message))) throw error;
+      }
+    }
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_servers_precise_expire ON servers(expire_at_ms) WHERE expire_at_ms IS NOT NULL').run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_servers_renewal_due ON servers(expire_at_ms,expire_date) WHERE renewal_schedule IS NOT NULL').run();
+  })().catch(error => { expiryColumns.delete(db); throw error; }));
+  return expiryColumns.get(db);
 }
 
 export async function addServerColumns(db) {

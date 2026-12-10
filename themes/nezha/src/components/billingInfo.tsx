@@ -1,6 +1,7 @@
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { useTranslation } from "react-i18next";
+import { formatExpiryInstant } from "@/lib/expiry";
 import { cn } from "@/lib/utils";
 import type { NodeBilling } from "@/types/nezha-api";
 import RemainPercentBar from "./RemainPercentBar";
@@ -19,7 +20,7 @@ export default function BillingInfo({
 	const { t, i18n } = useTranslation();
 	if (!billing) return null;
 
-	const { amount, currency, cycleMonths, expiresOn } = billing;
+	const { amount, currency, cycleMonths, expiresOn, expiresAt, expiryTimeZone } = billing;
 	const locale = i18n.resolvedLanguage || "en";
 	const yearly = cycleMonths % 12 === 0;
 	const cycleLabel = new Intl.NumberFormat(locale, {
@@ -34,7 +35,10 @@ export default function BillingInfo({
 				? "年"
 				: cycleLabel;
 	const expiry = expiresOn ? dayjs.utc(expiresOn) : undefined;
-	const daysLeft = expiry?.diff(dayjs.utc(now).startOf("day"), "day");
+	const exact = formatExpiryInstant(expiresAt, expiryTimeZone, locale);
+	const delta = exact && expiresAt !== undefined ? expiresAt-now : undefined;
+	const daysLeft = delta === undefined ? expiry?.diff(dayjs.utc(now).startOf("day"), "day") :
+		delta >= 0 ? Math.ceil(delta/86_400_000) : -Math.ceil(-delta/86_400_000);
 	const cycleDays = expiry?.diff(expiry.subtract(cycleMonths, "month"), "day");
 	const remaining =
 		daysLeft === undefined || !cycleDays
@@ -67,13 +71,14 @@ export default function BillingInfo({
 				<>
 					<p
 						className={cn("whitespace-nowrap", daysLeft < 0 && "text-red-600")}
-						title={expiresOn}
+						title={exact ? `${exact} (${expiryTimeZone})` : expiresOn}
 					>
 						{t(daysLeft < 0 ? "billingInfo.expired" : "billingInfo.remaining")}:{" "}
 						{Math.abs(daysLeft)} {t("billingInfo.days")}
 					</p>
-					<time dateTime={expiresOn} className="sr-only">
-						{expiresOn}
+					<time dateTime={exact && expiresAt !== undefined ? new Date(expiresAt).toISOString() : expiresOn}
+						className={exact ? "break-words" : "sr-only"} title={exact ? expiryTimeZone : undefined}>
+						{exact || expiresOn}
 					</time>
 					{daysLeft >= 0 && (
 						<RemainPercentBar

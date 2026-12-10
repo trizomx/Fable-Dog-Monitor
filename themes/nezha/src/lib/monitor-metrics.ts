@@ -98,6 +98,10 @@ function projectBilling(
 		currency: string(row.currency).trim(),
 		cycleMonths: billingCycleMonths.get(string(row.billing_cycle)) ?? 1,
 		expiresOn,
+		...(expiresOn && typeof row.expire_at_ms === "number" && Number.isSafeInteger(row.expire_at_ms) &&
+			typeof row.expire_timezone === "string" && row.expire_timezone
+			? {expiresAt:row.expire_at_ms, expiryTimeZone:row.expire_timezone}
+			: {}),
 	};
 }
 

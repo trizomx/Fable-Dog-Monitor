@@ -2,6 +2,7 @@ import { Bell, ArrowRightFromLine, CalendarDays, ChartNoAxesColumn, ChevronLeft,
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
+import { formatExpiryInstant } from "@/lib/expiry";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
 import { formatNoticeBilling, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
 import { safeLocalStorage } from "@/lib/storage";
@@ -184,7 +185,8 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }:
 		const key = recovered ? `publicNotice.recovery_${item.kind}` : `publicNotice.${item.kind}`;
 		const billing = item.expires_on ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
 		const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
-		return {recovered, Icon, dotColor, key, amount};
+		const expiryLabel = formatExpiryInstant(item.expire_at_ms, item.expire_timezone, locale) || item.expires_on;
+		return {recovered, Icon, dotColor, key, amount, expiryLabel};
 	}
 	const details = selected ? describe(selected) : null;
 	const exactTime = selected?.started_at === undefined ? null : new Date(selected.started_at);
@@ -220,7 +222,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }:
 						</div>
 						<div className="mt-3 flex items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
 							<details.Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
-							<span className="min-w-0 [overflow-wrap:anywhere]">{t(details.key, {date:selected.expires_on})}{selected.metric ? ` (${selected.metric.toUpperCase()})` : ""}
+							<span className="min-w-0 [overflow-wrap:anywhere]">{t(details.key, {date:details.expiryLabel})}{selected.metric ? ` (${selected.metric.toUpperCase()})` : ""}
 								{details.amount && <span className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {details.amount}</span>}
 							</span>
 						</div>
@@ -233,7 +235,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }:
 				) : shown.length === 0 ? <p className="p-4 text-sm text-muted-foreground">{t("publicNotice.empty")}</p> : (
 					<ul className="max-h-[min(55vh,24rem)] divide-y overflow-y-auto">
 						{shown.map(item => {
-							const {recovered, Icon, dotColor, key, amount} = describe(item);
+							const {recovered, Icon, dotColor, key, amount, expiryLabel} = describe(item);
 							const isUnread = !guestDot && item.read === false && !currentAck?.ids.has(item.id);
 							const timestamp = item.started_at === undefined ? null : new Date(item.started_at);
 							const timeText = timestamp ? timeFormat.format(timestamp) : "";
@@ -257,7 +259,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt }:
 									</div>
 									<div className="flex min-w-0 items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
 										<Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
-										<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(key, {date:item.expires_on})}{item.metric ? ` (${item.metric.toUpperCase()})` : ""}
+										<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(key, {date:expiryLabel})}{item.metric ? ` (${item.metric.toUpperCase()})` : ""}
 											{amount && <span data-notice-billing="" className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {amount}</span>}
 										</span>
 										{timestamp && signedIn && <ChevronRight aria-hidden="true" data-notice-details-arrow="" className="me-[1px] mt-[2px] size-3.5 shrink-0 text-muted-foreground" />}

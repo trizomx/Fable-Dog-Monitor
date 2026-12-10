@@ -1,3 +1,4 @@
+import { NO_AUTO_RENEWAL } from '../renewal/store.js';
 import { setActiveAlertState } from './alerts.js';
 import { getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
 import { normalizeCurrency, normalizeOptionalBillingCycle } from '../../utils/serverBilling.js';
@@ -43,10 +44,10 @@ function ensureNoticeState(db) {
 // Both views operate on the same bounded inventory. Suppression can't cause
 // unmanageable rows outside the admin list to appear in the visitor feed.
 const upcoming = `
-  SELECT id, name, expire_date, price, currency, billing_cycle FROM servers
+  SELECT id, name, expire_date, price, currency, billing_cycle FROM servers s
   WHERE is_hidden = '0' AND length(trim(name)) > 0
-    AND expire_date > ? AND expire_date <= ?
-    AND COALESCE(auto_renewal,'0') NOT IN ('1','true')
+    AND expire_at_ms IS NULL AND expire_date > ? AND expire_date <= ?
+    AND ${NO_AUTO_RENEWAL}
     AND date(expire_date, '+0 days') = expire_date
     AND EXISTS (SELECT 1 FROM settings WHERE key = 'site_options'
       AND json_extract(value, '$.notification_delivery.publicAlerts.expiry') = ?

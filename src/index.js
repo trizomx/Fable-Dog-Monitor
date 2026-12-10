@@ -1,3 +1,5 @@
+import { advanceDueRenewals } from './features/renewal/store.js';
+import { collectPreciseDateNotices } from './features/publicNotices/events.js';
 import { AGENT_MIGRATION_PATH, AGENT_MIGRATION_PROOF_PATH, handleMigrationAgent, handleMigrationProof } from './features/agentMigration/handlers.js';
 import { AGENT_UPGRADE_PATH, handleAgentUpgrade } from './features/agentUpgrade/handlers.js';
 import { pruneMonitorHistory } from './features/monitoring/store.js';
@@ -539,6 +541,12 @@ export default {
       });
       await checkOfflineNodes(env.DB, { siteSettings });
       await checkResourceAlerts(env, { siteSettings });
+      try { await collectPreciseDateNotices(env.DB, siteSettings, now.getTime()); }
+      catch { console.warn('[PublicNotices] Could not collect precise date notices'); }
+      if (siteSettings.renewal_schedule_enabled === 'true') {
+        try { await advanceDueRenewals(env.DB, now.getTime()); }
+        catch { console.warn('[Renewal] Could not advance due dates'); }
+      }
     } else if (cron === '0 * * * *') {
       try {
         await pruneMonitorHistory(env.DB, now.getTime());

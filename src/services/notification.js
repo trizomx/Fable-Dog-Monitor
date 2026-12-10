@@ -1,3 +1,5 @@
+import { parseRenewalSchedule } from '../features/renewal/schedule.js';
+import { advanceExpiryMonths, expiryWallTime, formatServerExpiry, shiftExpiryDays } from '../shared/expiry-schedule.js';
 import { collectDateNotices } from '../features/publicNotices/events.js';
 import { applyAlertObservations, hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { normalizeNotificationDelivery, withNotificationChannel } from '../shared/notification-channels.js';
@@ -27,7 +29,7 @@ import {
   normalizePctOrNull,
   normalizeTrafficLimitGb
 } from '../utils/traffic.js';
-import { detectBillingCycle, isEnabledFlag, normalizeBillingCycle, renewExpireDateIfNeeded } from '../utils/serverBilling.js';
+import { detectBillingCycle, getBillingCycleOption, isEnabledFlag, normalizeBillingCycle, renewExpireDateIfNeeded } from '../utils/serverBilling.js';
 import {
   NOTIFICATION_MAX_RETRIES,
   NOTIFICATION_RETRY_DELAY_MS,
@@ -1558,14 +1560,47 @@ export async function checkExpiringServers(db, options = {}) {
 
     for (const s of allServers) {
       if (!s.expire_date) continue;
+      // New schedules are advanced by the minute job only. Keep the legacy early-renewal path intact when absent.
+      const legacyAutoRenewal = !s.renewal_schedule && isEnabledFlag(s.auto_renewal);
+      const ongoingSchedule = s.renewal_schedule ? parseRenewalSchedule(s.renewal_schedule) : null;
+      const automaticallyRenewed = legacyAutoRenewal || (ongoingSchedule && ongoingSchedule.mode !== 'manual');
 
       const billingCycle = normalizeBillingCycle(detectBillingCycle(s.price) || s.billing_cycle);
+      if (Number.isSafeInteger(s.expire_at_ms) && s.expire_timezone) {
+        if (legacyAutoRenewal) {
+          const before = Math.min(reminderDays,5);
+          let ts = s.expire_at_ms;
+          const cycleMonths = getBillingCycleOption(billingCycle).months;
+          for (let i=0;i<1200 && (shiftExpiryDays(ts,s.expire_timezone,-before) ?? Infinity) <= now;i++) {
+            const next = advanceExpiryMonths(ts,s.expire_timezone,cycleMonths);
+            if (!next || next <= ts) break;
+            ts = next;
+          }
+          if (ts !== s.expire_at_ms) {
+            const date = expiryWallTime(ts,s.expire_timezone).slice(0,10);
+            const result = await db.prepare(`UPDATE servers SET expire_date = ?, expire_at_ms = ?, billing_cycle = ?
+              WHERE id = ? AND expire_at_ms = ? AND expire_timezone = ? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL`)
+              .bind(date,ts,billingCycle,s.id,s.expire_at_ms,s.expire_timezone).run();
+            if (result.meta?.changes > 0) {
+              s.expire_date = date;
+              s.expire_at_ms = ts;
+              s.billing_cycle = billingCycle;
+              renewedServers.push({name:s.name,expire_date:formatServerExpiry(s)});
+            }
+          }
+        } else if (!automaticallyRenewed && shouldNotify && s.expire_at_ms > now &&
+            (shiftExpiryDays(s.expire_at_ms,s.expire_timezone,-reminderDays) ?? Infinity) <= now) {
+          expiringServers.push({name:s.name,expire_date:formatServerExpiry(s),days:Math.ceil((s.expire_at_ms-now)/86400000)});
+        }
+        continue;
+      }
       // 续费时机 = 到期日 - min(提醒天数, 5)，最长提前 5 天
-      const renewal = renewExpireDateIfNeeded(s.expire_date, billingCycle, s.auto_renewal, now, Math.min(reminderDays, 5));
+      const renewal = renewExpireDateIfNeeded(s.expire_date, billingCycle, legacyAutoRenewal, now, Math.min(reminderDays, 5));
       if (renewal.renewed) {
-        await db.prepare(
-          'UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ?'
-        ).bind(renewal.expire_date, billingCycle, s.id).run();
+        const saved = await db.prepare(
+          'UPDATE servers SET expire_date = ?, billing_cycle = ? WHERE id = ? AND renewal_schedule IS NULL AND expire_date IS ? AND expire_at_ms IS NULL'
+        ).bind(renewal.expire_date, billingCycle, s.id, s.expire_date).run();
+        if (saved.meta?.changes === 0) continue;
         s.expire_date = renewal.expire_date;
         s.billing_cycle = billingCycle;
         renewedServers.push({ name: s.name, expire_date: renewal.expire_date });
@@ -1573,7 +1608,7 @@ export async function checkExpiringServers(db, options = {}) {
       }
 
       // 勾选自动续费的节点只走「续费成功」提醒，不计入到期提醒
-      if (isEnabledFlag(s.auto_renewal)) continue;
+      if (automaticallyRenewed) continue;
 
       if (!shouldNotify) continue;
 

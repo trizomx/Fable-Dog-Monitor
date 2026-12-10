@@ -152,7 +152,7 @@
                 @click.stop="emitCopySpec(server, 'price', formatServerPrice(server))"
               >{{ formatServerPrice(server) }}</span>
             </td>
-            <td><span class="date-text">{{ server.expire_date || '-' }}</span></td>
+            <td><span class="date-text">{{ formatServerExpiry(server) || '-' }}</span></td>
             <td>
               <span
                 class="renewal-text"
@@ -204,6 +204,7 @@
 </template>
 
 <script setup>
+import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
 import { isFableAgentReleaseVersion, normalizeAgentReleaseVersion } from '../../../../shared/fableAgentRelease.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getFlagRegionCode, formatBytes } from '../../../utils/api'

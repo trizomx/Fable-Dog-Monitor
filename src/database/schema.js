@@ -3,7 +3,7 @@ import { getAllServers, getLatestMetricsCache, setLatestMetricsCache, getMetrics
 import { saveSiteOptions, debug, normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../utils/settings.js';
 import { attachDiskMetricsObject, flattenDiskMetrics, isDisabledProbeMetric, normalizeProbeMetricRow } from '../utils/metrics.js';
 import { ensureServerOptimization, buildHistoryId, getServerHistoryInfo, getHistoryIdRange } from './indexOptimization.js';
-import { addHistoryColumns } from './updateDatabase.js';
+import { addHistoryColumns, ensureServerExpiryColumns } from './updateDatabase.js';
 import {
   buildSparseHistoryQuery,
   MAX_HISTORY_HOURS,
@@ -85,6 +85,9 @@ export async function initDatabase(db) {
           auto_renewal TEXT DEFAULT '0',
           currency TEXT DEFAULT '¥',
           expire_date TEXT DEFAULT '',
+          expire_at_ms INTEGER DEFAULT NULL,
+          renewal_schedule TEXT DEFAULT NULL,
+          expire_timezone TEXT DEFAULT NULL,
           traffic_limit TEXT DEFAULT '',
           traffic_calc_type TEXT DEFAULT 'total',
           traffic_alert_percent INTEGER DEFAULT NULL,
@@ -118,6 +121,7 @@ export async function initDatabase(db) {
     } else {
       debug('检查servers表优化状态');
       await ensureServerOptimization(db);
+      await ensureServerExpiryColumns(db);
     }
 
     // 确保 metrics_history 表存在（主键 id 已编码分区与时间，无需二级索引）

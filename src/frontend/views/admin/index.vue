@@ -624,7 +624,9 @@ import { applyMikusThemeOptions } from '../../utils/themeOptions.js'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY, STORAGE } from '../../utils/constants.js'
 import { usePasswordVisibility } from '../../composables/usePasswordVisibility'
 import { useTurnstile } from './composables/useTurnstile'
-import { detectBillingCycle, detectCurrencySymbol, normalizeBillingCycle, normalizeCurrency, normalizePrice, renewExpireDateIfNeeded } from '../../utils/server.js'
+import { expiryWallTime, expiryWallDisambiguation, parseExpiryWallTime } from '../../../shared/expiry-schedule.js'
+import { parseRenewalSchedule } from '../../../features/renewal/schedule.js'
+import { detectBillingCycle, detectCurrencySymbol, normalizeBillingCycle, normalizeCurrency, normalizePrice } from '../../utils/server.js'
 
 const trans = useTranslation()
 const route = useRoute()
@@ -1131,6 +1133,10 @@ const editForm = ref({
   auto_renewal: false,
   currency: '¥',
   expire_date: '',
+  expire_mode: 'date',
+  expire_time: '',
+  expire_timezone: 'UTC',
+  expire_disambiguation: '',
   traffic_limit: '',
   traffic_calc_type: 'total',
   traffic_alert_percent: null,
@@ -2071,7 +2077,18 @@ const normalizeTrafficAlertPercentField = (value) => {
   return Math.max(0, Math.min(100, n))
 }
 
+function renewalFormFields(server) {
+  const r = parseRenewalSchedule(server.renewal_schedule)
+  return {
+    renewal_mode:r?.mode || 'legacy', renewal_interval:r?.interval ?? 1, renewal_day:r?.day ?? '',
+    renewal_zone:r?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    original_expiry: { expire_date:server.expire_date, expire_at_ms:server.expire_at_ms ?? null, expire_timezone:server.expire_timezone ?? null },
+    renewal_original:server.renewal_schedule || null
+  }
+}
+
 const createEditFormFromServer = (server) => ({
+    ...renewalFormFields(server),
     id: server.id,
     name: server.name || '',
     server_group: server.server_group || '',
@@ -2083,6 +2100,10 @@ const createEditFormFromServer = (server) => ({
     auto_renewal: server.auto_renewal === '1' || server.auto_renewal === 1 || server.auto_renewal === true,
     currency: normalizeCurrency(server.currency || detectCurrencySymbol(server.price) || '¥'),
     expire_date: server.expire_date || '',
+    expire_mode: expiryWallTime(server.expire_at_ms, server.expire_timezone) ? 'precise' : 'date',
+    expire_time: expiryWallTime(server.expire_at_ms, server.expire_timezone).slice(11),
+    expire_timezone: server.expire_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    expire_disambiguation: expiryWallDisambiguation(server.expire_at_ms, server.expire_timezone),
     traffic_limit: server.traffic_limit || '',
     traffic_calc_type: server.traffic_calc_type || 'total',
     traffic_alert_percent: server.traffic_alert_percent ?? '',
@@ -2140,7 +2161,16 @@ const cancelAutoUpdateWarning = () => {
   showAutoUpdateWarning.value = false
 }
 
-const buildEditPayloadFromForm = (form) => {
+const buildExpiryPayload = (form, dateOnly = false) => {
+  if (!dateOnly && form.expire_mode === 'precise') {
+    const expire_at_local = `${form.expire_date}T${form.expire_time}`
+    if (!parseExpiryWallTime(expire_at_local, form.expire_timezone, form.expire_disambiguation)) return null
+    return {expire_mode:'precise', expire_date:form.expire_date, expire_at_local, expire_timezone:form.expire_timezone, expire_disambiguation:form.expire_disambiguation}
+  }
+  return {expire_mode:'date', expire_date:form.expire_date}
+}
+
+const buildEditPayloadFromForm = (form, canonicalDateOnly = false) => {
   const pingNodeValidation = getPingNodeValidation(form)
   if (!pingNodeValidation.valid) {
     return { error: buildPingNodeError(pingNodeValidation.field) }
@@ -2150,11 +2180,8 @@ const buildEditPayloadFromForm = (form) => {
   const normalizedAutoRenewal = form.auto_renewal ? '1' : '0'
   const normalizedPrice = normalizePrice(form.price)
   const normalizedCurrency = normalizeCurrency(form.currency || detectCurrencySymbol(form.price) || '¥')
-  const normalizedExpireDate = renewExpireDateIfNeeded(
-    form.expire_date,
-    normalizedBillingCycle,
-    normalizedAutoRenewal
-  ).expire_date
+  const expiryPayload = buildExpiryPayload(form, canonicalDateOnly)
+  if (!expiryPayload) return { error: trans.value.invalidPreciseExpiry }
 
   return {
     payload: {
@@ -2169,7 +2196,7 @@ const buildEditPayloadFromForm = (form) => {
       billing_cycle: normalizedBillingCycle,
       auto_renewal: normalizedAutoRenewal,
       currency: normalizedCurrency,
-      expire_date: normalizedExpireDate,
+      ...expiryPayload,
       traffic_limit: form.traffic_limit,
       traffic_calc_type: form.traffic_calc_type,
       traffic_alert_percent: normalizeTrafficAlertPercentField(form.traffic_alert_percent),
@@ -2195,7 +2222,7 @@ const buildEditPayloadFromForm = (form) => {
       price: normalizedPrice,
       currency: normalizedCurrency,
       billing_cycle: normalizedBillingCycle,
-      expire_date: normalizedExpireDate
+      expire_date: expiryPayload.expire_date
     }
   }
 }
@@ -2211,16 +2238,29 @@ const saveEdit = async () => {
   const normalizedAutoRenewal = editForm.value.auto_renewal ? '1' : '0'
   const normalizedPrice = normalizePrice(editForm.value.price)
   const normalizedCurrency = normalizeCurrency(editForm.value.currency || detectCurrencySymbol(editForm.value.price) || '¥')
-  const normalizedExpireDate = renewExpireDateIfNeeded(
-    editForm.value.expire_date,
-    normalizedBillingCycle,
-    normalizedAutoRenewal
-  ).expire_date
+  const expiryPayload = buildExpiryPayload(editForm.value)
+  if (!expiryPayload) {
+    notifyWarning(trans.value.invalidPreciseExpiry)
+    return
+  }
+
+  const form = editForm.value
+  const mode = form.renewal_mode || 'legacy'
+  const renewal = mode === 'legacy' || mode === 'manual' ? {mode} : {
+    mode, interval:form.renewal_interval, day:form.renewal_day === '' ? null : form.renewal_day,
+    zone: form.expire_mode === 'precise' ? form.expire_timezone : form.renewal_zone
+  }
+  if (['days','months'].includes(mode) &&
+     (!form.expire_date || !Number.isInteger(renewal.interval) || renewal.interval < 1 ||
+      renewal.interval > (mode === 'days' ? 36500 : 1200) ||
+      (mode === 'months' && renewal.day !== null && (!Number.isInteger(renewal.day) || renewal.day < 1 || renewal.day > 31)))) {
+    notifyWarning(trans.value.invalidRenewalSchedule)
+    return
+  }
 
   editForm.value.price = normalizedPrice
   editForm.value.currency = normalizedCurrency
   editForm.value.billing_cycle = normalizedBillingCycle
-  editForm.value.expire_date = normalizedExpireDate
 
   const data = {
     action: 'edit',
@@ -2234,7 +2274,8 @@ const saveEdit = async () => {
     billing_cycle: normalizedBillingCycle,
     auto_renewal: normalizedAutoRenewal,
     currency: normalizedCurrency,
-    expire_date: normalizedExpireDate,
+    ...expiryPayload,
+    renewal_schedule: renewal,
     traffic_limit: editForm.value.traffic_limit,
     traffic_calc_type: editForm.value.traffic_calc_type,
     traffic_alert_percent: normalizeTrafficAlertPercentField(editForm.value.traffic_alert_percent),
@@ -2388,7 +2429,7 @@ const saveBatchEdit = async () => {
       for (const field of enabledFields) {
         form[field] = batchEditForm.value[field]
       }
-      const built = buildEditPayloadFromForm(form)
+      const built = buildEditPayloadFromForm(form, enabledFields.includes('expire_date'))
       if (built.error) {
         notifyWarning(built.error)
         return

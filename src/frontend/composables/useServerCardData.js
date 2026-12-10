@@ -1,3 +1,4 @@
+import { formatServerExpiry } from '../../shared/expiry-schedule.js'
 import { computed } from 'vue'
 import { formatBytes, getFlagRegionCode, isServerOnline } from '../utils/api'
 import { getPublicAssetUrl } from '../utils/config'
@@ -194,7 +195,7 @@ export function useServerCardData(props) {
   }
 
   const expireDateTitle = computed(() => {
-    const expireDate = formatDateOnly(props.server.expire_date)
+    const expireDate = Number.isSafeInteger(props.server.expire_at_ms) ? formatServerExpiry(props.server) : formatDateOnly(props.server.expire_date)
     return expireDate ? `${trans.value.expirationDate || 'Expiration Date'}: ${expireDate}` : ''
   })
 
@@ -249,12 +250,12 @@ export function useServerCardData(props) {
   const diskUsageText = computed(() => formatMetricUsage(props.server.disk_used, props.server.disk_total))
 
   const isExpired = computed(() => {
-    const expTime = new Date(props.server.expire_date).getTime()
+    const expTime = (props.server.expire_at_ms ?? new Date(props.server.expire_date).getTime())
     return !isNaN(expTime) && expTime < currentTime.value
   })
 
   const expireText = computed(() => {
-    const expTime = new Date(props.server.expire_date).getTime()
+    const expTime = (props.server.expire_at_ms ?? new Date(props.server.expire_date).getTime())
     if (isNaN(expTime)) return ''
     const diff = expTime - currentTime.value
     const days = Math.ceil(diff / (1000 * 3600 * 24))

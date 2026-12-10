@@ -52,7 +52,7 @@
           <span class="sysinfo-label">⏱ {{ trans.uptime }}</span>
           <span class="sysinfo-value">{{ formatUptime(server.boot_time) }}</span>
         </div>
-        <div class="sysinfo-item" v-if="server.expire_date">
+        <div class="sysinfo-item" v-if="server.expire_date" :title="formatServerExpiry(server)">
           <span class="sysinfo-label">📅 {{ trans.expire }}</span>
           <span class="sysinfo-value" :class="{ 'expired': isExpired }">{{ expireDaysText }}</span>
         </div>
@@ -402,6 +402,7 @@
 </template>
 
 <script setup>
+import { formatServerExpiry } from '../../shared/expiry-schedule.js'
 import { normalizeTaskLatency, supportsTaskLatency } from '../utils/taskLatency.js'
 import { monitorLabels } from '../utils/monitoringPresentation.js'
 import { projectConfiguredLegacyLive } from '../../features/monitoring/legacyProjection.js'
@@ -665,13 +666,13 @@ const hasGpuData = computed(() => gpuInfoList.value.length > 0)
 
 const isExpired = computed(() => {
   if (!server.value.expire_date) return false
-  const expTime = new Date(server.value.expire_date).getTime()
+  const expTime = (server.value.expire_at_ms ?? new Date(server.value.expire_date).getTime())
   return isNaN(expTime) ? false : expTime < Date.now()
 })
 
 const expireDaysText = computed(() => {
   if (!server.value.expire_date) return ''
-  const expTime = new Date(server.value.expire_date).getTime()
+  const expTime = (server.value.expire_at_ms ?? new Date(server.value.expire_date).getTime())
   if (isNaN(expTime)) return ''
   const diff = expTime - Date.now()
   const days = Math.ceil(diff / (1000 * 3600 * 24))
@@ -1606,7 +1607,7 @@ const appendDataToChart = (chart, datasetIndex, timestamp, value, isPing = false
   chart.update('none')
 }
 
-const STATIC_FIELDS = ['id', 'name', 'region', 'arch', 'os', 'kernel_version', 'cpu_info', 'cpu_cores', 'gpu_info', 'expire_date', 'server_group', 'traffic_limit', 'net_rx_monthly', 'net_tx_monthly', 'boot_time', 'timestamp', 'ip_v4', 'ip_v6']
+const STATIC_FIELDS = ['id', 'name', 'region', 'arch', 'os', 'kernel_version', 'cpu_info', 'cpu_cores', 'gpu_info', 'expire_date', 'expire_at_ms', 'expire_timezone', 'server_group', 'traffic_limit', 'net_rx_monthly', 'net_tx_monthly', 'boot_time', 'timestamp', 'ip_v4', 'ip_v6']
 const REALTIME_SAMPLE_FIELDS = new Set([
   'cpu', 'ram_total', 'ram_used', 'swap_total', 'swap_used',
   'net_in_speed', 'net_out_speed', 'disk'
