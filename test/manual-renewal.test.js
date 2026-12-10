@@ -1,3 +1,5 @@
+import { manualRenewalPreset } from "../src/frontend/utils/manual-renewal.js";
+import { parseExpiryWallTime } from "../src/shared/expiry-schedule.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
@@ -182,3 +184,27 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
 
 
 });
+
+test('manual renewal presets start at the saved expiry and distinguish a calendar month from 30 days', () => {
+  const original = parseExpiryWallTime('2028-01-31T19:07:59', 'Asia/Tokyo')
+  assert.deepEqual(manualRenewalPreset(original, 'month'), {
+    date:'2028-02-29', clock:'19:07:59', zone:'Asia/Tokyo', choice:'earlier'
+  })
+  assert.equal(manualRenewalPreset(original, 'days').date, '2028-03-01')
+  assert.equal(manualRenewalPreset({expire_date:'2027-02-02'}, 'month', 'Asia/Shanghai').date, '2027-03-02')
+  assert.deepEqual(manualRenewalPreset({expire_date:'2027-02-02'}, 'days', 'Asia/Shanghai'), {
+    date:'2027-03-04', clock:'00:00:00', zone:Intl.DateTimeFormat('en',{timeZone:'Asia/Shanghai'}).resolvedOptions().timeZone, choice:'earlier'
+  })
+  assert.equal(manualRenewalPreset({}, 'month'), null)
+  assert.equal(manualRenewalPreset(original, 'custom'), null)
+})
+
+test('manual renewal presets round-trip deterministic provider wall time across DST', () => {
+  const original = parseExpiryWallTime('2026-10-01T01:30:59', 'America/New_York')
+  const preset = manualRenewalPreset(original, 'month')
+  assert.equal(preset.date, '2026-11-01')
+  assert.equal(preset.clock, '01:30:59')
+  assert.equal(preset.choice, 'earlier')
+  assert.equal(parseExpiryWallTime(preset.date+'T'+preset.clock,preset.zone,preset.choice).expire_at_ms,
+    Date.parse('2026-11-01T05:30:59Z'))
+})

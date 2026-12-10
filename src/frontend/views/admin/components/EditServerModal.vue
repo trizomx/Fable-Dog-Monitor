@@ -94,7 +94,15 @@
         </div>
         <template v-if="manualPanel === 'record'">
           <p class="text-muted text-sm">{{ trans.manualRenewalHint }}</p>
-          <div class="form-row mobile-two-row">
+          <label class="form-group">
+            <span class="form-label">{{ trans.manualRenewalPeriod }}</span>
+            <select name="manual_renewal_period" v-model="manualPeriod" class="form-select" :disabled="manualSaving" @change="applyManualPeriod">
+              <option value="custom">{{ trans.manualRenewalCustom }}</option>
+              <option value="month" :disabled="!manualPresets.month">{{ trans.manualRenewalMonth }}</option>
+              <option value="days" :disabled="!manualPresets.days">{{ trans.manualRenewalDays }}</option>
+            </select>
+          </label>
+          <fieldset class="form-row mobile-two-row manual-renewal-fields" :disabled="manualPeriod !== 'custom' || manualSaving">
             <label class="form-group flex-1">
               <span class="form-label">{{ trans.manualRenewalNewExpiry }}</span>
               <input name="manual_renewal_date" type="date" v-model="manualDraft.date" class="form-input" @change="manualDraft.choice = ''" @click="openDatePicker">
@@ -115,7 +123,12 @@
                 <option value="later">{{ trans.expireLaterOccurrence }}</option>
               </select>
             </label>
-          </div>
+          </fieldset>
+          <p class="manual-renewal-preview text-sm" aria-live="polite">
+            <strong>{{ trans.manualRenewalExpected }}</strong>
+            <output>{{ manualExpiry ? formatServerExpiry(manualExpiry) : '—' }}</output>
+          </p>
+          <p v-if="manualExpiry && !manualDraftValid" class="text-muted text-sm">{{ trans.manualRenewalFuture }}</p>
           <div class="manual-renewal-actions">
             <button type="button" class="btn" :disabled="manualSaving" @click="manualPanel = ''">{{ trans.cancel }}</button>
             <button type="button" name="manual_renewal_save" class="btn btn-primary" :disabled="manualSaving || !manualDraftValid" @click="emitManualRenewal">{{ trans.manualRenewalSave }}</button>
@@ -350,15 +363,32 @@ import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
 import SuggestionInput from './SuggestionInput.vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { currentLang } from '../../../utils/i18n.js'
-import { expiryWallTime, formatServerExpiry, parseExpiryWallTime, resolveExpiryWallTime } from '../../../../shared/expiry-schedule.js'
+import { manualRenewalPreset } from '../../../utils/manual-renewal.js'
+import { expiryWallTime, formatServerExpiry, normalizeExpiryZone, parseExpiryWallTime, resolveExpiryWallTime } from '../../../../shared/expiry-schedule.js'
 import { makeRenewalSchedule, nextRenewal, parseRenewalSchedule } from '../../../../features/renewal/schedule.js'
 import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePrice } from '../../../utils/server.js'
 
 const editForm = defineModel('editForm', { type: Object, required: true })
 const manualPanel = ref('')
+const manualPeriod = ref('custom')
 const manualDraft = ref({date:'',clock:'00:00:00',zone:'UTC',choice:''})
 const manualWall = computed(() => `${manualDraft.value.date}T${manualDraft.value.clock}`)
-const manualDraftValid = computed(() => !!parseExpiryWallTime(manualWall.value,manualDraft.value.zone,manualDraft.value.choice))
+const manualExpiry = computed(() => parseExpiryWallTime(manualWall.value,manualDraft.value.zone,manualDraft.value.choice))
+const manualDraftValid = computed(() => !!manualExpiry.value && manualExpiry.value.expire_at_ms > Date.now())
+const manualFallbackZone = computed(() => {
+  const f = editForm.value
+  const schedule = parseRenewalSchedule(f.renewal_original)
+  return (schedule?.resume || schedule)?.zone || normalizeExpiryZone(f.traffic_follow_zone) ||
+    normalizeExpiryZone(props.settings.expire_notification_timezone || props.settings.notification_timezone) || 'UTC'
+})
+const manualPresets = computed(() => ({
+  month:manualRenewalPreset(editForm.value.original_expiry,'month',manualFallbackZone.value),
+  days:manualRenewalPreset(editForm.value.original_expiry,'days',manualFallbackZone.value)
+}))
+function applyManualPeriod() {
+  const preset = manualPresets.value[manualPeriod.value]
+  if (preset) manualDraft.value = {...preset}
+}
 const ambiguousManualRenewal = computed(() => {
   const a=parseExpiryWallTime(manualWall.value,manualDraft.value.zone,'earlier')
   const b=parseExpiryWallTime(manualWall.value,manualDraft.value.zone,'later')
@@ -370,7 +400,8 @@ function openManualRenewal() {
   const f = editForm.value
   const old=f.original_expiry || {}
   const wall=expiryWallTime(old.expire_at_ms,old.expire_timezone)
-  manualDraft.value={date:'',clock:wall.slice(11) || '00:00:00',zone:old.expire_timezone || f.expire_timezone || 'UTC',choice:''}
+  manualPeriod.value='custom'
+  manualDraft.value={date:'',clock:wall.slice(11) || '00:00:00',zone:old.expire_timezone || manualFallbackZone.value,choice:''}
   manualPanel.value='record'
 }
 function emitManualRenewal() {
@@ -571,6 +602,8 @@ const handleAutoUpdateChange = (event) => {
 .manual-renewal-heading .btn { margin-inline-start: auto; padding: .2rem .55rem; font-size: .75rem; min-height: auto; }
 .manual-renewal-box { display: grid; gap: .55rem; padding: .7rem .8rem; margin-block: .5rem; border: 1px solid var(--border-color,currentColor); border-radius: .75rem; }
 .manual-renewal-box p { margin: 0; }
+.manual-renewal-fields { border: 0; padding: 0; min-width: 0; }
+.manual-renewal-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .35rem .75rem; }
 .manual-renewal-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 .manual-renewal-start { margin-block: .3rem .65rem; }
 .manual-renewal-start .btn { padding: .2rem .65rem; font-size: .75rem; }
