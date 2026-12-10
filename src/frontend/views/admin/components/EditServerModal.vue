@@ -75,13 +75,10 @@
             <span class="form-label">{{ trans.expireClockTime }}</span>
             <input type="time" step="1" v-model="editForm.expire_time" class="form-input">
           </label>
-          <label class="form-group flex-1">
-            <span class="form-label">{{ trans.expireProviderZone }}</span>
-            <input v-model.trim="editForm.expire_timezone" type="text" autocomplete="off" spellcheck="false" maxlength="64" list="fable-expiry-zones" class="form-input" placeholder="Asia/Shanghai">
-            <datalist id="fable-expiry-zones">
-              <option v-for="zone in expiryZones" :key="zone" :value="zone" />
-            </datalist>
-          </label>
+          <div class="form-group flex-1">
+            <label for="fable-expiry-zone" class="form-label">{{ trans.expireProviderZone }}</label>
+            <NotificationTimezoneInput id="fable-expiry-zone" v-model.trim="editForm.expire_timezone" :zones="expiryZones" :label="trans.expireProviderZone" />
+          </div>
           <label v-if="ambiguousExpiry" class="form-group flex-1">
             <span class="form-label">{{ trans.expireRepeatedTime }}</span>
             <select v-model="editForm.expire_disambiguation" class="form-select">
@@ -103,22 +100,21 @@
             <option value="months">{{ trans.renewalMonths }}</option>
           </select>
         </label>
-        <label v-if="['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
-          <span class="form-label">{{ editForm.renewal_mode === 'days' ? trans.renewalIntervalDays : trans.renewalIntervalMonths }}</span>
-          <input name="renewal_interval" :list="editForm.renewal_mode === 'months' ? 'fable-renewal-months' : undefined" v-model.number="editForm.renewal_interval" type="number" min="1" :max="editForm.renewal_mode === 'days' ? 36500 : 1200" step="1" class="form-input">
-          <datalist v-if="editForm.renewal_mode === 'months'" id="fable-renewal-months">
-            <option v-for="interval in [1,3,6,12,24,36,48,60]" :key="interval" :value="interval" />
-          </datalist>
-        </label>
+        <div v-if="['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
+          <label for="fable-renewal-interval" class="form-label">{{ editForm.renewal_mode === 'days' ? trans.renewalIntervalDays : trans.renewalIntervalMonths }}</label>
+          <SuggestionInput v-if="editForm.renewal_mode === 'months'" id="fable-renewal-interval" name="renewal_interval" type="number"
+            min="1" max="1200" step="1" :label="trans.renewalIntervalMonths" :presets="[1,3,6,12,24,36,48,60]"
+            :model-value="editForm.renewal_interval" @update:model-value="editForm.renewal_interval = $event === '' ? '' : Number($event)" />
+          <input v-else id="fable-renewal-interval" name="renewal_interval" v-model.number="editForm.renewal_interval" type="number" min="1" max="36500" step="1" class="form-input">
+        </div>
         <label v-if="editForm.renewal_mode === 'months'" class="form-group flex-1">
           <span class="form-label">{{ trans.renewalMonthDay }}</span>
           <input name="renewal_day" v-model.number="editForm.renewal_day" type="number" min="1" max="31" step="1" :placeholder="trans.renewalFromExpiryDay" class="form-input">
         </label>
-        <label v-if="editForm.expire_mode !== 'precise' && ['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
-          <span class="form-label">{{ trans.expireProviderZone }}</span>
-          <input v-model.trim="editForm.renewal_zone" maxlength="64" list="fable-renewal-zones" class="form-input" placeholder="Asia/Shanghai">
-          <datalist id="fable-renewal-zones"><option v-for="zone in expiryZones" :key="zone" :value="zone" /></datalist>
-        </label>
+        <div v-if="editForm.expire_mode !== 'precise' && ['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
+          <label for="fable-renewal-zone" class="form-label">{{ trans.expireProviderZone }}</label>
+          <NotificationTimezoneInput id="fable-renewal-zone" v-model.trim="editForm.renewal_zone" :zones="expiryZones" :label="trans.expireProviderZone" />
+        </div>
       </div>
       <p v-if="renewalPreview" class="text-muted text-sm">{{ trans.renewalPreview }}：{{ renewalPreview }}</p>
 
@@ -274,6 +270,8 @@
 
 <script setup>
 import { computed, watch } from 'vue'
+import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
+import SuggestionInput from './SuggestionInput.vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { currentLang } from '../../../utils/i18n.js'
 import { formatServerExpiry, parseExpiryWallTime } from '../../../../shared/expiry-schedule.js'

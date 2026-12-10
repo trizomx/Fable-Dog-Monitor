@@ -32,14 +32,12 @@
         </div>
 
         <div class="form-group flex-1">
-          <label class="form-label">
+          <label class="form-label" :for="smtpPortId">
             {{ trans.smtpPort || 'Port' }}
             <HelpTooltip :text="trans.smtpPortTip || 'Cloudflare Workers blocks port 25. Use 465 (implicit TLS) or 587 (STARTTLS).'" />
           </label>
-          <input type="number" name="smtp_port" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" v-model.trim="smtpConfig.port" @blur="validateSmtpField('port')" class="form-input" list="smtp-port-presets" placeholder="465">
-          <datalist id="smtp-port-presets">
-            <option v-for="port in smtpPortPresets" :key="port" :value="port"></option>
-          </datalist>
+          <SuggestionInput :id="smtpPortId" type="number" name="smtp_port" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"
+            v-model="smtpConfig.port" @blur="validateSmtpField('port')" :presets="SMTP_PORT_PRESETS" :label="trans.smtpPort || 'Port'" placeholder="465" />
           <p v-if="smtpErrors.port" class="text-danger text-sm">{{ smtpErrors.port }}</p>
         </div>
 
@@ -157,8 +155,9 @@
 </template>
 
 <script setup>
-import { reactive, watch } from 'vue'
+import { reactive, useId, watch } from 'vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
+import SuggestionInput from './SuggestionInput.vue'
 import PasswordToggleButton from './PasswordToggleButton.vue'
 
 const props = defineProps({
@@ -166,7 +165,7 @@ const props = defineProps({
   channel: { type: Object, required: true }
 })
 const SMTP_PORT_PRESETS = ['465', '587']
-const smtpPortPresets = SMTP_PORT_PRESETS
+const smtpPortId = useId()
 const defaultSmtpConfig = () => ({
   host: '',
   port: '465',
