@@ -65,6 +65,9 @@
 		"totalDownload": "Download"
 	},
 	"trafficQuota": {
+		"unsupported": "Agent update required",
+		"missed": "One-time reset missed; no reset scheduled",
+		"completed": "One-time reset completed",
 		"preciseResetAt": "Next reset: {{time}}",
 		"preciseResetPending": "Waiting for Agent reset time",
 		"label": "Traffic quota",

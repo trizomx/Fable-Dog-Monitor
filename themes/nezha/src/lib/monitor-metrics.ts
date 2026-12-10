@@ -54,13 +54,24 @@ function projectTrafficQuota(row: MonitorNode): TrafficQuota | undefined {
 	const tx = numeric(row.net_tx_monthly);
 	const mode = row.traffic_calc_type;
 	const resetDay = numeric(row.reset_day);
+	const recurrence = string(row.traffic_reset_recurrence).split("|");
+	const recurring = recurrence.length === 5 && recurrence[0] === "r1";
+	const next = numeric(row.traffic_next_reset_at_ms);
+	const version = string(row.agent_version);
+	const recurrenceStatus = !recurring ? undefined
+		: version && !/^v?1\.1\.5[o-z]$/i.test(version) ? "unsupported"
+		: next === 0 && recurrence[1] === "once"
+			? (numeric(row.traffic_period_started_at_ms) === 0 ? "missed" : "completed")
+			: undefined;
 	const quota: TrafficQuota = {
 		limit,
 		mode: mode === "max" || mode === "ul" || mode === "dl" ? mode : "total",
 		resetDay,
-		...(typeof row.traffic_reset_time === "string" && typeof row.traffic_reset_timezone === "string" && row.traffic_reset_timezone
+		...(recurring
+			? { preciseReset:true, resetTimezone:recurrence[3], nextResetAt:next, recurrenceStatus }
+			: (typeof row.traffic_reset_time === "string" && typeof row.traffic_reset_timezone === "string" && row.traffic_reset_timezone
 			? {preciseReset:true, resetTimezone:row.traffic_reset_timezone, nextResetAt:numeric(row.traffic_next_reset_at_ms)}
-			: {}),
+			: {})),
 	};
 	if (quota.mode === "ul") quota.used = tx;
 	else if (quota.mode === "dl") quota.used = rx;
@@ -197,7 +208,7 @@ export function updateNodes(
 			const { traffic_reset_key, traffic_period_started_at_ms, traffic_next_reset_at_ms, ...values } = data;
 			if (
 				traffic_reset_key &&
-				traffic_reset_key === [node.reset_day, node.traffic_reset_time, node.traffic_reset_timezone].join("|")
+				traffic_reset_key === (node.traffic_reset_recurrence || [node.reset_day, node.traffic_reset_time, node.traffic_reset_timezone].join("|"))
 			) {
 				node.traffic_next_reset_at_ms = traffic_next_reset_at_ms;
 				node.traffic_period_started_at_ms = traffic_period_started_at_ms;

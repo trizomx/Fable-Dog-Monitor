@@ -1,4 +1,4 @@
-import { supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
+import { supportsPreciseTrafficReset, supportsTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 // Durable Object: 服务器监控指标广播中心
 // 负责维护 WebSocket 连接并在收到新指标时向订阅者实时推送
 //
@@ -827,13 +827,13 @@ export class MetricsBroadcaster {
     };
   }
 
-  async _loadAgentConfigDescriptor(serverId, forceRefresh = false, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false) {
+  async _loadAgentConfigDescriptor(serverId, forceRefresh = false, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false) {
     const [serverDetail, settings] = await Promise.all([
       this._getAgentServerDetail(serverId, forceRefresh),
       loadSiteSettings(this.env.DB, { forceRefresh })
     ]);
     if (!serverDetail) return null;
-    return describeAgentConfig(serverDetail, settings, schemaVersion, offlineCapable, trafficResetCapable);
+    return describeAgentConfig(serverDetail, settings, schemaVersion, offlineCapable, trafficResetCapable, trafficRecurrenceCapable);
   }
 
   _buildAgentConfigFrame(descriptor) {
@@ -861,7 +861,7 @@ export class MetricsBroadcaster {
     const clientMd5 = normalizeConfigMd5(context.agentConfig.md5);
     try {
       const version = context.agentVersion ?? context.attachment?.agentVersion;
-      const descriptor = await this._loadAgentConfigDescriptor(context.serverId, false, schemaVersion, supportsOfflineHistory(version), supportsPreciseTrafficReset(version));
+      const descriptor = await this._loadAgentConfigDescriptor(context.serverId, false, schemaVersion, supportsOfflineHistory(version), supportsPreciseTrafficReset(version), supportsTrafficRecurrence(version));
       if (!descriptor) return null;
 
       const { configBody, configPayload, hasCorrection } = this._buildAgentConfigFrame(descriptor);
@@ -899,7 +899,8 @@ export class MetricsBroadcaster {
       if (!schemaVersion) return null;
       if (descriptors instanceof Map) {
         const capable = supportsOfflineHistory(agentVersion);
-        return (supportsPreciseTrafficReset(agentVersion) ? descriptors.get(`traffic:${schemaVersion}`) : null)
+        return (supportsTrafficRecurrence(agentVersion) ? descriptors.get(`recurrence:${schemaVersion}`) : null)
+          || (supportsPreciseTrafficReset(agentVersion) ? descriptors.get(`traffic:${schemaVersion}`) : null)
           || (capable ? descriptors.get(`offline:${schemaVersion}`) : null) || descriptors.get(schemaVersion) || null;
       }
       return schemaVersion === AGENT_CONFIG_SCHEMA_VERSION ? descriptors : null;
@@ -1087,6 +1088,13 @@ export class MetricsBroadcaster {
     })) {
       const preciseDescriptor = await this._loadAgentConfigDescriptor(serverId, false, AGENT_CONFIG_SCHEMA_VERSION, true, true);
       if (preciseDescriptor) descriptors.set(`traffic:${AGENT_CONFIG_SCHEMA_VERSION}`, preciseDescriptor);
+    }
+    if (this._getAgentReportWebSockets().some(ws => {
+      const a = ws.deserializeAttachment() || {};
+      return a.serverId === serverId && supportsTrafficRecurrence(a.agentVersion);
+    })) {
+      const recurringDescriptor = await this._loadAgentConfigDescriptor(serverId, false, AGENT_CONFIG_SCHEMA_VERSION, true, true, true);
+      if (recurringDescriptor) descriptors.set(`recurrence:${AGENT_CONFIG_SCHEMA_VERSION}`, recurringDescriptor);
     }
     const result = this._pushAgentConfigFrame(serverId, descriptors);
     return new Response(JSON.stringify({ ok: true, ...result }), {

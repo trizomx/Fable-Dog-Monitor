@@ -183,7 +183,8 @@ func readConfig(path string) (Config, error) {
 	cfg.Interface, _ = normalizeInterfaceList(values["INTERFACE"])
 	cfg.ResetDay = parseIntDefault(values["RESET_DAY"], cfg.ResetDay)
 	cfg.TrafficResetTime, cfg.TrafficResetZone = values["TRAFFIC_RESET_TIME"], values["TRAFFIC_RESET_TIMEZONE"]
-	if _, err := parseTrafficResetSchedule(cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone); err != nil {
+	cfg.TrafficResetRecurrence = values["TRAFFIC_RESET_RECURRENCE"]
+	if _, err := parseConfiguredTrafficSchedule(cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone, cfg.TrafficResetRecurrence); err != nil {
 		return cfg, err
 	}
 	cfg.ConnectionMode, _ = normalizeConnectionMode(values["CONNECTION_MODE"])
@@ -238,6 +239,9 @@ func writeConfig(path string, cfg Config) error {
 	writeKV("NODE_4", cfg.Node4)
 	writeKV("INTERFACE", cfg.Interface)
 	writeKV("RESET_DAY", strconv.Itoa(cfg.ResetDay))
+	if cfg.TrafficResetRecurrence != "" {
+		writeKV("TRAFFIC_RESET_RECURRENCE", cfg.TrafficResetRecurrence)
+	}
 	if cfg.TrafficResetTime != "" {
 		writeKV("TRAFFIC_RESET_TIME", cfg.TrafficResetTime)
 		writeKV("TRAFFIC_RESET_TIMEZONE", cfg.TrafficResetZone)

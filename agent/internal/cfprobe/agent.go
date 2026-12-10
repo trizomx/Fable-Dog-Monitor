@@ -657,10 +657,10 @@ func autoDiscoveryFailureHint(code string) string {
 }
 
 func (a *Agent) preciseTrafficRule(cfg Config) *trafficResetSchedule {
-	key := fmt.Sprintf("%d|%s|%s|%s", cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone, cfg.Interface)
+	key := fmt.Sprintf("%d|%s|%s|%s|%s", cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone, cfg.Interface, cfg.TrafficResetRecurrence)
 	if key != a.trafficRuleMemo {
 		a.trafficRuleMemo = key
-		a.trafficRule, _ = parseTrafficResetSchedule(cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone)
+		a.trafficRule, _ = parseConfiguredTrafficSchedule(cfg.ResetDay, cfg.TrafficResetTime, cfg.TrafficResetZone, cfg.TrafficResetRecurrence)
 		a.trafficCheckpoint = trafficState{}
 		a.trafficCheckpointRetry = time.Time{}
 	}
@@ -717,7 +717,7 @@ func (a *Agent) tick() {
 	cfg := a.configSnapshot()
 	trafficRule := a.preciseTrafficRule(cfg)
 	trafficDue := trafficRule != nil && !now.Before(a.trafficCheckpointRetry) &&
-		(a.trafficCheckpoint.NextReset == 0 || now.Unix() >= a.trafficCheckpoint.NextReset)
+		(a.trafficCheckpoint.LastCheck == 0 || (a.trafficCheckpoint.NextReset > 0 && now.Unix() >= a.trafficCheckpoint.NextReset))
 	if a.reportPauseRemaining(now) > 0 {
 		if trafficDue {
 			net, err := readNetBytes(cfg.Interface)
@@ -1392,28 +1392,29 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 		return err
 	}
 	allowed := map[string]bool{
-		"collect_interval":       true,
-		"report_interval":        true,
-		"wss_report_interval":    true,
-		"reset_day":              true,
-		"traffic_reset_time":     true,
-		"traffic_reset_timezone": true,
-		"schema_version":         true,
-		"custom_ct":              true,
-		"custom_cu":              true,
-		"custom_cm":              true,
-		"custom_bd":              true,
-		"node_1":                 true,
-		"node_2":                 true,
-		"node_3":                 true,
-		"node_4":                 true,
-		"interface":              true,
-		"connection_mode":        true,
-		"ping_mode":              true,
-		"offline_history":        true,
-		"rx_correction":          true,
-		"tx_correction":          true,
-		"update":                 true,
+		"collect_interval":         true,
+		"report_interval":          true,
+		"wss_report_interval":      true,
+		"reset_day":                true,
+		"traffic_reset_time":       true,
+		"traffic_reset_timezone":   true,
+		"traffic_reset_recurrence": true,
+		"schema_version":           true,
+		"custom_ct":                true,
+		"custom_cu":                true,
+		"custom_cm":                true,
+		"custom_bd":                true,
+		"node_1":                   true,
+		"node_2":                   true,
+		"node_3":                   true,
+		"node_4":                   true,
+		"interface":                true,
+		"connection_mode":          true,
+		"ping_mode":                true,
+		"offline_history":          true,
+		"rx_correction":            true,
+		"tx_correction":            true,
+		"update":                   true,
 	}
 	for key := range values {
 		if !allowed[key] {
@@ -1471,7 +1472,8 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 		return fmt.Errorf("invalid reset_day %d", reset)
 	}
 	resetTime, resetZone := values.Get("traffic_reset_time"), values.Get("traffic_reset_timezone")
-	if _, err := parseTrafficResetSchedule(reset, resetTime, resetZone); err != nil {
+	recurrence := values.Get("traffic_reset_recurrence")
+	if _, err := parseConfiguredTrafficSchedule(reset, resetTime, resetZone, recurrence); err != nil {
 		return err
 	}
 	if values.Get("schema_version") != configSchemaVersion {
@@ -1508,7 +1510,7 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 		nextCfg.CollectInterval = effectiveCollect
 		nextCfg.ReportInterval = report
 		nextCfg.ResetDay = reset
-		nextCfg.TrafficResetTime, nextCfg.TrafficResetZone = resetTime, resetZone
+		nextCfg.TrafficResetTime, nextCfg.TrafficResetZone, nextCfg.TrafficResetRecurrence = resetTime, resetZone, recurrence
 		nextCfg.CTNode = values.Get("custom_ct")
 		nextCfg.CUNode = values.Get("custom_cu")
 		nextCfg.CMNode = values.Get("custom_cm")
@@ -1592,6 +1594,7 @@ func remoteConfigDiffers(cfg Config, values url.Values, collect, report, reset i
 	return cfg.CollectInterval != collect ||
 		cfg.ReportInterval != report ||
 		cfg.ResetDay != reset ||
+		cfg.TrafficResetRecurrence != values.Get("traffic_reset_recurrence") ||
 		cfg.TrafficResetTime != values.Get("traffic_reset_time") ||
 		cfg.TrafficResetZone != values.Get("traffic_reset_timezone") ||
 		cfg.CTNode != values.Get("custom_ct") ||

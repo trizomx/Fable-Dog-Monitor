@@ -1,4 +1,4 @@
-import { normalizeTrafficResetObservation, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
+import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { mergeOfflineHistory, pruneOfflineHistory } from './offlineHistory.js';
 import { getAllServers, getLatestMetricsCache, setLatestMetricsCache, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration, clearAllCaches } from '../utils/cache.js';
 import { saveSiteOptions, debug, normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../utils/settings.js';
@@ -97,6 +97,7 @@ export async function initDatabase(db) {
           reset_day INTEGER DEFAULT 1,
           traffic_reset_time TEXT,
           traffic_reset_timezone TEXT,
+          traffic_reset_recurrence TEXT,
           collect_interval INTEGER DEFAULT 0,
           report_interval INTEGER DEFAULT 60,
           wss_report_interval INTEGER DEFAULT 2,
@@ -605,7 +606,8 @@ export async function saveMetricsHistory(db, serverId, historyPartitionId, metri
 
   const insertHistoryRow = async () => {
     const diskMetrics = flattenDiskMetrics(metrics);
-    const traffic = supportsPreciseTrafficReset(agentVersion) ? normalizeTrafficResetObservation(metrics) : null;
+    const traffic = (String(metrics?.traffic_reset_key ?? '').startsWith('r1|') ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(agentVersion)
+      ? normalizeTrafficResetObservation(metrics) : null;
 
     await db.prepare(`
     INSERT INTO metrics_history (

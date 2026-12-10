@@ -66,7 +66,9 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 	const amounts = `${used === undefined ? "—" : formatBytes(used)} / ${formatBytes(quota.limit)}`;
 	const summary = [
 		percent === null ? t("trafficQuota.waiting") : `${percent.toFixed(2)}%`,
-		quota.preciseReset
+		quota.recurrenceStatus
+			? t(`trafficQuota.${quota.recurrenceStatus}`)
+			: quota.preciseReset
 			? (exactReset ? t("trafficQuota.preciseResetAt", {time: exactReset}) : t("trafficQuota.preciseResetPending"))
 			: resetDays === undefined ? t("trafficQuota.noReset") : t("trafficQuota.resetIn", { days: resetDays }),
 		t(`trafficQuota.modes.${quota.mode}`),

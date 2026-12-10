@@ -1,4 +1,4 @@
-import { normalizeTrafficResetObservation, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
+import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { MIGRATION_TRIAL_HEADER, validateMigrationTrial, acknowledgeMigrationTrial } from '../features/agentMigration/handlers.js';
 import { saveMetricsHistory } from '../database/schema.js';
@@ -58,7 +58,8 @@ function buildPayloadForBroadcast(id, metrics = {}, extra = {}) {
   payload.id = id;
   payload.region = extra.region || '';
   payload.agent_version = extra.agentVersion || metrics.agent_version || '';
-  const traffic = supportsPreciseTrafficReset(payload.agent_version) && normalizeTrafficResetObservation(metrics);
+  const traffic = (String(metrics?.traffic_reset_key ?? '').startsWith('r1|') ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(payload.agent_version)
+      ? normalizeTrafficResetObservation(metrics) : null;
   if (traffic) {
     payload.traffic_reset_key = traffic.key;
     payload.traffic_period_started_at_ms = traffic.start;
@@ -334,6 +335,7 @@ export function getHistoryMetrics(data, samples, latestSample) {
 function buildSamplePayloadForBroadcast(metrics = {}, timestamp = Date.now()) {
   const payload = metrics && typeof metrics === 'object' ? { ...metrics } : {};
   BROADCAST_DELETE_FIELDS.forEach(field => delete payload[field]);
+  for (const key of ['traffic_reset_key','traffic_period_started_at_ms','traffic_next_reset_at_ms']) delete payload[key];
   payload.last_updated = timestamp;
   payload.sample_timestamp = timestamp;
   return coerceNumericMetricFields(payload);
@@ -793,7 +795,7 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
       const settings = await loadSiteSettings(env.DB);
       if (authState) authState.ua = settings.ua;
       const wssStateHeaders = buildAgentWssStateHeaders(settings);
-      const descriptor = await describeAgentConfig(serverDetail, settings, clientConfigSchema, supportsOfflineHistory(agentVersion), supportsPreciseTrafficReset(agentVersion));
+      const descriptor = await describeAgentConfig(serverDetail, settings, clientConfigSchema, supportsOfflineHistory(agentVersion), supportsPreciseTrafficReset(agentVersion), supportsTrafficRecurrence(agentVersion));
       const clientConfigMd5 = (request.headers.get(AGENT_CONFIG_MD5_HEADER) || '').trim().toLowerCase();
       const hasCorrection = descriptor.correction !== null;
       const md5Changed = clientConfigMd5 !== descriptor.md5;

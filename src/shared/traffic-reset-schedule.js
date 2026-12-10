@@ -18,11 +18,37 @@ export function supportsPreciseTrafficReset(version) {
 export function normalizeTrafficResetObservation(metrics) {
   const key = metrics?.traffic_reset_key;
   const fields = typeof key === 'string' && key.length < 96 ? key.split('|') : [];
-  if (fields.length !== 3) return null;
-  const schedule = normalizeTrafficResetSchedule(...fields);
+  const recurrence = normalizeTrafficRecurrence(key);
+  const schedule = recurrence || (fields.length === 3 ? normalizeTrafficResetSchedule(...fields) : null);
   if (!schedule || schedule.key !== key) return null;
   const start = metrics.traffic_period_started_at_ms, next = metrics.traffic_next_reset_at_ms;
-  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(next) || next <= start ||
-      next > 253402300800000) return null;
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(next) ||
+      next > 253402300800000 || start > 253402300800000) return null;
+  if (next === 0) {
+    if (recurrence?.mode !== 'once' || (start !== 0 && start !== recurrence.first * 1000)) return null;
+  } else if (next <= start || (recurrence && next < recurrence.first * 1000) ||
+      (recurrence?.mode === 'once' && (start !== 0 || next !== recurrence.first * 1000))) {
+    return null;
+  }
   return { key, start, next };
+}
+
+// Canonical, versioned and identical on the Worker and Agent. The first
+// boundary is absolute; the provider zone supplies the wall clock for months.
+export function normalizeTrafficRecurrence(value) {
+  if (value == null || value === '') return null;
+  const parts = typeof value === 'string' && value.length <= 120 ? value.split('|') : [];
+  if (parts.length !== 5 || parts[0] !== 'r1') return false;
+  const [,mode, first, suppliedZone, interval] = parts;
+  const zone = normalizeExpiryZone(suppliedZone);
+  const seconds = Number(first), every = Number(interval);
+  if (!zone || !/^\d{1,12}$/.test(first) || !/^\d{1,5}$/.test(interval) ||
+      seconds < 946684800 || seconds > 4102444799 ||
+      !((mode === 'once' && every === 0) || (mode === 'days' && every >= 1 && every <= 36500) ||
+        (mode === 'months' && every >= 1 && every <= 1200))) return false;
+  return {mode,first:seconds,every,zone,key:`r1|${mode}|${seconds}|${zone}|${every}`};
+}
+
+export function supportsTrafficRecurrence(version) {
+  return /^v?1\.1\.5[o-z]$/i.test(String(version ?? '').trim());
 }

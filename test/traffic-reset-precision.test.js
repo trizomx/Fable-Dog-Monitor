@@ -56,6 +56,52 @@ test('precise traffic rule is gated to supported Agents and persisted/reported o
   assert.equal(row.traffic_next_reset_at_ms,undefined);
   assert.equal((await edit({reset_day:1})).status,200);
   assert.equal((await load()).traffic_reset_time,null);
+  const first = Date.parse('2040-05-02T00:13:21Z');
+  const rule = `r1|once|${first/1000}|UTC|0`;
+  assert.equal((await edit({traffic_reset_recurrence:rule.replace('once','days')})).status,400);
+  assert.equal((await edit({traffic_reset_recurrence:rule})).status,200);
+  assert.equal((await edit({reset_day:7})).status,200);
+  const saved = await load();
+  assert.equal(saved.traffic_reset_recurrence,rule);
+  assert.equal(Number(saved.reset_day),0);
+  assert.equal(saved.expire_date,'2040-04-01');
+  const old = buildAgentConfig(saved,null,7,true,true);
+  const upgraded = buildAgentConfig(saved,null,7,true,true,true);
+  assert.equal(old.reset_day,0);
+  assert.equal(old.traffic_reset_recurrence,undefined);
+  assert.equal(upgraded.traffic_reset_recurrence,rule);
+  const report = async version => {
+    const r = await worker.fetch(new Request(base+'/update',{
+      method:'POST',headers:{'Content-Type':'application/json','X-Agent-Config-Schema':'7','X-Agent-Version':version},
+      body:JSON.stringify({id,secret:env.API_SECRET,metrics:{cpu:1,timestamp:Date.now() + (version === '1.1.5o' ? 5000 : 0)}})
+    }),env,ctx);
+    assert.equal(r.status,200);
+    return new URLSearchParams(await r.text());
+  };
+  assert.equal((await report('1.1.5n')).get('traffic_reset_recurrence'),null);
+  assert.equal((await report('1.1.5o')).get('traffic_reset_recurrence'),rule);
+  const exported = await worker.fetch(new Request(base+'/admin/api',{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth},body:JSON.stringify({action:'export_servers'})}),env,ctx);
+  const backup = (await exported.json()).servers.find(s=>s.id===id);
+  const copy = '20000000-0000-4000-8000-000000000002';
+  const imported = await worker.fetch(new Request(base+'/admin/api',{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth},
+    body:JSON.stringify({action:'import_servers',servers:[{...backup,id:copy}]})}),env,ctx);
+  assert.equal(imported.status,200);
+  assert.equal(await DB.prepare('SELECT traffic_reset_recurrence FROM servers WHERE id=?').bind(copy).first('traffic_reset_recurrence'),rule);
+
+  const completed = {traffic_reset_key:rule,traffic_period_started_at_ms:first,traffic_next_reset_at_ms:0};
+  await saveMetricsHistory(DB,id,1,completed,'',first+1000,'1.1.5n');
+  assert.equal((await getLatestMetrics(DB,id,saved)).traffic_reset_key,null);
+  await saveMetricsHistory(DB,id,1,completed,'',first+2000,'1.1.5o');
+  const latest = await getLatestMetrics(DB,id,saved);
+  mergeMetricsIntoServer(saved,latest);
+  assert.equal(saved.traffic_next_reset_at_ms,0);
+  assert.equal(saved.traffic_period_started_at_ms,first);
+  saved.traffic_reset_recurrence = rule.replace('|once|','|months|').replace('|0','|1');
+  mergeMetricsIntoServer(saved,latest);
+  assert.equal(saved.traffic_next_reset_at_ms,undefined);
+  assert.equal((await edit({reset_day:7,traffic_reset_recurrence:null})).status,200);
+  assert.equal(Number((await load()).reset_day),7);
+
 });
 
 test('the last live sample retains the confirmed traffic reset observation only for a capable Agent', () => {

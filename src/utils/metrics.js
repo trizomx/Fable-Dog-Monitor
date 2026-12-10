@@ -1,4 +1,4 @@
-import { normalizeTrafficResetObservation, normalizeTrafficResetSchedule, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
+import { normalizeTrafficResetObservation, normalizeTrafficResetSchedule, normalizeTrafficRecurrence, supportsTrafficRecurrence, supportsPreciseTrafficReset } from '../shared/traffic-reset-schedule.js';
 import {
   NUMERIC_METRIC_FIELDS,
   PROBE_METRIC_FIELDS
@@ -256,10 +256,11 @@ export function mergeMetricsIntoServer(server, metrics) {
   server.net_tx = metrics.net_tx || 0;
   server.net_rx_monthly = metrics.net_rx_monthly || 0;
   server.net_tx_monthly = metrics.net_tx_monthly || 0;
-  const precise = normalizeTrafficResetSchedule(server.reset_day,server.traffic_reset_time,server.traffic_reset_timezone);
+  const recurrence = normalizeTrafficRecurrence(server.traffic_reset_recurrence);
+  const precise = recurrence || normalizeTrafficResetSchedule(server.reset_day,server.traffic_reset_time,server.traffic_reset_timezone);
   delete server.traffic_period_started_at_ms;
   delete server.traffic_next_reset_at_ms;
-  if (precise && supportsPreciseTrafficReset(metrics.agent_version ?? server.agent_version)) {
+  if (precise && (recurrence ? supportsTrafficRecurrence : supportsPreciseTrafficReset)(metrics.agent_version ?? server.agent_version)) {
     const reported = normalizeTrafficResetObservation(metrics);
     if (reported && reported.key === precise.key) {
       server.traffic_period_started_at_ms = reported.start;

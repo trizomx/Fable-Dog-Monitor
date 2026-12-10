@@ -1,4 +1,4 @@
-import { normalizeTrafficResetSchedule } from '../shared/traffic-reset-schedule.js';
+import { normalizeTrafficResetSchedule, normalizeTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { optIntoRenewalScan } from '../features/renewal/store.js';
 import { makeRenewalSchedule } from '../features/renewal/schedule.js';
 import { expiryWallTime, normalizeExpiryZone, parseExpiryWallTime } from '../shared/expiry-schedule.js';
@@ -47,10 +47,10 @@ const IMPORT_SERVER_SQL = `
   )
   INSERT INTO servers (id, name, server_group, region, tags, note, price, billing_cycle, auto_renewal,
     currency, expire_date, expire_at_ms, expire_timezone, renewal_schedule,
-    traffic_limit, traffic_calc_type, "interface", reset_day, traffic_reset_time, traffic_reset_timezone, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
+    traffic_limit, traffic_calc_type, "interface", reset_day, traffic_reset_time, traffic_reset_timezone, traffic_reset_recurrence, collect_interval, report_interval, wss_report_interval, connection_mode, ping_mode,
     auto_update, custom_ct, custom_cu, custom_cm, custom_bd, node_1, node_2, node_3, node_4, rx_correction, tx_correction,
     offline_notify_disabled, is_hidden, sort_order, history_partition_id, timestamp, traffic_alert_percent)
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, pid, ?, ?
   FROM next
   WHERE pid IS NOT NULL
 `;
@@ -826,7 +826,7 @@ function validateNotificationCardTimezone(value) {
 async function handleSaveNotificationCard({ env, data }) {
   const { kind, category, channel, id, rule, ids, value, hour, timezone } = data;
   const invalid = () => { throw new Error('invalidNotificationChannel'); };
-  if (!['channel', 'delete-channel', 'category', 'resource-rule', 'delete-resource-rule', 'billing-rule'].includes(kind)) {
+  if (!['channel', 'delete-channel', 'category', 'resource-rule', 'delete-resource-rule', 'billing-rule', 'delete-alert-category'].includes(kind)) {
     return createBadRequestResponse('invalidNotificationChannel');
   }
   try {
@@ -880,6 +880,20 @@ async function handleSaveNotificationCard({ env, data }) {
           updates.expire_reminder = normalizeExpireReminder(value);
           updates.expire_notification_time = normalizeExpireNotificationTime(hour);
           updates.expire_notification_timezone = normalizeNotificationTimezone(timezone);
+        }
+      } else if (kind === 'delete-alert-category') {
+        if (!['offline', 'expiry', 'traffic', 'billing'].includes(category)) invalid();
+        delete delivery.routes[category];
+        const scopes = delivery.publicAlerts || {};
+        revoked = scopes[category];
+        delete scopes[category];
+        delivery.publicAlerts = scopes;
+        if (category === 'offline') updates.tg_notify = '0';
+        if (category === 'expiry') updates.expire_reminder = '0';
+        if (category === 'traffic') updates.traffic_alert_threshold = '0';
+        if (category === 'billing') {
+          updates.billing_notice_days = '0';
+          updates.billing_notice_overrides = {};
         }
       } else if (kind === 'resource-rule') {
         const normalized = normalizeResourceAlertRule(rule);
@@ -1407,7 +1421,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       const normalizedAgentConfig = agentConfigResult.config;
       const keepTrafficSchedule = data.traffic_reset_time === undefined && data.traffic_reset_timezone === undefined;
       const trafficSchedule = normalizeTrafficResetSchedule(reset_day,data.traffic_reset_time,data.traffic_reset_timezone);
-      if (trafficSchedule === false) return createBadRequestResponse('invalidTrafficResetSchedule');
+      const recurrence = normalizeTrafficRecurrence(data.traffic_reset_recurrence);
+      if (trafficSchedule === false || recurrence === false) return createBadRequestResponse('invalidTrafficResetSchedule');
 
       const pingNodes = normalizePingNodeFields({ custom_ct, custom_cu, custom_cm, custom_bd, node_1, node_2, node_3, node_4 });
       if (!pingNodes.valid) {
@@ -1456,9 +1471,10 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             expire_at_ms = CASE WHEN ? = 1 AND expire_date = ? THEN expire_at_ms ELSE ? END,
             expire_timezone = CASE WHEN ? = 1 AND expire_date = ? THEN expire_timezone ELSE ? END,
             renewal_schedule = ?,
-            traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = ?,
+            traffic_limit = ?, traffic_calc_type = ?, "interface" = ?, reset_day = CASE WHEN ? = 1 OR (? = 1 AND traffic_reset_recurrence IS NOT NULL) THEN 0 ELSE ? END,
             traffic_reset_time = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_time ELSE ? END,
             traffic_reset_timezone = CASE WHEN ? = 1 AND reset_day = ? THEN traffic_reset_timezone ELSE ? END,
+            traffic_reset_recurrence = CASE WHEN ? = 1 THEN traffic_reset_recurrence ELSE ? END,
             collect_interval = ?, report_interval = ?, wss_report_interval = ?, connection_mode = ?, ping_mode = ?, auto_update = ?, custom_ct = ?, custom_cu = ?, custom_cm = ?, custom_bd = ?, node_1 = ?, node_2 = ?, node_3 = ?, node_4 = ?, rx_correction = ?, tx_correction = ?, offline_notify_disabled = ?, offline_history = COALESCE(?, offline_history), is_hidden = ?, traffic_alert_percent = ?
           WHERE id = ? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ?
         `).bind(
@@ -1478,9 +1494,10 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
           traffic_limit || '',
           traffic_calc_type || 'total',
           networkInterfaces.value,
-          normalizedAgentConfig.reset_day,
+          Number(!!recurrence), Number(data.traffic_reset_recurrence === undefined), normalizedAgentConfig.reset_day,
           +keepTrafficSchedule, normalizedAgentConfig.reset_day, trafficSchedule?.clock ?? null,
           +keepTrafficSchedule, normalizedAgentConfig.reset_day, trafficSchedule?.zone ?? null,
+          Number(data.traffic_reset_recurrence === undefined), recurrence?.key ?? null,
           normalizedAgentConfig.collect_interval,
           normalizedAgentConfig.report_interval,
           normalizedAgentConfig.wss_report_interval,
@@ -1614,7 +1631,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         const schedule = billingData && makeRenewalSchedule(server.renewal_schedule,billingData,{},null,{backup:true});
         const networkInterfaces = normalizeNetworkInterfaceField(server.interface);
         const trafficSchedule = normalizeTrafficResetSchedule(server.reset_day ?? 1,server.traffic_reset_time,server.traffic_reset_timezone);
-        if (!billingData || schedule === false || trafficSchedule === false || !networkInterfaces.valid) {
+        const recurrence = normalizeTrafficRecurrence(server.traffic_reset_recurrence);
+        if (!billingData || schedule === false || trafficSchedule === false || recurrence === false || !networkInterfaces.valid) {
           skipped++;
           skippedIds.push(server.id);
           continue;
@@ -1641,9 +1659,10 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             server.traffic_limit || '',
             server.traffic_calc_type || 'total',
             networkInterfaces.value,
-            server.reset_day ?? 1,
-            trafficSchedule?.clock ?? null,
-            trafficSchedule?.zone ?? null,
+            recurrence ? 0 : server.reset_day ?? 1,
+            recurrence ? null : trafficSchedule?.clock ?? null,
+            recurrence ? null : trafficSchedule?.zone ?? null,
+            recurrence?.key ?? null,
             server.collect_interval ?? 0,
             server.report_interval ?? 60,
             normalizeWssReportInterval(server.wss_report_interval),

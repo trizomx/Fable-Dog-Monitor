@@ -36,7 +36,25 @@
             </select>
           </BatchEditField>
           <BatchEditField :enabled="enabled.expire_date" :label="trans.expirationDate" @toggle="toggleField('expire_date', $event)">
-            <input type="date" v-model="form.expire_date" class="form-input" :disabled="!enabled.expire_date" @click="openDatePicker">
+            <input type="date" v-model="form.expire_date" class="form-input" :disabled="!enabled.expire_date" @change="form.expire_disambiguation = ''" @click="openDatePicker">
+            <template v-if="enabled.expire_date && form.expire_date">
+              <label class="form-group">
+                <span class="form-label">{{ trans.expireClockTime }}</span>
+                <input type="time" step="1" v-model="form.expire_time" class="form-input" @input="form.expire_disambiguation = ''">
+              </label>
+              <div class="form-group">
+                <label class="form-label" for="batch-expiry-zone">{{ trans.expireProviderZone }}</label>
+                <NotificationTimezoneInput id="batch-expiry-zone" :model-value="form.expire_timezone" :label="trans.expireProviderZone" @update:model-value="form.expire_timezone = $event.trim(); form.expire_disambiguation = ''" />
+              </div>
+              <label v-if="ambiguousExpiry" class="form-group">
+                <span class="form-label">{{ trans.expireRepeatedTime }}</span>
+                <select v-model="form.expire_disambiguation" class="form-select">
+                  <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
+                  <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
+                  <option value="later">{{ trans.expireLaterOccurrence }}</option>
+                </select>
+              </label>
+            </template>
           </BatchEditField>
           <BatchEditField :enabled="enabled.auto_renewal" :label="trans.autoRenewal" @toggle="toggleField('auto_renewal', $event)">
             <select v-model="form.auto_renewal" class="form-select" :disabled="!enabled.auto_renewal">
@@ -59,11 +77,43 @@
               <option value="max">{{ trans.trafficCalcMax }}</option>
             </select>
           </BatchEditField>
-          <BatchEditField :enabled="enabled.reset_day" :label="trans.trafficResetDay" @toggle="toggleField('reset_day', $event)">
-            <select v-model="form.reset_day" class="form-select" :disabled="!enabled.reset_day">
-              <option :value="0">0</option>
-              <option v-for="day in 31" :key="day" :value="day">{{ day }}</option>
+          <BatchEditField :enabled="enabled.reset_day" :label="trans.trafficRecurrenceMode" @toggle="toggleField('reset_day', $event)">
+            <select v-model="form.traffic_recurrence_mode" name="batch_traffic_recurrence_mode" class="form-select" :disabled="!enabled.reset_day" @change="changeTrafficMode">
+              <option disabled value="">{{ trans.trafficRecurrenceMode }}</option>
+              <option value="never">{{ trans.trafficRecurrenceNever }}</option>
+              <option value="once">{{ trans.trafficRecurrenceOnce }}</option>
+              <option value="days">{{ trans.trafficRecurrenceDays }}</option>
+              <option value="months">{{ trans.trafficRecurrenceMonths }}</option>
             </select>
+            <template v-if="enabled.reset_day && ['once','days','months'].includes(form.traffic_recurrence_mode)">
+              <div v-if="form.traffic_recurrence_mode !== 'once'" class="form-group">
+                <label class="form-label" for="batch-traffic-interval">{{ trans.trafficRecurrenceInterval }}</label>
+                <SuggestionInput id="batch-traffic-interval" :label="trans.trafficRecurrenceInterval" type="number" min="1" step="1"
+                  :max="form.traffic_recurrence_mode === 'days' ? 36500 : 1200" :presets="form.traffic_recurrence_mode === 'days' ? [7,30,60,90,365] : [1,3,6,12,24,36]"
+                  :model-value="form.traffic_recurrence_interval" @update:model-value="form.traffic_recurrence_interval = $event === '' ? '' : Number($event)" />
+              </div>
+              <label class="form-group">
+                <span class="form-label">{{ trans.trafficRecurrenceFirst }}</span>
+                <input type="date" name="batch_traffic_date" v-model="form.traffic_recurrence_date" class="form-input" @change="form.traffic_recurrence_choice = ''" @click="openDatePicker">
+              </label>
+              <label class="form-group">
+                <span class="form-label">{{ trans.trafficResetClock }}</span>
+                <input type="time" name="batch_traffic_time" step="1" v-model="form.traffic_recurrence_clock" class="form-input" @input="form.traffic_recurrence_choice = ''">
+              </label>
+              <div class="form-group">
+                <label class="form-label" for="batch-traffic-zone">{{ trans.trafficResetTimezone }}</label>
+                <NotificationTimezoneInput id="batch-traffic-zone" :model-value="form.traffic_recurrence_zone" :label="trans.trafficResetTimezone" @update:model-value="form.traffic_recurrence_zone = $event.trim(); form.traffic_recurrence_choice = ''" />
+              </div>
+              <label v-if="ambiguousTraffic" class="form-group">
+                <span class="form-label">{{ trans.expireRepeatedTime }}</span>
+                <select v-model="form.traffic_recurrence_choice" class="form-select">
+                  <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
+                  <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
+                  <option value="later">{{ trans.expireLaterOccurrence }}</option>
+                </select>
+              </label>
+              <p class="text-muted text-sm">{{ trans.trafficRecurrenceHint }}</p>
+            </template>
           </BatchEditField>
           <BatchEditField :enabled="enabled.traffic_alert_percent" :label="`${trans.trafficAlertPercent} (%)`" @toggle="toggleField('traffic_alert_percent', $event)">
             <input type="number" v-model="form.traffic_alert_percent" class="form-input" :disabled="!enabled.traffic_alert_percent" min="0" max="100" step="1">
@@ -144,12 +194,26 @@
 
 <script setup>
 import { computed } from 'vue'
+import SuggestionInput from './SuggestionInput.vue'
+import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
+import { parseExpiryWallTime } from '../../../../shared/expiry-schedule.js'
 import BatchEditField from './BatchEditField.vue'
 import { currentLang } from '../../../utils/i18n.js'
 import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField } from '../../../utils/server.js'
 
 const form = defineModel('form', { type: Object, required: true })
 const enabled = defineModel('enabled', { type: Object, required: true })
+function isAmbiguous(date, clock, zone) {
+  const wall = `${date}T${clock}`
+  const a = parseExpiryWallTime(wall, zone, 'earlier')
+  const b = parseExpiryWallTime(wall, zone, 'later')
+  return Boolean(a && b && a.expire_at_ms !== b.expire_at_ms)
+}
+const ambiguousExpiry = computed(() => isAmbiguous(form.value.expire_date, form.value.expire_time, form.value.expire_timezone))
+const ambiguousTraffic = computed(() => isAmbiguous(form.value.traffic_recurrence_date, form.value.traffic_recurrence_clock, form.value.traffic_recurrence_zone))
+function changeTrafficMode() {
+  form.value.traffic_recurrence_interval = form.value.traffic_recurrence_mode === 'days' ? 30 : 1
+}
 
 defineProps({
   trans: { type: Object, required: true },

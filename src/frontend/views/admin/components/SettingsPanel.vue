@@ -592,6 +592,7 @@
               </div>
             </div>
             <div class="nz-notify-actions nz-notify-actions-end">
+              <button v-if="category !== 'resource'" type="button" class="btn btn-red btn-sm" :disabled="notificationSaving" @click="deleteAlertCategory(category)">{{ trans.delete }}</button>
               <button type="button" class="btn btn-primary btn-sm" :disabled="notificationSaving" @click="saveAlertCategory(category)">{{ trans.saveConfig }}</button>
             </div>
           </div>
@@ -1005,6 +1006,26 @@ function saveChannel(channel) {
   const valid = normalizeNotificationDelivery({ channels: [channel], routes: {} })?.channels[0]
   emit('save-notification-card', { kind: 'channel', channel: valid }, () => {
     if (!props.settings.notificationSavedChannelIds.includes(channel.id)) props.settings.notificationSavedChannelIds.push(channel.id)
+  })
+}
+
+function deleteAlertCategory(category) {
+  if (!['offline', 'expiry', 'traffic', 'billing'].includes(category)) return
+  const prompt = `${props.trans.confirmDelete || 'Confirm deletion'}: ${alertTypeNames.value[category]}?`
+  if (!window.confirm(prompt)) return
+  emit('save-notification-card', { kind: 'delete-alert-category', category }, () => {
+    const settings = props.settings
+    delete settings.notificationDraft.routes[category]
+    delete settings.publicAlertDraft[category]
+    if (category === 'offline') settings.tg_notify = '0'
+    if (category === 'expiry') settings.expire_reminder = '0'
+    if (category === 'traffic') settings.traffic_alert_threshold = '0'
+    if (category === 'billing') {
+      settings.billing_notice_days = '0'
+      settings.billing_notice_overrides = {}
+      showBillingDraft.value = false
+    }
+    if (selectedAlert.value === category) selectedAlert.value = ''
   })
 }
 

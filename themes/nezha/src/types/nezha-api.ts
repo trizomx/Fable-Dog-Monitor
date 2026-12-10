@@ -28,6 +28,7 @@ export interface NodeBilling {
 }
 
 export interface TrafficQuota {
+	recurrenceStatus?: "unsupported" | "missed" | "completed";
 	limit: number;
 	used?: number;
 	mode: "total" | "ul" | "dl" | "max";

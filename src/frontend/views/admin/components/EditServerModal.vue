@@ -58,36 +58,27 @@
 
         <div class="form-group flex-1">
           <label class="form-label">{{ trans.expirationDate }}</label>
-          <input type="date" name="edit_expire_date" autocomplete="off" v-model="editForm.expire_date" class="form-input" @click="openDatePicker">
+          <input type="date" name="edit_expire_date" autocomplete="off" v-model="editForm.expire_date" class="form-input" @change="markExpiryEdited" @click="openDatePicker">
         </div>
       </div>
 
-      <div class="form-row mobile-two-row">
+      <div v-if="editForm.expire_date" class="form-row mobile-two-row">
         <label class="form-group flex-1">
-          <span class="form-label">{{ trans.expirePrecision }}</span>
-          <select v-model="editForm.expire_mode" class="form-select" @change="editForm.expire_disambiguation = ''">
-            <option value="date">{{ trans.expireDateOnly }}</option>
-            <option value="precise">{{ trans.expirePreciseTime }}</option>
+          <span class="form-label">{{ trans.expireClockTime }}</span>
+          <input type="time" step="1" name="edit_expire_time" v-model="editForm.expire_time" class="form-input" @input="markExpiryEdited">
+        </label>
+        <div class="form-group flex-1">
+          <label for="fable-expiry-zone" class="form-label">{{ trans.expireProviderZone }}</label>
+          <NotificationTimezoneInput id="fable-expiry-zone" :model-value="editForm.expire_timezone" :zones="expiryZones" :label="trans.expireProviderZone" @update:model-value="changeExpiryTimezone" />
+        </div>
+        <label v-if="ambiguousExpiry" class="form-group flex-1">
+          <span class="form-label">{{ trans.expireRepeatedTime }}</span>
+          <select v-model="editForm.expire_disambiguation" class="form-select">
+            <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
+            <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
+            <option value="later">{{ trans.expireLaterOccurrence }}</option>
           </select>
         </label>
-        <template v-if="editForm.expire_mode === 'precise'">
-          <label class="form-group flex-1">
-            <span class="form-label">{{ trans.expireClockTime }}</span>
-            <input type="time" step="1" v-model="editForm.expire_time" class="form-input">
-          </label>
-          <div class="form-group flex-1">
-            <label for="fable-expiry-zone" class="form-label">{{ trans.expireProviderZone }}</label>
-            <NotificationTimezoneInput id="fable-expiry-zone" v-model.trim="editForm.expire_timezone" :zones="expiryZones" :label="trans.expireProviderZone" />
-          </div>
-          <label v-if="ambiguousExpiry" class="form-group flex-1">
-            <span class="form-label">{{ trans.expireRepeatedTime }}</span>
-            <select v-model="editForm.expire_disambiguation" class="form-select">
-              <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
-              <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
-              <option value="later">{{ trans.expireLaterOccurrence }}</option>
-            </select>
-          </label>
-        </template>
       </div>
 
       <div class="form-row mobile-two-row">
@@ -111,10 +102,6 @@
           <span class="form-label">{{ trans.renewalMonthDay }}</span>
           <input name="renewal_day" v-model.number="editForm.renewal_day" type="number" min="1" max="31" step="1" :placeholder="trans.renewalFromExpiryDay" class="form-input">
         </label>
-        <div v-if="editForm.expire_mode !== 'precise' && ['days','months'].includes(editForm.renewal_mode)" class="form-group flex-1">
-          <label for="fable-renewal-zone" class="form-label">{{ trans.expireProviderZone }}</label>
-          <NotificationTimezoneInput id="fable-renewal-zone" v-model.trim="editForm.renewal_zone" :zones="expiryZones" :label="trans.expireProviderZone" />
-        </div>
       </div>
       <p v-if="renewalPreview" class="text-muted text-sm">{{ trans.renewalPreview }}：{{ renewalPreview }}</p>
 
@@ -134,16 +121,6 @@
         </div>
         <div class="form-group flex-1">
           <label class="form-label">
-            {{ trans.trafficResetDay }}
-            <HelpTooltip :text="trans.trafficResetDayTip" />
-          </label>
-          <select ref="editResetDayRef" name="edit_reset_day" v-model="editForm.reset_day" class="form-select">
-            <option :value="0">0</option>
-            <option v-for="day in 31" :key="day" :value="day">{{ day }}</option>
-          </select>
-        </div>
-        <div class="form-group flex-1">
-          <label class="form-label">
             {{ trans.trafficAlertPercent }} (%)
             <HelpTooltip :text="trans.trafficAlertPercentTip" />
           </label>
@@ -151,26 +128,48 @@
         </div>
       </div>
 
-      <div v-if="Number(editForm.reset_day) > 0" class="form-row mobile-two-row">
+      <div class="form-row mobile-two-row">
         <label class="form-group flex-1">
-          <span class="form-label">{{ trans.trafficResetPrecision }} <HelpTooltip :text="trans.trafficResetPrecisionTip" /></span>
-          <select v-model="editForm.traffic_reset_precise" name="traffic_reset_precision" class="form-select">
-            <option :value="false">{{ trans.trafficResetLegacy }}</option>
-            <option :value="true">{{ trans.trafficResetExact }}</option>
+          <span class="form-label">{{ trans.trafficRecurrenceMode }}</span>
+          <select v-model="editForm.traffic_recurrence_mode" name="traffic_recurrence_mode" class="form-select" @change="changeTrafficRecurrenceMode">
+            <option value="never">{{ trans.trafficRecurrenceNever }}</option>
+            <option value="once">{{ trans.trafficRecurrenceOnce }}</option>
+            <option value="days">{{ trans.trafficRecurrenceDays }}</option>
+            <option value="months">{{ trans.trafficRecurrenceMonths }}</option>
           </select>
         </label>
-        <template v-if="editForm.traffic_reset_precise">
-          <label class="form-group flex-1">
-            <span class="form-label">{{ trans.trafficResetClock }}</span>
-            <input type="time" step="1" v-model="editForm.traffic_reset_time" name="traffic_reset_time" class="form-input">
-          </label>
-          <div class="form-group flex-1">
-            <label for="fable-traffic-reset-zone" class="form-label">{{ trans.trafficResetTimezone }}</label>
-            <NotificationTimezoneInput id="fable-traffic-reset-zone" v-model.trim="editForm.traffic_reset_timezone" :zones="expiryZones" :label="trans.trafficResetTimezone" />
-          </div>
-        </template>
+        <div v-if="usingTrafficRecurrence && editForm.traffic_recurrence_mode !== 'once'" class="form-group flex-1">
+          <label for="fable-traffic-recurrence-every" class="form-label">{{ trans.trafficRecurrenceInterval }}</label>
+          <SuggestionInput id="fable-traffic-recurrence-every" name="traffic_recurrence_interval" type="number" min="1" step="1"
+            :max="editForm.traffic_recurrence_mode === 'days' ? 36500 : 1200" :label="trans.trafficRecurrenceInterval"
+            :presets="editForm.traffic_recurrence_mode === 'days' ? [7,30,60,90,365] : [1,3,6,12,24,36]"
+            :model-value="editForm.traffic_recurrence_interval" @update:model-value="editForm.traffic_recurrence_interval = $event === '' ? '' : Number($event)" />
+        </div>
       </div>
-      <p v-if="Number(editForm.reset_day) > 0 && editForm.traffic_reset_precise" class="text-muted text-sm">{{ trans.trafficResetAgentHint }}</p>
+      <div v-if="usingTrafficRecurrence" class="form-row mobile-two-row">
+        <label class="form-group flex-1">
+          <span class="form-label">{{ trans.trafficRecurrenceFirst }}</span>
+          <input v-model="editForm.traffic_recurrence_date" name="traffic_recurrence_date" type="date" class="form-input" @click="openDatePicker">
+        </label>
+        <label class="form-group flex-1">
+          <span class="form-label">{{ trans.trafficResetClock }}</span>
+          <input v-model="editForm.traffic_recurrence_clock" name="traffic_recurrence_clock" type="time" step="1" class="form-input">
+        </label>
+        <div class="form-group flex-1">
+          <label for="fable-traffic-recurrence-zone" class="form-label">{{ trans.trafficResetTimezone }}</label>
+          <NotificationTimezoneInput id="fable-traffic-recurrence-zone" v-model.trim="editForm.traffic_recurrence_zone" :zones="expiryZones" :label="trans.trafficResetTimezone" :placeholder="unmodifiedTrafficRecurrence && !editForm.traffic_recurrence_zone ? trans.trafficLegacyServerTime : 'Asia/Shanghai'" />
+        </div>
+        <label v-if="ambiguousTrafficFirst" class="form-group flex-1">
+          <span class="form-label">{{ trans.expireRepeatedTime }}</span>
+          <select v-model="editForm.traffic_recurrence_choice" class="form-select">
+            <option disabled value="">{{ trans.expireChooseOccurrence }}</option>
+            <option value="earlier">{{ trans.expireEarlierOccurrence }}</option>
+            <option value="later">{{ trans.expireLaterOccurrence }}</option>
+          </select>
+        </label>
+      </div>
+      <p v-if="unmodifiedTrafficRecurrence" class="text-muted text-sm">{{ trans.trafficLegacyLocalClock.replace('{day}',editForm.traffic_recurrence_legacy.day).replace('{zone}', editForm.traffic_recurrence_legacy.zone || trans.trafficLegacyServerTime) }}</p>
+      <p v-else-if="usingTrafficRecurrence" class="text-muted text-sm">{{ trans.trafficRecurrenceHint }}</p>
 
       <div class="form-row mobile-two-row">
         <div class="form-group flex-1">
@@ -301,6 +300,26 @@ import { BILLING_CYCLES, CURRENCY_OPTIONS, getLocalizedOptionField, normalizePri
 
 const editForm = defineModel('editForm', { type: Object, required: true })
 const expiryZones = [...new Set(['UTC','Asia/Shanghai','Asia/Taipei','Asia/Tokyo','America/Los_Angeles',...(Intl.supportedValuesOf?.('timeZone') || [])])]
+const usingTrafficRecurrence = computed(() => ['once','days','months'].includes(editForm.value.traffic_recurrence_mode))
+const unmodifiedTrafficRecurrence = computed(() => {
+  const f = editForm.value, old = f.traffic_recurrence_legacy
+  const clock = f.traffic_recurrence_clock || ''
+  return old?.day > 0 && f.traffic_recurrence_mode === 'months' && Number(f.traffic_recurrence_interval) === 1 &&
+    !f.traffic_recurrence_date && (clock.length === 5 ? clock + ':00' : clock) === old.clock &&
+    (f.traffic_recurrence_zone || '') === old.zone
+})
+const ambiguousTrafficFirst = computed(() => {
+  const f = editForm.value
+  const wall = `${f.traffic_recurrence_date}T${f.traffic_recurrence_clock}`
+  const a = parseExpiryWallTime(wall,f.traffic_recurrence_zone,'earlier')
+  const b = parseExpiryWallTime(wall,f.traffic_recurrence_zone,'later')
+  return a && b && a.expire_at_ms !== b.expire_at_ms
+})
+function changeTrafficRecurrenceMode() {
+  editForm.value.traffic_recurrence_interval = editForm.value.traffic_recurrence_mode === 'days' ? 30 : 1
+  if (usingTrafficRecurrence.value && !editForm.value.traffic_recurrence_clock) editForm.value.traffic_recurrence_clock = '00:00:00'
+  if (usingTrafficRecurrence.value && !editForm.value.traffic_recurrence_zone && !editForm.value.traffic_recurrence_legacy?.day) editForm.value.traffic_recurrence_zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
 const ambiguousExpiry = computed(() => {
   const f = editForm.value
   const wall = `${f.expire_date}T${f.expire_time}`
@@ -361,6 +380,19 @@ const openDatePicker = (event) => {
   try {
     input.showPicker()
   } catch (_) {}
+}
+
+function markExpiryEdited() {
+  editForm.value.expire_mode = editForm.value.expire_date ? 'precise' : 'date'
+  editForm.value.expire_disambiguation = ''
+}
+
+function changeExpiryTimezone(value) {
+  const zone = value.trim()
+  if (zone !== editForm.value.expire_timezone) {
+    editForm.value.expire_timezone = zone
+    markExpiryEdited()
+  }
 }
 
 function changeRenewalRule(event) {

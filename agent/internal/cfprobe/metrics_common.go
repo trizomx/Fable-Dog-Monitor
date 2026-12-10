@@ -303,7 +303,7 @@ func metricsToMap(m Metrics) map[string]any {
 		"loss_node_3":    m.LossNode3,
 		"loss_node_4":    m.LossNode4,
 	}
-	if m.TrafficResetKey != "" && m.TrafficNextResetAt > 0 {
+	if m.TrafficResetKey != "" && (m.TrafficNextResetAt > 0 || strings.HasPrefix(m.TrafficResetKey, "r1|once|")) {
 		result["traffic_reset_key"] = m.TrafficResetKey
 		result["traffic_period_started_at_ms"] = m.TrafficPeriodStartedAt
 		result["traffic_next_reset_at_ms"] = m.TrafficNextResetAt

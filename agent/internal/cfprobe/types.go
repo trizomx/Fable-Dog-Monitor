@@ -46,6 +46,7 @@ type Config struct {
 	ResetDay                 int
 	TrafficResetTime         string
 	TrafficResetZone         string
+	TrafficResetRecurrence   string
 	ConnectionMode           string
 	PingMode                 string
 	// PingSource 是探测使用的源 IP，本地安装参数 -ping_source 独占：

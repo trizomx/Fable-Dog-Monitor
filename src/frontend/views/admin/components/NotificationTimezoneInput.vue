@@ -1,5 +1,5 @@
 <template>
-  <SuggestionInput v-bind="$attrs" v-model="value" :presets="props.zones ?? common" placeholder="Asia/Shanghai" maxlength="64" />
+  <SuggestionInput v-bind="$attrs" v-model="value" :presets="props.zones ?? common" :placeholder="$attrs.placeholder || 'Asia/Shanghai'" maxlength="64" />
 </template>
 
 <script setup>

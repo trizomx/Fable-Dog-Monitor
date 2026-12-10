@@ -1,4 +1,4 @@
-import { normalizeTrafficResetSchedule } from '../shared/traffic-reset-schedule.js';
+import { normalizeTrafficResetSchedule, normalizeTrafficRecurrence } from '../shared/traffic-reset-schedule.js';
 import { isFableAgentReleaseVersion } from '../shared/fableAgentRelease.js';
 import { md5Hash } from './common.js';
 import { isWssReportConfigured, sanitizeUserAgent } from './settings.js';
@@ -273,7 +273,7 @@ export function supportsOfflineHistory(version) {
   return isFableAgentReleaseVersion(version) || /(?:\+|\.)fablehistory1(?:$|\.)/.test(String(version || ''));
 }
 
-export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false) {
+export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false) {
   const version = normalizeSchemaVersion(schemaVersion);
   const collectInterval = storedInteger(server?.collect_interval, ALLOWED_COLLECT_INTERVALS, 0);
   let reportInterval = storedInteger(server?.report_interval, ALLOWED_REPORT_INTERVALS, 60);
@@ -307,10 +307,11 @@ export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_
   const node4 = resolveNode('node_4');
   const networkInterface = sanitizeNetworkInterfaces(server?.interface || '');
 
+  const recurrence = normalizeTrafficRecurrence(server?.traffic_reset_recurrence);
   const config = {
     collect_interval: collectInterval,
     report_interval: reportInterval,
-    reset_day: resetDay,
+    reset_day: recurrence ? 0 : resetDay,
     custom_ct: customCt,
     custom_cu: customCu,
     custom_cm: customCm,
@@ -346,7 +347,9 @@ export function buildAgentConfig(server, settings = null, schemaVersion = AGENT_
     config.ping_mode = normalizePingMode(server?.ping_mode) || PING_MODE_TCP;
   }
 
-  if (trafficResetCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
+  if (recurrence && trafficRecurrenceCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
+    config.traffic_reset_recurrence = recurrence.key;
+  } else if (!recurrence && trafficResetCapable && version === AGENT_CONFIG_SCHEMA_VERSION) {
     const precise = normalizeTrafficResetSchedule(resetDay,server?.traffic_reset_time,server?.traffic_reset_timezone);
     if (precise) {
       config.traffic_reset_time = precise.clock;
@@ -386,6 +389,7 @@ export function serializeAgentConfig(config) {
   if (Object.prototype.hasOwnProperty.call(config, 'ping_mode')) {
     serialized += `&ping_mode=${config.ping_mode}`;
   }
+  if (Object.hasOwn(config, 'traffic_reset_recurrence')) serialized += `&traffic_reset_recurrence=${encodeURIComponent(config.traffic_reset_recurrence)}`;
   if (Object.hasOwn(config, 'traffic_reset_time')) {
     serialized += `&traffic_reset_time=${encodeURIComponent(config.traffic_reset_time)}&traffic_reset_timezone=${encodeURIComponent(config.traffic_reset_timezone)}`;
   }
@@ -402,8 +406,8 @@ export function serializeCorrection(correction) {
     `&tx_correction=${correction.tx_correction}`;
 }
 
-export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false) {
-  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable, trafficResetCapable);
+export async function describeAgentConfig(server, settings = null, schemaVersion = AGENT_CONFIG_SCHEMA_VERSION, offlineCapable = false, trafficResetCapable = false, trafficRecurrenceCapable = false) {
+  const config = buildAgentConfig(server, settings, schemaVersion, offlineCapable, trafficResetCapable, trafficRecurrenceCapable);
   const serialized = serializeAgentConfig(config);
   const md5 = await md5Hash(serialized);
 

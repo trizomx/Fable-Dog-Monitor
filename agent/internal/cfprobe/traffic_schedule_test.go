@@ -1,6 +1,7 @@
 package cfprobe
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -56,4 +57,66 @@ func TestPreciseTrafficPreservesLegacyTotalsThenResetsOnce(t *testing.T) {
 	check(reset.Add(time.Second), 130, 260, 10, 20)
 	check(pre, 999, 999, 10, 20)
 	check(reset.Add(2*time.Second), 140, 280, 20, 40)
+}
+
+func TestRecurringTrafficCalendarAndFixedDays(t *testing.T) {
+	first := time.Date(2027, 1, 31, 12, 34, 56, 0, time.UTC)
+	for _, tc := range []struct {
+		mode     string
+		interval int
+		now      time.Time
+		want     time.Time
+	}{
+		{"months", 1, time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 28, 12, 34, 56, 0, time.UTC)},
+		{"months", 1, time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 3, 31, 12, 34, 56, 0, time.UTC)},
+		{"days", 30, time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 3, 2, 12, 34, 56, 0, time.UTC)},
+		{"months", 3, time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 4, 30, 12, 34, 56, 0, time.UTC)},
+	} {
+		r, err := parseConfiguredTrafficSchedule(0, "", "", fmt.Sprintf("r1|%s|%d|UTC|%d", tc.mode, first.Unix(), tc.interval))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, n := r.bounds(tc.now)
+		if !n.Equal(tc.want) {
+			t.Fatalf("%s next %v, want %v", tc.mode, n, tc.want)
+		}
+	}
+}
+
+func TestOnceTrafficPersistsCompletionAndNeverCatchesUpUnarmed(t *testing.T) {
+	first := time.Date(2027, 2, 2, 12, 0, 0, 0, time.UTC)
+	r, err := parseConfiguredTrafficSchedule(0, "", "", fmt.Sprintf("r1|once|%d|UTC|0", first.Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arm := range []bool{false, true} {
+		p := filepath.Join(t.TempDir(), "traffic.dat")
+		if err := writeTrafficState(p, trafficState{Interface: "eth0", RXPrev: 100, RXPeriod: 1000, LastCheck: first.Unix() - 20}); err != nil {
+			t.Fatal(err)
+		}
+		if arm {
+			state, e := calcPreciseTraffic(p, NetBytes{RX: 110}, r, "eth0", first.Add(-time.Second))
+			if e != nil || state.NextReset != first.Unix() || state.RXPeriod != 1010 {
+				t.Fatalf("arm %+v %v", state, e)
+			}
+		}
+		state, e := calcPreciseTraffic(p, NetBytes{RX: 200}, r, "eth0", first.Add(time.Second))
+		if e != nil || state.NextReset != 0 {
+			t.Fatalf("done %+v %v", state, e)
+		}
+		start := int64(0)
+		total := uint64(1100)
+		if arm {
+			start = first.Unix()
+			total = 0
+		}
+		if state.PeriodStart != start || state.RXPeriod != total {
+			t.Fatalf("arm=%v done=%+v", arm, state)
+		}
+		// Simulate restart by reading the persisted state again with a new sample.
+		state, e = calcPreciseTraffic(p, NetBytes{RX: 210}, r, "eth0", first.Add(2*time.Second))
+		if e != nil || state.NextReset != 0 || state.PeriodStart != start || state.RXPeriod != total+10 {
+			t.Fatalf("reopen %+v %v", state, e)
+		}
+	}
 }

@@ -65,6 +65,9 @@
 		"totalDownload": "總下載"
 	},
 	"trafficQuota": {
+		"unsupported": "Agent 需更新，尚未執行重置規則",
+		"missed": "已錯過首次重置，不再重置",
+		"completed": "已完成一次性重置，不再重置",
 		"preciseResetAt": "下次重置：{{time}}",
 		"preciseResetPending": "等待 Agent 確認重置時間",
 		"label": "流量配額",

@@ -624,7 +624,7 @@ import { applyMikusThemeOptions } from '../../utils/themeOptions.js'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY, STORAGE } from '../../utils/constants.js'
 import { usePasswordVisibility } from '../../composables/usePasswordVisibility'
 import { useTurnstile } from './composables/useTurnstile'
-import { normalizeTrafficResetSchedule } from '../../../shared/traffic-reset-schedule.js'
+import { normalizeTrafficRecurrence } from '../../../shared/traffic-reset-schedule.js'
 import { expiryWallTime, expiryWallDisambiguation, parseExpiryWallTime } from '../../../shared/expiry-schedule.js'
 import { parseRenewalSchedule } from '../../../features/renewal/schedule.js'
 import { detectBillingCycle, detectCurrencySymbol, normalizeBillingCycle, normalizeCurrency, normalizePrice } from '../../utils/server.js'
@@ -1135,7 +1135,7 @@ const editForm = ref({
   currency: '¥',
   expire_date: '',
   expire_mode: 'date',
-  expire_time: '',
+  expire_time: '00:00:00',
   expire_timezone: 'UTC',
   expire_disambiguation: '',
   traffic_limit: '',
@@ -2081,6 +2081,10 @@ const normalizeTrafficAlertPercentField = (value) => {
   return Math.max(0, Math.min(100, n))
 }
 
+function currentExpiryZone() {
+  return normalizeNotificationTimezoneSetting(settings.value.expire_notification_timezone || settings.value.notification_timezone)
+}
+
 function renewalFormFields(server) {
   const r = parseRenewalSchedule(server.renewal_schedule)
   return {
@@ -2091,7 +2095,23 @@ function renewalFormFields(server) {
   }
 }
 
+function trafficRecurrenceFormFields(server) {
+  const r = normalizeTrafficRecurrence(server.traffic_reset_recurrence)
+  const wall = r ? expiryWallTime(r.first * 1000,r.zone) : ''
+  const legacyDay = Number(server.reset_day ?? 1)
+  const legacyClock = server.traffic_reset_time || '00:00:00'
+  const legacyZone = server.traffic_reset_timezone || ''
+  return {
+    traffic_recurrence_mode:r?.mode || (legacyDay ? 'months' : 'never'), traffic_recurrence_interval:r?.every || 1,
+    traffic_recurrence_date:wall.slice(0,10), traffic_recurrence_clock:r ? wall.slice(11) : legacyClock,
+    traffic_recurrence_zone:r?.zone || legacyZone,
+    traffic_recurrence_choice:r ? expiryWallDisambiguation(r.first * 1000,r.zone) : '',
+    traffic_recurrence_legacy:r ? null : { day:legacyDay, clock:legacyClock, zone:legacyZone }
+  }
+}
+
 const createEditFormFromServer = (server) => ({
+    ...trafficRecurrenceFormFields(server),
     ...renewalFormFields(server),
     id: server.id,
     name: server.name || '',
@@ -2105,8 +2125,8 @@ const createEditFormFromServer = (server) => ({
     currency: normalizeCurrency(server.currency || detectCurrencySymbol(server.price) || '¥'),
     expire_date: server.expire_date || '',
     expire_mode: expiryWallTime(server.expire_at_ms, server.expire_timezone) ? 'precise' : 'date',
-    expire_time: expiryWallTime(server.expire_at_ms, server.expire_timezone).slice(11),
-    expire_timezone: server.expire_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    expire_time: expiryWallTime(server.expire_at_ms, server.expire_timezone).slice(11) || '00:00:00',
+    expire_timezone: server.expire_timezone || parseRenewalSchedule(server.renewal_schedule)?.zone || currentExpiryZone(),
     expire_disambiguation: expiryWallDisambiguation(server.expire_at_ms, server.expire_timezone),
     traffic_limit: server.traffic_limit || '',
     traffic_calc_type: server.traffic_calc_type || 'total',
@@ -2169,8 +2189,8 @@ const cancelAutoUpdateWarning = () => {
   showAutoUpdateWarning.value = false
 }
 
-const buildExpiryPayload = (form, dateOnly = false) => {
-  if (!dateOnly && form.expire_mode === 'precise') {
+const buildExpiryPayload = (form) => {
+  if (form.expire_date && form.expire_mode === 'precise') {
     const expire_at_local = `${form.expire_date}T${form.expire_time}`
     if (!parseExpiryWallTime(expire_at_local, form.expire_timezone, form.expire_disambiguation)) return null
     return {expire_mode:'precise', expire_date:form.expire_date, expire_at_local, expire_timezone:form.expire_timezone, expire_disambiguation:form.expire_disambiguation}
@@ -2179,13 +2199,23 @@ const buildExpiryPayload = (form, dateOnly = false) => {
 }
 
 const buildTrafficResetPayload = (form) => {
-  if (!form.traffic_reset_precise || Number(form.reset_day) === 0)
-    return {traffic_reset_time:null,traffic_reset_timezone:null}
-  const rule = normalizeTrafficResetSchedule(form.reset_day,form.traffic_reset_time,form.traffic_reset_timezone)
-  return rule ? {traffic_reset_time:rule.clock,traffic_reset_timezone:rule.zone} : null
+  const mode = form.traffic_recurrence_mode || (Number(form.reset_day) ? 'months' : 'never')
+  if (mode === 'never') return {reset_day:0,traffic_reset_recurrence:null,traffic_reset_time:null,traffic_reset_timezone:null}
+  const legacy = form.traffic_recurrence_legacy
+  const clock = String(form.traffic_recurrence_clock || '')
+  const normalizedClock = clock.length === 5 ? clock + ':00' : clock
+  if (legacy && legacy.day > 0 && mode === 'months' && Number(form.traffic_recurrence_interval) === 1 &&
+      !form.traffic_recurrence_date && normalizedClock === legacy.clock &&
+      (form.traffic_recurrence_zone || '') === legacy.zone) {
+    return {reset_day:legacy.day}
+  }
+  const at = parseExpiryWallTime(`${form.traffic_recurrence_date}T${clock}`,form.traffic_recurrence_zone,form.traffic_recurrence_choice)
+  if (!at) return null
+  const rule = normalizeTrafficRecurrence(`r1|${mode}|${at.expire_at_ms/1000}|${at.expire_timezone}|${mode === 'once' ? 0 : form.traffic_recurrence_interval}`)
+  return rule ? {reset_day:0,traffic_reset_recurrence:rule.key,traffic_reset_time:null,traffic_reset_timezone:null} : null
 }
 
-const buildEditPayloadFromForm = (form, canonicalDateOnly = false) => {
+const buildEditPayloadFromForm = (form) => {
   const pingNodeValidation = getPingNodeValidation(form)
   if (!pingNodeValidation.valid) {
     return { error: buildPingNodeError(pingNodeValidation.field) }
@@ -2197,7 +2227,7 @@ const buildEditPayloadFromForm = (form, canonicalDateOnly = false) => {
   const normalizedAutoRenewal = form.auto_renewal ? '1' : '0'
   const normalizedPrice = normalizePrice(form.price)
   const normalizedCurrency = normalizeCurrency(form.currency || detectCurrencySymbol(form.price) || '¥')
-  const expiryPayload = buildExpiryPayload(form, canonicalDateOnly)
+  const expiryPayload = buildExpiryPayload(form)
   if (!expiryPayload) return { error: trans.value.invalidPreciseExpiry }
 
   return {
@@ -2413,6 +2443,17 @@ const openBatchEditModal = () => {
   batchEditForm.value = Object.fromEntries(
     Object.keys(defaults).map(field => [field, getCommonBatchValue(forms, field, defaults[field])])
   )
+  Object.assign(batchEditForm.value, {
+    expire_time: getCommonBatchValue(forms, 'expire_time', '00:00:00'),
+    expire_timezone: getCommonBatchValue(forms, 'expire_timezone', currentExpiryZone()),
+    expire_disambiguation: getCommonBatchValue(forms, 'expire_disambiguation', ''),
+    traffic_recurrence_mode: getCommonBatchValue(forms, 'traffic_recurrence_mode', ''),
+    traffic_recurrence_interval: getCommonBatchValue(forms, 'traffic_recurrence_interval', 1),
+    traffic_recurrence_date: getCommonBatchValue(forms, 'traffic_recurrence_date', ''),
+    traffic_recurrence_clock: getCommonBatchValue(forms, 'traffic_recurrence_clock', '00:00:00'),
+    traffic_recurrence_zone: getCommonBatchValue(forms, 'traffic_recurrence_zone', '') || currentExpiryZone(),
+    traffic_recurrence_choice: getCommonBatchValue(forms, 'traffic_recurrence_choice', '')
+  })
   batchEditEnabled.value = Object.fromEntries(Object.keys(defaults).map(field => [field, false]))
   showBatchEditModal.value = true
 }
@@ -2437,6 +2478,11 @@ const saveBatchEdit = async () => {
     return
   }
 
+  if (batchEditEnabled.value.reset_day && !batchEditForm.value.traffic_recurrence_mode) {
+    notifyWarning(trans.value.invalidTrafficResetSchedule)
+    return
+  }
+
   if (batchEditEnabled.value.auto_update && batchEditForm.value.auto_update) {
     const ok = confirm(trans.value.autoUpdateRiskDesc || trans.value.autoUpdateRiskTitle || 'Enable auto-update?')
     if (!ok) return
@@ -2451,7 +2497,19 @@ const saveBatchEdit = async () => {
       for (const field of enabledFields) {
         form[field] = batchEditForm.value[field]
       }
-      const built = buildEditPayloadFromForm(form, enabledFields.includes('expire_date'))
+      if (enabledFields.includes('expire_date')) {
+        form.expire_mode = form.expire_date ? 'precise' : 'date'
+        form.expire_time = batchEditForm.value.expire_time
+        form.expire_timezone = batchEditForm.value.expire_timezone
+        form.expire_disambiguation = batchEditForm.value.expire_disambiguation
+      }
+      if (enabledFields.includes('reset_day')) {
+        for (const key of ['mode','interval','date','clock','zone','choice']) {
+          form['traffic_recurrence_' + key] = batchEditForm.value['traffic_recurrence_' + key]
+        }
+        form.traffic_recurrence_legacy = null
+      }
+      const built = buildEditPayloadFromForm(form)
       if (built.error) {
         notifyWarning(built.error)
         return
@@ -2625,7 +2683,7 @@ const saveNotificationCard = async (payload, onSaved) => {
     notifyWarning(trans.value.invalidNotificationTimezone)
     return
   }
-  if (((payload.category === 'expiry' || payload.kind === 'billing-rule') && normalizeExpireReminderSetting(payload.value) !== String(payload.value))
+  if ((((payload.kind === 'category' && payload.category === 'expiry') || payload.kind === 'billing-rule') && normalizeExpireReminderSetting(payload.value) !== String(payload.value))
       || (payload.kind === 'billing-rule' && Object.values(payload.overrides || {}).some(days =>
         !Number.isInteger(days) || normalizeExpireReminderSetting(days) !== String(days)))) {
     notifyWarning(trans.value.invalidExpireReminder)

@@ -10,6 +10,7 @@ import tls from 'node:tls';
 import { Duplex } from 'node:stream';
 import { Miniflare } from 'miniflare';
 import worker from '../src/index.js';
+import { ensureEventLog } from '../src/features/publicNotices/events.js';
 import { generateToken } from '../src/middleware/auth.js';
 import { clearSiteSettingsCache, loadSiteSettings, IMPORTABLE_SITE_FIELDS } from '../src/utils/settings.js';
 import { normalizeNotificationDelivery, notificationDeliveryDraft } from '../src/shared/notification-channels.js';
@@ -252,4 +253,49 @@ test('two SMTP channels receive one alert each over TLS; the admin test targets 
   assert.deepEqual(received[2]?.recipients, ['<beta@example.invalid>']);
   assert.match(received[2].data, /BETA /);
   assert.equal(received.length, 3);
+});
+
+
+test('deleting a built-in alert disables only its trigger and keeps sent history and channels', async t => {
+  const f = await adminFixture(t);
+  const deleteAlert = (category, authenticate = true) => f.admin({
+    action: 'save_notification_card', kind: 'delete-alert-category', category
+  }, authenticate);
+  const normalized = normalizeNotificationDelivery(config);
+  const settings = {
+    notification_delivery: { ...normalized, channels:normalized.channels.map(channel=>({...channel,
+      notification_timezone:"Asia/Tokyo", notification_language:"en", notification_template:"custom {{message}}"})), publicAlerts: {
+      offline: 'a'.repeat(32), expiry: 'b'.repeat(32), traffic: 'c'.repeat(32)
+    }},
+    tg_notify:'5', expire_reminder:'7', traffic_alert_threshold:'80',
+    billing_notice_days:'7', billing_notice_overrides:{ node1:3 }
+  };
+  const raw = await f.DB.prepare("SELECT value FROM settings WHERE key='site_options'").first();
+  await f.DB.prepare("UPDATE settings SET value=? WHERE key='site_options'")
+    .bind(JSON.stringify({...JSON.parse(raw.value), ...settings})).run();
+  clearSiteSettingsCache();
+  const before = await loadSiteSettings(f.DB);
+  await ensureEventLog(f.DB);
+  await f.DB.prepare(`INSERT INTO fable_notice_events
+    (id,server_id,kind,phase,occurred_at) VALUES ('sample','node1','billing','notice',123)`).run();
+  assert.equal((await deleteAlert('billing', false)).status, 401);
+  assert.equal((await deleteAlert('resource')).status, 400);
+  for (const category of ['billing','expiry','offline','traffic','traffic']) {
+    const response = await deleteAlert(category);
+    assert.equal(response.status,200,await response.clone().text());
+    const site = await loadSiteSettings(f.DB);
+    assert.deepEqual(site.notification_delivery.channels,before.notification_delivery.channels);
+    assert.equal(Object.hasOwn(site.notification_delivery.routes,category),false);
+    assert.equal(Object.hasOwn(site.notification_delivery.publicAlerts || {},category),false);
+    assert.deepEqual(site.notification_delivery.routes.resource,['one']);
+    if (category==='billing') {
+      assert.equal(Number(site.billing_notice_days),0);
+      assert.deepEqual(site.billing_notice_overrides,{});
+      assert.equal(site.expire_reminder,'7');
+      assert.deepEqual(site.notification_delivery.routes.expiry,['two']);
+    }
+  }
+  const site = await loadSiteSettings(f.DB);
+  assert.deepEqual([site.tg_notify,site.expire_reminder,site.traffic_alert_threshold].map(Number),[0,0,0]);
+  assert.equal((await f.DB.prepare("SELECT count(*) AS count FROM fable_notice_events WHERE id='sample'").first()).count,1);
 });
