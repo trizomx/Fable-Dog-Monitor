@@ -2,8 +2,11 @@
 	"publicNotice": {
 		"title": "Pemberitahuan",
 		"unread": "Ada pemberitahuan belum dibaca",
-		"empty": "Tidak ada masa aktif yang akan berakhir.",
-		"expiry": "Berakhir pada {{date}}"
+		"empty": "Belum ada pemberitahuan.",
+		"expiry": "Berakhir pada {{date}}",
+		"offline": "Node luring",
+		"traffic": "Ambang lalu lintas tercapai",
+		"resource": "Peringatan sumber daya"
 	},
 	"nezha": "Pemantauan Nezha",
 	"overview": "Ikhtisar",

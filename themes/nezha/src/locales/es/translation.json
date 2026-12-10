@@ -2,8 +2,11 @@
 	"publicNotice": {
 		"title": "Notificaciones",
 		"unread": "Hay notificaciones sin leer",
-		"empty": "No hay vencimientos próximos.",
-		"expiry": "Vence el {{date}}"
+		"empty": "No hay avisos.",
+		"expiry": "Vence el {{date}}",
+		"offline": "Nodo sin conexión",
+		"traffic": "Umbral de tráfico alcanzado",
+		"resource": "Alerta de recursos"
 	},
 	"serviceTracker": {
 		"delay": "Latencia",

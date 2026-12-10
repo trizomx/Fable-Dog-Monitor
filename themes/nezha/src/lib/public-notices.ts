@@ -1,7 +1,22 @@
 export type ExpiryNotice = { id: string; name: string; expires_on: string; read?: boolean };
 
+const metrics = ["cpu", "ram", "disk", "tcpConn", "udpConn", "netIn", "netOut"];
+export type AlertNotice = { id: string; name: string; kind: "offline" | "resource" | "traffic"; started_at: number; metric?: string; read?: boolean };
+export type PublicNotice = ExpiryNotice | AlertNotice;
+
+function isAlertNotice(value: unknown): value is AlertNotice {
+	if (!value || typeof value !== "object") return false;
+	const n = value as Partial<AlertNotice>;
+	return typeof n.id === "string" && /^alert:[a-f0-9]{32}$/.test(n.id) &&
+		typeof n.name === "string" && !!n.name.trim() && typeof n.started_at === "number" &&
+		Number.isSafeInteger(n.started_at) && n.started_at > 0 && n.started_at <= 8.64e15 &&
+		(n.kind === "offline" || n.kind === "traffic" || n.kind === "resource") &&
+		(n.metric === undefined || (n.kind === "resource" && metrics.includes(n.metric))) &&
+		(n.read === undefined || typeof n.read === "boolean");
+}
+
 // Only the Fable v1 capability enables the bell. Old, partial or unknown payloads stay hidden.
-export function readPublicNotices(value: unknown): ExpiryNotice[] | null {
+export function readPublicNotices(value: unknown): PublicNotice[] | null {
 	if (!value || typeof value !== "object" || !("version" in value) || value.version !== 1 ||
 		!("items" in value) || !Array.isArray(value.items) || value.items.length > 100) return null;
 	const valid = value.items.every((n: unknown): n is ExpiryNotice =>
@@ -10,10 +25,13 @@ export function readPublicNotices(value: unknown): ExpiryNotice[] | null {
 		"expires_on" in n && typeof n.expires_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(n.expires_on) &&
 		(!("read" in n) || typeof n.read === "boolean")
 	);
-	return valid ? value.items : null;
+	if (!valid) return null;
+	if (!("alerts" in value)) return value.items;
+	if (!Array.isArray(value.alerts) || value.alerts.length > 100 || !value.alerts.every(isAlertNotice)) return null;
+	return [...value.alerts, ...value.items];
 }
 
-export function noticeIsUnread(item: ExpiryNotice, signedIn: boolean, seen: readonly string[]): boolean {
+export function noticeIsUnread(item: PublicNotice, signedIn: boolean, seen: readonly string[]): boolean {
 	return signedIn ? item.read !== true : !seen.includes(item.id);
 }
 

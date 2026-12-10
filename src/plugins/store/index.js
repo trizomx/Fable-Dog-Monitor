@@ -2,6 +2,8 @@ import { historyCapabilities } from '../advancedHistory/index.js';
 import { AppError, createBadRequestResponse, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
 import { getHistoryInstallation, reinstallHistory, uninstallHistory } from '../advancedHistory/lifecycle.js';
 import { HISTORY_PACKAGE } from '../advancedHistory/package.js';
+import { KOMARI_COMPAT_PACKAGE } from '../komariCompat/package.js';
+import { getKomariCompat, komariCompatEntry, installKomariCompat, removeKomariCompat } from '../komariCompat/lifecycle.js';
 import { ANNOUNCEMENT_TYPE, isStorePluginId, MAX_IMPORTED_PLUGINS, parsePluginManifest } from './manifest.js';
 
 const STORE_KEY_PREFIX = 'plugin:manifest:';
@@ -35,10 +37,12 @@ function historyEntry(enabled) {
 }
 
 export async function handleGetPlugins({ env }) {
-  const { installed, enabled } = await getHistoryInstallation(env.DB);
+  const [{ installed, enabled }, komari, imported] = await Promise.all([
+    getHistoryInstallation(env.DB), getKomariCompat(env.DB), listImportedPlugins(env.DB)
+  ]);
   return createSuccessResponse({
     advanced_history: historyCapabilities(enabled), // Preserves the first admin panel's capability contract.
-    plugins: [...(installed ? [historyEntry(enabled)] : []), ...await listImportedPlugins(env.DB)]
+    plugins: [...(installed ? [historyEntry(enabled)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...imported]
   }, NO_STORE);
 }
 
@@ -48,6 +52,11 @@ export async function handleInstallPlugin({ env, data }) {
   if (manifest.id === HISTORY_PACKAGE.id) {
     if (!await reinstallHistory(env.DB)) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
     return createSuccessResponse({ plugin: historyEntry(false) }, NO_STORE);
+  }
+  if (manifest.id === KOMARI_COMPAT_PACKAGE.id) {
+    const plugin = await installKomariCompat(env.DB);
+    if (!plugin) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
+    return createSuccessResponse({ plugin }, NO_STORE);
   }
   const key = STORE_KEY_PREFIX + manifest.id;
   const result = await env.DB.prepare(
@@ -75,6 +84,10 @@ export async function handleRemovePlugin({ env, data }) {
   if (data.id === HISTORY_PACKAGE.id) {
     if (!await uninstallHistory(env.DB)) return createNotFoundResponse('pluginNotInstalled');
     return createSuccessResponse({ id: HISTORY_PACKAGE.id }, NO_STORE);
+  }
+  if (data.id === KOMARI_COMPAT_PACKAGE.id) {
+    if (!await removeKomariCompat(env.DB)) return createNotFoundResponse('pluginNotInstalled');
+    return createSuccessResponse({ id: KOMARI_COMPAT_PACKAGE.id }, NO_STORE);
   }
   if (!isStorePluginId(data.id)) return createBadRequestResponse('pluginInvalidState');
   const result = await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(STORE_KEY_PREFIX + data.id).run();

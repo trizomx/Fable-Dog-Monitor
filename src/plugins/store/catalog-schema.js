@@ -1,4 +1,5 @@
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_URL } from '../advancedHistory/package.js';
+import { KOMARI_COMPAT_PACKAGE } from '../komariCompat/package.js';
 import { isStorePluginId, parsePluginManifest } from './manifest.js';
 
 export const MAX_CATALOG_BYTES = 32 * 1024;
@@ -43,7 +44,7 @@ export function parsePluginCatalog(raw) {
     const catalog = JSON.parse(raw);
     if (catalog?.catalog_version === 1) {
       if (!exactKeys(catalog, ['catalog_version','packages'])) return null;
-    } else if (catalog?.catalog_version === 2) {
+    } else if (catalog?.catalog_version === 2 || catalog?.catalog_version === 3) {
       if (!exactKeys(catalog, ['catalog_version','packages','previews'])) return null;
     } else return null;
     if (!Array.isArray(catalog.packages) || catalog.packages.length > MAX_CATALOG_PACKAGES) return null;
@@ -51,11 +52,11 @@ export function parsePluginCatalog(raw) {
     const packages = [];
     for (const entry of catalog.packages) {
       const manifest = parsePluginManifest(JSON.stringify(entry));
-      if (!manifest || ids.has(manifest.id)) return null;
+      if (!manifest || ids.has(manifest.id) || (manifest.id === KOMARI_COMPAT_PACKAGE.id && catalog.catalog_version !== 3)) return null;
       ids.add(manifest.id);
       packages.push(manifest);
     }
-    const previews = readPreviews(catalog.catalog_version === 2 ? catalog.previews : [], ids);
+    const previews = readPreviews(catalog.catalog_version === 1 ? [] : catalog.previews, ids);
     return previews ? { packages, previews } : null;
   } catch {
     return null;

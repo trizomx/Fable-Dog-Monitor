@@ -3,14 +3,14 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { monitorOrigin } from "@/lib/monitor-api";
-import { noticeIsUnread, parseSeen, readPublicNotices, type ExpiryNotice } from "@/lib/public-notices";
+import { noticeIsUnread, parseSeen, readPublicNotices, type PublicNotice } from "@/lib/public-notices";
 import { safeLocalStorage } from "@/lib/storage";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 const seenKey = "fable:public-notices:seen:v1:" + monitorOrigin;
 
-function BellPopover({ items, signedIn }: { items: ExpiryNotice[]; signedIn: boolean }) {
+function BellPopover({ items, signedIn }: { items: PublicNotice[]; signedIn: boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [seen, setSeen] = useState(() => signedIn ? [] : parseSeen(safeLocalStorage.getItem(seenKey)));
@@ -52,7 +52,9 @@ function BellPopover({ items, signedIn }: { items: ExpiryNotice[]; signedIn: boo
 								)}
 								{item.name}
 							</span>
-							<span className="text-xs text-muted-foreground">{t("publicNotice.expiry", { date: item.expires_on })}</span>
+							<span className="text-xs text-muted-foreground">{"kind" in item
+								? <>{t(`publicNotice.${item.kind}`)}{item.metric ? ` (${item.metric.toUpperCase()})` : ""} · <time dateTime={new Date(item.started_at).toISOString()}>{new Date(item.started_at).toLocaleString()}</time></>
+								: t("publicNotice.expiry", { date: item.expires_on })}</span>
 						</li>)}
 					</ul>
 				)}

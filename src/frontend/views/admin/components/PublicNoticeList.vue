@@ -7,13 +7,17 @@
     <p v-if="error" class="text-red" role="alert">{{ error }}</p>
     <div v-if="!loaded && busy" class="notice-placeholder"><MonitorSpinner :label="trans.publicNoticeItems" /></div>
     <template v-if="loaded">
-      <p v-if="!enabled || !expiryVisible" class="notice-note">{{ trans.publicNoticeInactive }}</p>
+      <p v-if="!enabled" class="notice-note">{{ trans.publicNoticeInactive }}</p>
       <p v-if="!items.length" class="nz-notify-empty">{{ trans.publicNoticeNoItems }}</p>
       <ul v-else class="notice-list">
         <li v-for="item in items" :key="item.id" class="nz-notify-card notice-row">
           <div class="notice-info">
             <strong>{{ item.name }}</strong>
-            <p class="notice-detail"><time :datetime="item.expires_on">{{ item.expires_on }}</time>
+            <p class="notice-detail"><template v-if="item.kind">
+                <span>{{ item.rule_name || trans[{ offline: 'offlineAlert', traffic: 'trafficAlertThreshold', resource: 'resourceAlert' }[item.kind]] }}</span>
+                <time :datetime="new Date(item.started_at).toISOString()">{{ new Date(item.started_at).toLocaleString() }}</time>
+              </template>
+              <time v-else :datetime="item.expires_on">{{ item.expires_on }}</time>
               <span class="nz-notify-badge"><i v-if="!item.read" class="notice-dot" aria-hidden="true"></i>{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
               <span class="nz-notify-badge">{{ item.hidden ? trans.publicNoticeHidden : trans.publicNoticeShown }}</span>
             </p>
@@ -24,6 +28,11 @@
           </div>
         </li>
       </ul>
+      <div v-if="page > 0 || hasMore" class="notice-pagination">
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="page === 0 || busy || optionsSaving" @click="goToPage(page - 1)">{{ trans.publicNoticePrev }}</button>
+        <span>{{ page + 1 }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="!hasMore || busy || optionsSaving" @click="goToPage(page + 1)">{{ trans.publicNoticeNext }}</button>
+      </div>
     </template>
   </section>
 </template>
@@ -40,9 +49,10 @@ const props = defineProps({
 })
 
 const items = ref([])
+const page = ref(0)
+const hasMore = ref(false)
 const loaded = ref(false)
 const enabled = ref(false)
-const expiryVisible = ref(false)
 const busy = ref(false)
 const error = ref('')
 let queued = false
@@ -57,9 +67,10 @@ async function request(body) {
       error.value = props.trans[result.error] || props.trans.operationFailed
       return
     }
+    page.value = result.data.alert_page || 0
+    hasMore.value = result.data.more_alerts === true
     items.value = result.data.items
     enabled.value = result.data.enabled
-    expiryVisible.value = result.data.show_expire
     loaded.value = true
   } catch {
     error.value = props.trans.operationFailed
@@ -74,11 +85,15 @@ async function request(body) {
 
 function refresh() {
   if (busy.value) { queued = true; return }
-  return request({ action: 'list_public_notices' })
+  return goToPage(page.value)
+}
+
+function goToPage(next) {
+  return request({ action: 'list_public_notices', alert_page: next })
 }
 
 function update(id, update) {
-  return request({ action: 'set_public_notice_state', id, ...update })
+  return request({ action: 'set_public_notice_state', alert_page: page.value, id, ...update })
 }
 
 onMounted(refresh)
@@ -88,6 +103,7 @@ watch(() => props.optionsSaving, (saving, wasSaving) => {
 </script>
 
 <style scoped>
+.notice-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 12px; }
 .notice-placeholder { display: flex; justify-content: center; padding: 20px; }
 .notice-note { color: var(--nz-muted-fg); font-size: 13px; margin: 0 0 12px; }
 .notice-list { padding: 0; margin: 0; list-style: none; }

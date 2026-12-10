@@ -394,6 +394,11 @@
               <p v-if="!settings.notificationDraft.routes[category]?.length" class="text-muted text-sm">{{ trans.notificationNoRecipients }}</p>
             </fieldset>
 
+            <div v-if="category !== 'resource'" class="nz-basic-switch-row">
+              <span>{{ trans.publicNoticePublishRule }}</span>
+              <button type="button" role="switch" class="nz-basic-switch" :aria-label="trans.publicNoticePublishRule" :aria-checked="!!settings.publicAlertDraft[category]" @click="settings.publicAlertDraft[category] = !settings.publicAlertDraft[category]"><span aria-hidden="true"></span></button>
+            </div>
+
             <div v-if="category === 'offline'" class="form-row">
               <div class="form-group flex-1">
                 <label class="form-label">{{ trans.offlineAlert }}</label>
@@ -487,6 +492,11 @@
                       <p v-if="!rule.notificationChannelIds.length" class="text-muted text-sm">{{ trans.notificationNoRecipients }}</p>
                     </div>
                   </fieldset>
+
+                  <div class="nz-basic-switch-row">
+                    <span>{{ trans.publicNoticePublishRule }}</span>
+                    <button type="button" role="switch" class="nz-basic-switch" :aria-label="trans.publicNoticePublishRule" :aria-checked="!!settings.publicAlertDraft['resource:' + rule.id]" @click="settings.publicAlertDraft['resource:' + rule.id] = !settings.publicAlertDraft['resource:' + rule.id]"><span aria-hidden="true"></span></button>
+                  </div>
 
                   <div class="form-row">
                     <div class="form-group flex-1">
@@ -967,6 +977,7 @@ function saveChannel(channel) {
 
 function saveAlertCategory(category) {
   const payload = { kind: 'category', category, ids: [...(props.settings.notificationDraft.routes[category] || [])] }
+  if (category !== 'resource') payload.showPublicNotice = !!props.settings.publicAlertDraft[category]
   if (category === 'offline') payload.value = props.settings.tg_notify
   if (category === 'traffic') payload.value = props.settings.traffic_alert_threshold
   if (category === 'expiry') {
@@ -978,7 +989,7 @@ function saveAlertCategory(category) {
 }
 
 function saveResourceRule(rule) {
-  emit('save-notification-card', { kind: 'resource-rule', rule }, () => {
+  emit('save-notification-card', { kind: 'resource-rule', rule, showPublicNotice: !!props.settings.publicAlertDraft['resource:' + rule.id] }, () => {
     if (!props.settings.notificationSavedResourceIds.includes(rule.id)) props.settings.notificationSavedResourceIds.push(rule.id)
   })
 }

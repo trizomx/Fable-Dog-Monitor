@@ -1,5 +1,6 @@
 // Version 1 describes content for a bundled runtime. A manifest cannot load code or remote assets.
 import { HISTORY_PACKAGE, matchesHistoryPackage } from '../advancedHistory/package.js';
+import { KOMARI_COMPAT_PACKAGE, matchesKomariCompatPackage } from '../komariCompat/package.js';
 
 export const MAX_MANIFEST_BYTES = 8192;
 export const MAX_IMPORTED_PLUGINS = 16;
@@ -18,8 +19,10 @@ export function parsePluginManifest(input) {
   try {
     const value = JSON.parse(input);
     if (matchesHistoryPackage(value)) return HISTORY_PACKAGE;
+    if (matchesKomariCompatPackage(value)) return KOMARI_COMPAT_PACKAGE;
     if (!validKeys(value, ['manifest_version','id','name','developer','version','description','type','config'])
       || value.manifest_version !== 1 || !isStorePluginId(value.id)
+      || value.id === KOMARI_COMPAT_PACKAGE.id
       || !text(value.name,80) || !text(value.developer,80) || !text(value.description,600)
       || typeof value.version !== 'string' || !/^v?(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(value.version)
       || value.type !== ANNOUNCEMENT_TYPE || !validKeys(value.config, ['level','message'])

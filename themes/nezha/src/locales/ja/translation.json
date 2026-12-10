@@ -2,8 +2,11 @@
 	"publicNotice": {
 		"title": "お知らせ",
 		"unread": "未読のお知らせがあります",
-		"empty": "期限が近いノードはありません。",
-		"expiry": "{{date}} に期限切れ"
+		"empty": "通知はありません。",
+		"expiry": "{{date}} に期限切れ",
+		"offline": "ノードがオフライン",
+		"traffic": "通信量がしきい値に到達",
+		"resource": "リソースアラート"
 	},
 	"overview": "概要",
 	"nezha": "ナタモニタリング",

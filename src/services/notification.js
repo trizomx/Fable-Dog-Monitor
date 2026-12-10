@@ -1,3 +1,4 @@
+import { applyAlertObservations, hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { normalizeNotificationDelivery, withNotificationChannel } from '../shared/notification-channels.js';
 import { getLatestTimestampsForAllServers } from '../database/schema.js';
 import { clearServersListCache, getAllServers } from '../utils/cache.js';
@@ -843,7 +844,9 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
     const pctServer = normalizePctOrNull(server.traffic_alert_percent);
     const effectivePct = pctServer === null ? globalPct : pctServer;
     if (effectivePct <= 0) return;                 // 阈值关闭 / 该服务器显式关闭
-    if (!hasNotificationTarget(settings, 'traffic')) return;  // 未配置通知渠道：不发也不写
+    const scope = settings.notification_delivery?.publicAlerts?.traffic;
+    const deliver = hasNotificationTarget(settings, 'traffic');
+    if (!scope && !deliver) return;
 
     const used = Math.round(getTrafficUsageBytes(
       metrics.net_rx_monthly,
@@ -852,6 +855,14 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
     ));
     const limitBytes = limit * GB;
     const percent = (used / limitBytes) * 100;
+
+    // A partial report without the required counter(s) cannot prove recovery.
+    const needed = server.traffic_calc_type === 'ul' ? [metrics.net_tx_monthly] :
+      server.traffic_calc_type === 'dl' ? [metrics.net_rx_monthly] : [metrics.net_rx_monthly, metrics.net_tx_monthly];
+    if (scope && needed.every(n => n != null && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0)) {
+      await applyAlertObservations(env.DB, [[scope, server.id, percent >= effectivePct]]);
+    }
+    if (!deliver) return;
 
     const oldStr = server[TRAFFIC_ALERT_STATE_KEY] == null ? '' : String(server[TRAFFIC_ALERT_STATE_KEY]);
     const state = parseTrafficAlertState(server[TRAFFIC_ALERT_STATE_KEY]);
@@ -1245,7 +1256,9 @@ export async function checkOfflineNodes(db, options = {}) {
   const siteSettings = options.siteSettings ?? await loadSiteSettings(db);
   const tgNotifyMinutes = getTgNotifyMinutes(siteSettings.tg_notify);
 
-  if (tgNotifyMinutes === 0 || !hasNotificationTarget(siteSettings, 'offline')) return;
+  const deliver = hasNotificationTarget(siteSettings, 'offline');
+  const scope = siteSettings.notification_delivery?.publicAlerts?.offline;
+  if (tgNotifyMinutes === 0 || (!scope && !deliver)) return;
 
   try {
     const servers = (await getAllServers(db)).filter(server => server.offline_notify_disabled !== '1');
@@ -1258,6 +1271,11 @@ export async function checkOfflineNodes(db, options = {}) {
       return;
     }
 
+    const now = Date.now();
+    const offlineThreshold = tgNotifyMinutes * 60 * 1000;
+    const offline = server => !latestTimestampsMap.has(server.id) || now - latestTimestampsMap.get(server.id) > offlineThreshold;
+    if (scope) await applyAlertObservations(db, servers.map(s => [scope, s.id, offline(s)]), now);
+    if (!deliver) return;
     let alertState = {};
     const stateRes = await db.prepare(
       "SELECT value FROM settings WHERE key = 'alert_state'"
@@ -1271,19 +1289,12 @@ export async function checkOfflineNodes(db, options = {}) {
       }
     }
 
-    const now = Date.now();
-    const offlineThreshold = tgNotifyMinutes * 60 * 1000;
     const offlineNodes = [];
     const recoveredNodes = [];
 
     for (const s of servers) {
-      const hasLatestReport = latestTimestampsMap.has(s.id);
       const lastReportTime = latestTimestampsMap.get(s.id);
-
-      let isOffline = true;
-      if (hasLatestReport) {
-        isOffline = now - lastReportTime > offlineThreshold;
-      }
+      const isOffline = offline(s);
 
       if (isOffline && !alertState[s.id]) {
         offlineNodes.push({
@@ -1331,7 +1342,9 @@ export async function checkResourceAlerts(env, options = {}) {
   // 每 2 分钟强制刷新一次设置，其余分钟复用缓存（TTL 120s），降低每分钟的 CPU 开销
   const forceRefresh = minute % 2 === 0;
   const siteSettings = options.siteSettings ?? await loadSiteSettings(db, { forceRefresh });
-  if (!hasNotificationTarget(siteSettings, 'resource')) return;
+  const deliver = hasNotificationTarget(siteSettings, 'resource');
+  const publicResource = hasPublicResourceRule(siteSettings);
+  if (!deliver && !publicResource) return;
 
   const resourceConfig = getResourceAlertConfig(siteSettings);
 
@@ -1371,6 +1384,7 @@ export async function checkResourceAlerts(env, options = {}) {
     });
 
     for (const rule of resourceConfig.rules) {
+      if (!deliver && !siteSettings.notification_delivery?.publicAlerts?.['resource:' + rule.id]) continue;
       const serverIds = getResourceAlertRuleServerIds(rule, allServers);
       if (serverIds.length === 0) continue;
 
@@ -1408,6 +1422,18 @@ export async function checkResourceAlerts(env, options = {}) {
         evaluationMap.set(getResourceAlertRuleStateKey(rule, evaluation.serverId), evaluation);
       }
     }
+
+    if (publicResource) {
+      const observations = [];
+      for (const {key, rule, serverId} of evaluatedRuleServers) {
+        const scope = siteSettings.notification_delivery.publicAlerts['resource:' + rule.id];
+        if (!scope) continue;
+        if (activeMap.has(key)) observations.push([scope, serverId, true]);
+        else if (canRecoverResourceAlert(expandResourceAlertEvaluation(evaluationMap.get(key)))) observations.push([scope, serverId, false]);
+      }
+      await applyAlertObservations(db, observations);
+    }
+    if (!deliver) return;
 
     const stateRow = await db.prepare(
       `SELECT value FROM settings WHERE key = ?`

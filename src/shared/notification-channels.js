@@ -69,7 +69,13 @@ export function normalizeNotificationDelivery(config) {
     if (!Array.isArray(route) || route.length > MAX_NOTIFICATION_CHANNELS || route.some(id => !ids.has(id))) return null;
     routes[key] = [...new Set(route)];
   }
-  return { channels, routes };
+  // Opaque per-rule publication scopes. Existing installations have none. Never expose them in the public feed.
+  const publicAlerts = {};
+  for (const [key, scope] of Object.entries(isObject(config.publicAlerts) ? config.publicAlerts : {})) {
+    if (/^(offline|expiry|traffic|resource:[A-Za-z0-9._:-]{1,64})$/.test(key) &&
+        typeof scope === 'string' && /^[a-f0-9]{32}$/.test(scope)) publicAlerts[key] = scope;
+  }
+  return { channels, routes, ...(Object.keys(publicAlerts).length ? {publicAlerts} : {}) };
 }
 
 export function notificationChannelPreferences(settings = {}) {
@@ -83,6 +89,7 @@ export function notificationDeliveryDraft(settings, legacyName) {
   if (settings.notification_delivery != null && settings.notification_delivery !== '') {
     const saved = normalizeNotificationDelivery(settings.notification_delivery);
     return saved ? {
+      ...(saved.publicAlerts ? { publicAlerts: {...saved.publicAlerts} } : {}),
       routes: saved.routes,
       channels: saved.channels.map(channel => ({ ...preferences, ...channel }))
     } : { channels: [], routes: {} };

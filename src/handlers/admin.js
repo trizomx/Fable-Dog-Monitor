@@ -1,3 +1,4 @@
+import { discardAlertScope } from '../features/publicNotices/alerts.js';
 import { OFFLINE_HISTORY_BATCH_LIMIT } from '../shared/offline-history-settings.js';
 import { validNoticeDays } from '../features/publicNotices/store.js';
 import { publicNoticeAdminActions } from '../features/publicNotices/handlers.js';
@@ -24,6 +25,7 @@ import { THEME_PREVIEW_AUTH_TTL_SECONDS } from '../utils/config.js';
 import { handleGetPlugins, handleInstallPlugin, handleSetImportedPlugin, handleRemovePlugin } from '../plugins/store/index.js';
 import { handleGetPluginCatalog } from '../plugins/store/catalog.js';
 import { handleSetAdvancedHistory } from '../plugins/advancedHistory/index.js';
+import { handleSetKomariCompat } from '../plugins/komariCompat/lifecycle.js';
 import { beginTotpLogin, finishTotpLogin, handleTotpAction } from '../features/totp/handlers.js';
 import { handlePasskeyAction } from './passkey.js';
 
@@ -814,9 +816,12 @@ async function handleSaveNotificationCard({ env, data }) {
     return createBadRequestResponse('invalidNotificationChannel');
   }
   try {
+    let revoked;
     await saveSiteOptions(env.DB, previous => {
+      revoked = null; // saveSiteOptions may retry this callback after a concurrent save
       const delivery = notificationDeliveryDraft(previous, normalizeNotificationLanguage(previous.notification_language) === 'zh' ? '原有渠道' : 'Default channel');
       const resources = normalizeResourceAlertRules(previous.resource_alert_rules);
+      const previousRule = kind === 'resource-rule' && resources.find(item => item.id === rule?.id);
       const updates = {};
       if (kind === 'channel') {
         const normalized = normalizeNotificationDelivery({ channels: [channel], routes: {} })?.channels[0];
@@ -864,6 +869,26 @@ async function handleSaveNotificationCard({ env, data }) {
         updates.resource_alert_rules = resources.filter(item => item.id !== id);
       }
 
+      if (['category', 'resource-rule', 'delete-resource-rule'].includes(kind)) {
+        const key = kind === 'category' ? category : 'resource:' + (kind === 'delete-resource-rule' ? id : rule.id);
+        const scopes = delivery.publicAlerts || {};
+        const old = scopes[key];
+        const requested = kind === 'delete-resource-rule' ? false : data.showPublicNotice;
+        if (requested !== undefined && typeof requested !== 'boolean') invalid();
+        if (key !== 'resource') {
+          // If the actual trigger changes, an old active episode is not evidence for the new rule.
+          const fingerprint = v => v && JSON.stringify([v.metric, v.threshold, v.mode, v.intervalMinutes, [...v.servers].sort()]);
+          const changed = kind === 'resource-rule'
+            ? fingerprint(resources.find(x => x.id === rule.id)) !== fingerprint(previousRule)
+            : kind === 'category' && (category === 'offline' ? String(previous.tg_notify) !== String(updates.tg_notify)
+                : category === 'traffic' && String(previous.traffic_alert_threshold) !== String(value));
+          if (old && (requested === false || changed)) { revoked = old; delete scopes[key]; }
+          if (!scopes[key] && (requested === true || (requested === undefined && old && changed))) {
+            scopes[key] = crypto.randomUUID().replaceAll('-', '');
+          }
+          delivery.publicAlerts = scopes;
+        }
+      }
       const next = normalizeNotificationDelivery(delivery);
       if (!next) invalid();
       const savedIds = new Set(next.channels.map(item => item.id));
@@ -871,6 +896,7 @@ async function handleSaveNotificationCard({ env, data }) {
       updates.notification_delivery = next;
       return updates;
     });
+    if (revoked) await discardAlertScope(env.DB, revoked);
     return createSuccessResponse({ success: true, message: 'saveSuccess' });
   } catch (error) {
     if (['invalidNotificationChannel', 'invalidNotificationTimezone', 'settingsWriteConflict'].includes(error?.message)) {
@@ -937,6 +963,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   set_imported_plugin: handleSetImportedPlugin,
   remove_plugin: handleRemovePlugin,
   set_advanced_history: handleSetAdvancedHistory,
+  set_komari_compat: handleSetKomariCompat,
   start_theme_preview: handleStartThemePreviewAction,
   save_theme_options: handleSaveThemeOptionsAction,
   list: handleListAction,

@@ -1,4 +1,5 @@
-import { normalizeNotificationTimezone } from '../../utils/settings.js';
+import { setActiveAlertState } from './alerts.js';
+import { getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
 
 const DAY = 86400000;
 const NOTICE_LIMIT = 100;
@@ -17,7 +18,9 @@ function noticeRange(settings, now) {
   }).formatToParts(now).map(p => [p.type, p.value]));
   const start = `${parts.year}-${parts.month}-${parts.day}`;
   const days = validNoticeDays(settings.public_notice_days) ? Number(settings.public_notice_days) : 7;
-  return [start, new Date(Date.parse(start) + DAY * days).toISOString().slice(0, 10)];
+  const end = n => new Date(Date.parse(start) + DAY * n).toISOString().slice(0, 10);
+  const ruleDays = settings.notification_delivery?.publicAlerts?.expiry ? getExpireReminderDays(settings.expire_reminder) : 0;
+  return [start, end(days), start, end(ruleDays)];
 }
 
 function ensureNoticeState(db) {
@@ -42,7 +45,8 @@ function ensureNoticeState(db) {
 // unmanageable rows outside the admin list to appear in the visitor feed.
 const upcoming = `
   SELECT id, name, expire_date FROM servers
-  WHERE is_hidden = '0' AND length(trim(name)) > 0 AND expire_date BETWEEN ? AND ?
+  WHERE is_hidden = '0' AND length(trim(name)) > 0 AND (expire_date BETWEEN ? AND ?
+    OR (expire_date > ? AND expire_date <= ? AND COALESCE(auto_renewal,'0') NOT IN ('1','true')))
     AND date(expire_date, '+0 days') = expire_date
   ORDER BY expire_date, id LIMIT ${NOTICE_LIMIT}
 `;
@@ -71,17 +75,20 @@ export async function listNoticeItems(db, settings, view = 'visitor', now = Date
 
 export function parseNoticeStateUpdate(data) {
   const id = typeof data.id === 'string' && data.id.match(noticeIdPattern);
-  if (!id) return null;
+  const alert = typeof data.id === 'string' && /^alert:([a-f0-9]{32})$/.exec(data.id);
+  if (!id && !alert) return null;
   const { read, hidden } = data;
   if ((read === undefined) === (hidden === undefined) ||
       (read !== undefined && typeof read !== 'boolean') ||
       (hidden !== undefined && typeof hidden !== 'boolean')) return null;
-  return { serverId: id[1], expiresOn: id[2], read: read === undefined ? null : +read, hidden: hidden === undefined ? null : +hidden };
+  return { ...(alert ? {alertId:alert[1]} : {serverId:id[1],expiresOn:id[2]}), read: read === undefined ? null : +read, hidden: hidden === undefined ? null : +hidden };
 }
 
 export async function setNoticeState(db, settings, update, now = Date.now()) {
+  if (update.alertId) return setActiveAlertState(db, settings, update);
   await ensureNoticeState(db);
-  const [start, last] = noticeRange(settings, now);
+  const range = noticeRange(settings, now);
+  const [start] = range;
   const { serverId, expiresOn, read, hidden } = update;
   const [, result] = await db.batch([
     db.prepare(`
@@ -101,7 +108,7 @@ export async function setNoticeState(db, settings, update, now = Date.now()) {
       ON CONFLICT (server_id, expires_on) DO UPDATE SET
         is_read = COALESCE(?, fable_notice_state.is_read),
         is_hidden = COALESCE(?, fable_notice_state.is_hidden)
-    `).bind(read, hidden, start, last, serverId, expiresOn, read, hidden),
+    `).bind(read, hidden, ...range, serverId, expiresOn, read, hidden),
     db.prepare('DELETE FROM fable_notice_state WHERE server_id = ? AND expires_on = ? AND is_read = 0 AND is_hidden = 0').bind(serverId, expiresOn)
   ]);
   return result.meta.changes > 0;

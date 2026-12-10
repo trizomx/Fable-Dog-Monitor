@@ -2,8 +2,11 @@
 	"publicNotice": {
 		"title": "Notifications",
 		"unread": "Notifications, unread items",
-		"empty": "No upcoming expirations.",
-		"expiry": "Expires on {{date}}"
+		"empty": "No notices.",
+		"expiry": "Expires on {{date}}",
+		"offline": "Node offline",
+		"traffic": "Traffic threshold reached",
+		"resource": "Resource alert"
 	},
 	"nezha": "Nezha Monitoring",
 	"overview": "Overview",

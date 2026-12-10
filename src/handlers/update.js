@@ -1,3 +1,4 @@
+import { hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { MIGRATION_TRIAL_HEADER, validateMigrationTrial, acknowledgeMigrationTrial } from '../features/agentMigration/handlers.js';
 import { saveMetricsHistory } from '../database/schema.js';
 import { getServerDetail, clearServerDetailCache, patchServerDetailCache } from '../utils/cache.js';
@@ -393,7 +394,7 @@ async function getRealtimeBatchIntent(env) {
   let resourceAlertEnabled = false;
   try {
     const settings = await loadSiteSettings(env.DB);
-    resourceAlertEnabled = hasNotificationTarget(settings, 'resource') && getResourceAlertConfig(settings).enabled;
+    resourceAlertEnabled = (hasNotificationTarget(settings, 'resource') || hasPublicResourceRule(settings)) && getResourceAlertConfig(settings).enabled;
   } catch (e) {
     console.warn('[broadcast] failed to load realtime gate settings:', e?.message || e);
   }
@@ -429,7 +430,7 @@ async function getBatchFlushDelayMs(env, now = Date.now()) {
 
   try {
     const settings = await loadSiteSettings(env.DB);
-    if (hasNotificationTarget(settings, 'resource') && getResourceAlertConfig(settings).enabled) {
+    if ((hasNotificationTarget(settings, 'resource') || hasPublicResourceRule(settings)) && getResourceAlertConfig(settings).enabled) {
       return UPDATE_RESOURCE_ALERT_BATCH_WINDOW_MS;
     }
   } catch (e) {

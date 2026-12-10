@@ -28,3 +28,12 @@ describe("Fable public notice capability", () => {
 		expect(parseSeen(JSON.stringify(ids))).toEqual(ids.slice(-200));
 	});
 });
+
+it("merges active episodes with existing expirations without changing signed-in read state", () => {
+	const item = {id:"expiry:demo:2027-01-01",name:"Demo",expires_on:"2027-01-01"};
+	const active = {id:"alert:"+"a".repeat(32),name:"Test node",kind:"offline",started_at:Date.now(),read:false};
+	expect(readPublicNotices({version:1,items:[item],alerts:[active]})).toEqual([active,item]);
+	expect(readPublicNotices({version:1,items:[item],alerts:[]})).toEqual([item]);
+	expect(readPublicNotices({version:1,items:[item],alerts:[{...active,kind:"unrecognized"}]})).toBeNull();
+	expect(readPublicNotices({version:1,items:[],alerts:[{...active,metric:"private data"}]})).toBeNull();
+});

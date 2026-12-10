@@ -2,8 +2,11 @@
 	"publicNotice": {
 		"title": "Notifications",
 		"unread": "Notifications non lues",
-		"empty": "Aucune échéance à venir.",
-		"expiry": "Échéance : {{date}}"
+		"empty": "Aucune notification.",
+		"expiry": "Échéance : {{date}}",
+		"offline": "Nœud hors ligne",
+		"traffic": "Seuil de trafic atteint",
+		"resource": "Alerte de ressources"
 	},
 	"online": "En ligne",
 	"offline": "Hors ligne",

@@ -1,0 +1,59 @@
+import { parseAllowlist } from './allowlist.js';
+import { KOMARI_COMPAT_PACKAGE } from './package.js';
+import { AppError, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
+
+const KEY = 'plugin:komari-compat:policy';
+const DISABLED = JSON.stringify({ enabled: false, allowlist: [] });
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
+
+export async function getKomariCompat(db) {
+  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(KEY).first();
+  if (!row) return null;
+  let stored;
+  try { stored = JSON.parse(row.value); } catch {}
+  const ranges = parseAllowlist(stored?.allowlist);
+  if (!ranges || typeof stored?.enabled !== 'boolean') throw new Error('Invalid Komari compatibility policy');
+  return { enabled: stored.enabled, allowlist: ranges.map(range => range.entry), ranges };
+}
+
+export function komariCompatEntry({ enabled, allowlist }) {
+  return { ...KOMARI_COMPAT_PACKAGE, source: 'built_in', removable: true, enabled, allowlist };
+}
+
+export async function installKomariCompat(db) {
+  const { meta } = await db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
+    .bind(KEY, DISABLED).run();
+  return meta.changes ? komariCompatEntry({ enabled: false, allowlist: [] }) : null;
+}
+
+export async function removeKomariCompat(db) {
+  const { meta } = await db.prepare('DELETE FROM settings WHERE key = ?').bind(KEY).run();
+  return Boolean(meta.changes);
+}
+
+export async function handleSetKomariCompat({ env, data }) {
+  const { enabled, allowlist } = data;
+  if ((enabled === undefined && allowlist === undefined) || (enabled !== undefined && typeof enabled !== 'boolean')) {
+    return createErrorResponse(new AppError('pluginInvalidState', 400), false);
+  }
+  const ranges = allowlist === undefined ? null : parseAllowlist(allowlist);
+  if (allowlist !== undefined && !ranges) {
+    return createErrorResponse(new AppError('komariInvalidAllowlist', 400), false);
+  }
+  // Apply only the supplied fields atomically. A stale settings page cannot
+  // undo a concurrent enable/disable or re-create an uninstalled plugin.
+  const operations = [];
+  const values = [];
+  if (enabled !== undefined) {
+    operations.push("'$.enabled', json(?)");
+    values.push(JSON.stringify(enabled));
+  }
+  if (ranges) {
+    operations.push("'$.allowlist', json(?)");
+    values.push(JSON.stringify(ranges.map(range => range.entry)));
+  }
+  const { meta } = await env.DB.prepare(`UPDATE settings SET value = json_set(value, ${operations.join(', ')}) WHERE key = ?`)
+    .bind(...values, KEY).run();
+  if (!meta.changes) return createNotFoundResponse('pluginNotInstalled');
+  return createSuccessResponse({ id: KOMARI_COMPAT_PACKAGE.id }, NO_STORE);
+}

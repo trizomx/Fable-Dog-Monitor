@@ -2,8 +2,11 @@
 	"publicNotice": {
 		"title": "通知",
 		"unread": "通知，有未讀提醒",
-		"empty": "暫無到期提醒",
-		"expiry": "將於 {{date}} 到期"
+		"empty": "暫無提醒",
+		"expiry": "將於 {{date}} 到期",
+		"offline": "節點離線",
+		"traffic": "流量達到門檻",
+		"resource": "資源警報"
 	},
 	"nezha": "哪吒監控",
 	"overview": "概覽",

@@ -10,6 +10,8 @@ import { initDatabase, pruneHistory, getMetricsHistory, getLatestMetrics, clearH
 import { checkExtendedMetricHistory, getAdvancedHistoryCapabilities, handleServerOnlineHistoryAPI } from './plugins/advancedHistory/index.js';
 import { publicNoticeFeature } from './features/publicNotices/feed.js';
 import { getPublicSiteNotices } from './plugins/store/index.js';
+import { KOMARI_NODES_PATH } from './plugins/komariCompat/package.js';
+import { handleKomariNodes } from './plugins/komariCompat/nodes.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
 import { handleAdminAPI } from './handlers/admin.js';
@@ -215,6 +217,8 @@ export default {
       const response = createBadRequestResponse('API_SECRET is required');
       return applyCors(response, request, corsAllowedOrigins);
     }
+
+    if (path === KOMARI_NODES_PATH) return handleKomariNodes(request, env, isTurnstileVerified);
     
     if (method === 'OPTIONS') {
       return createOptionsResponse(request, corsAllowedOrigins);

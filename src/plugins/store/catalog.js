@@ -3,7 +3,8 @@ import { MAX_CATALOG_BYTES, parsePluginCatalog } from './catalog-schema.js';
 
 export const CATALOG_REPO = 'trizomx/Fable-Dog-Monitor';
 export const CATALOG_ASSET_V1 = '/plugin-packages/catalog-v1.json';
-export const CATALOG_ASSET = '/plugin-packages/catalog-v2.json';
+export const CATALOG_ASSET_V2 = '/plugin-packages/catalog-v2.json';
+export const CATALOG_ASSET = '/plugin-packages/catalog-v3.json';
 export const CATALOG_URL = `https://raw.githubusercontent.com/${CATALOG_REPO}/refs/heads/main/public${CATALOG_ASSET}`;
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 

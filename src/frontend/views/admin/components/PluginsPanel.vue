@@ -117,9 +117,9 @@
         <ul v-if="catalogEntries.length" class="plugin-catalog-list">
           <li v-for="manifest in catalogEntries" :key="manifest.id" class="plugin-catalog-entry">
             <div>
-              <strong>{{ manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryName : manifest.name }}</strong>
+              <strong>{{ nameOf(manifest) }}</strong>
               <span class="plugin-subtle">{{ manifest.developer }} · v{{ manifest.version }}</span>
-              <p>{{ manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryHelp : manifest.description }}</p>
+              <p>{{ descriptionOf(manifest) }}</p>
             </div>
             <span class="plugin-catalog-actions">
               <span v-if="installedIds.has(manifest.id)" class="plugin-catalog-installed">{{ trans.pluginCatalogInstalled }}</span>
@@ -152,10 +152,11 @@
       </div>
       <PluginPreviewGallery v-if="onlineInstall && preview.images.length" :images="preview.images" :trans="trans" />
       <div v-if="preview" class="plugin-preview">
-        <strong>{{ preview.manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryName : preview.manifest.name }}</strong>
+        <strong>{{ nameOf(preview.manifest) }}</strong>
         <p class="plugin-subtle">{{ preview.manifest.developer }} · v{{ preview.manifest.version }}</p>
-        <p>{{ preview.manifest.id === HISTORY_PACKAGE.id ? trans.advancedHistoryHelp : preview.manifest.description }}</p>
+        <p>{{ descriptionOf(preview.manifest) }}</p>
         <p v-if="preview.manifest.type === ANNOUNCEMENT_TYPE" class="plugin-message">{{ preview.manifest.config.message }}</p>
+        <KomariCompatDetails v-if="preview.manifest.id === KOMARI_COMPAT_PACKAGE.id" :copy="komariCopy" />
       </div>
       <p v-if="installError" class="plugin-error" role="alert">{{ trans[installError] }}</p>
       <footer class="plugin-import-footer">
@@ -186,16 +187,21 @@
             <a :href="HISTORY_PACKAGE_URL" :download="HISTORY_PACKAGE_FILE">{{ trans.pluginExportPackage }}</a>
           </p>
           <p v-if="activePlugin.source === 'imported'" class="plugin-message">{{ activePlugin.config.message }}</p>
+          <KomariCompatDetails v-if="activePlugin.id === KOMARI_COMPAT_PACKAGE.id" v-model="komariDraft"
+            :copy="komariCopy" :disabled="busy || !confirmed" :save-label="trans.save"
+            :error="detailError === 'komariInvalidAllowlist' ? komariCopy.invalid : trans[detailError]" configurable
+            @save="saveKomariAllowlist" />
         </div>
         <div v-else id="plugin-delete-description">
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
           <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
         </div>
-        <p v-if="detailError" class="plugin-error" role="alert">{{ trans[detailError] }}</p>
+        <p v-if="detailError && (confirmRemove || activePlugin.id !== KOMARI_COMPAT_PACKAGE.id)"
+          class="plugin-error" role="alert">{{ trans[detailError] }}</p>
         <div class="plugin-dialog-actions plugin-dialog-footer">
           <button type="button" class="btn" :autofocus="confirmRemove" :disabled="busy"
             @click="detailDialog.close()">{{ confirmRemove ? trans.cancel : trans.close }}</button>
-          <button v-if="confirmRemove && !confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+          <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
           <button v-if="confirmRemove" type="button" class="btn btn-red" :disabled="busy || !confirmed"
             @click="deletePlugin(activePlugin)">{{ trans.pluginRemove }}</button>
         </div>
@@ -207,10 +213,14 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { adminApi } from '../../../utils/api'
+import { getLanguage } from '../../../utils/i18n.js'
 import { CATALOG_REPO } from '../../../../plugins/store/catalog.js'
 import { parsePluginCatalog, previewImagePath } from '../../../../plugins/store/catalog-schema.js'
 import PluginPreviewGallery from './PluginPreviewGallery.vue'
+import KomariCompatDetails from './KomariCompatDetails.vue'
+import { komariCompatCopy } from './komariCompatCopy.js'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
+import { KOMARI_COMPAT_PACKAGE } from '../../../../plugins/komariCompat/package.js'
 import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
 import { canRemovePlugin, filterAndSortPlugins } from './pluginList.js'
 
@@ -248,14 +258,18 @@ const installDialogTitle = computed(() => props.trans[
 const error = ref('')
 const installError = ref('')
 const detailError = ref('')
+const komariDraft = ref('')
+const komariCopy = computed(() => komariCompatCopy(getLanguage()))
 const busy = ref(false)
 const confirmed = ref(false)
 const hasLoaded = ref(false)
 let rowMenuFocus = null
 
-const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState']
-const nameOf = plugin => plugin.source === 'built_in' ? props.trans.advancedHistoryName : plugin.name
-const descriptionOf = plugin => plugin.source === 'built_in' ? props.trans.advancedHistoryHelp : plugin.description
+const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState', 'komariInvalidAllowlist']
+const nameOf = plugin => plugin.id === KOMARI_COMPAT_PACKAGE.id ? komariCopy.value.name
+  : plugin.id === HISTORY_PACKAGE.id ? props.trans.advancedHistoryName : plugin.name
+const descriptionOf = plugin => plugin.id === KOMARI_COMPAT_PACKAGE.id ? komariCopy.value.description
+  : plugin.id === HISTORY_PACKAGE.id ? props.trans.advancedHistoryHelp : plugin.description
 const visiblePlugins = computed(() => filterAndSortPlugins(plugins.value, {
   query: query.value, status: filter.value, sort: sort.value, nameOf, descriptionOf
 }))
@@ -288,7 +302,7 @@ async function loadCatalog() {
     ])
     const { source, packages, previews = [] } = result.data ?? {}
     if (result.error || !['github', 'bundled'].includes(source) || !Array.isArray(packages)) throw new Error()
-    const catalog = parsePluginCatalog(JSON.stringify({ catalog_version: 2, packages, previews }))
+    const catalog = parsePluginCatalog(JSON.stringify({ catalog_version: 3, packages, previews }))
     if (!catalog) throw new Error()
     catalogEntries.value = catalog.packages
     catalogPreviews.value = catalog.previews
@@ -349,6 +363,7 @@ async function openPluginDialog(plugin, event, action = 'details') {
   rowMenuFocus = menu.querySelector('summary')
   menu.open = false
   activePlugin.value = plugin
+  komariDraft.value = Array.isArray(plugin.allowlist) ? plugin.allowlist.join('\n') : ''
   confirmRemove.value = removing
   await nextTick()
   detailDialog.value?.showModal()
@@ -364,6 +379,7 @@ function clearDetails() {
   activePlugin.value = null
   confirmRemove.value = false
   detailError.value = ''
+  komariDraft.value = ''
   if (rowMenuFocus?.isConnected) rowMenuFocus.focus()
   else searchInput.value?.focus()
   rowMenuFocus = null
@@ -483,10 +499,24 @@ const install = () => preview.value && !previewOnly.value && mutate({ action: 'i
   }
 })
 const toggle = plugin => mutate(plugin.source === 'built_in'
-  ? { action: 'set_advanced_history', enabled: !plugin.enabled }
+  ? { action: plugin.id === KOMARI_COMPAT_PACKAGE.id ? 'set_komari_compat' : 'set_advanced_history', enabled: !plugin.enabled }
   : { action: 'set_imported_plugin', id: plugin.id, enabled: !plugin.enabled }, {
   onSuccess: () => {
     if (!visiblePlugins.value.some(row => row.id === plugin.id)) searchInput.value?.focus()
+  }
+})
+const saveKomariAllowlist = () => mutate({
+  action: 'set_komari_compat',
+  allowlist: komariDraft.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+}, {
+  errorTarget: detailError,
+  success: 'saveSuccess',
+  onSuccess: () => {
+    const current = plugins.value.find(plugin => plugin.id === KOMARI_COMPAT_PACKAGE.id)
+    if (current) {
+      activePlugin.value = current
+      komariDraft.value = current.allowlist.join('\n')
+    }
   }
 })
 function deletePlugin(plugin) {

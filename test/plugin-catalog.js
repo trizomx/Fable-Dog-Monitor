@@ -4,7 +4,8 @@ import worker from '../src/index.js';
 import { AUTH_COOKIE_NAME, generateToken } from '../src/middleware/auth.js';
 import { loadSiteSettings, saveSiteOptions } from '../src/utils/settings.js';
 import { HISTORY_PACKAGE_URL } from '../src/plugins/advancedHistory/package.js';
-import { CATALOG_ASSET, CATALOG_ASSET_V1, CATALOG_URL } from '../src/plugins/store/catalog.js';
+import { CATALOG_ASSET, CATALOG_ASSET_V1, CATALOG_ASSET_V2, CATALOG_URL } from '../src/plugins/store/catalog.js';
+import { KOMARI_COMPAT_PACKAGE } from '../src/plugins/komariCompat/package.js';
 import { MAX_CATALOG_BYTES, parsePluginCatalog, previewImagePath } from '../src/plugins/store/catalog-schema.js';
 import { parsePluginManifest } from '../src/plugins/store/manifest.js';
 
@@ -15,12 +16,14 @@ export async function assertPluginCatalog(db) {
   const raw = await readFile(asset(CATALOG_ASSET), 'utf8');
   const history = JSON.parse(await readFile(asset(HISTORY_PACKAGE_URL), 'utf8'));
   const localExample = JSON.parse(await readFile(asset('/plugin-examples/site-announcement.json'), 'utf8'));
-  const original = [history];
+  const original = [history, KOMARI_COMPAT_PACKAGE];
   const parsed = parsePluginCatalog(raw);
-  assert.deepEqual(parsed.packages, original, 'only the official history package belongs in the online store');
-  assert.deepEqual(parsePluginCatalog(await readFile(asset(CATALOG_ASSET_V1), 'utf8')), { packages: original, previews: [] });
-  assert.deepEqual(parsePluginCatalog(JSON.stringify({ catalog_version: 2, packages: original, previews: [] })),
-    { packages: original, previews: [] });
+  assert.deepEqual(parsed.packages, original, 'only official packages belong in the online store');
+  assert.deepEqual(parsePluginCatalog(await readFile(asset(CATALOG_ASSET_V1), 'utf8')), { packages: [history], previews: [] });
+  assert.deepEqual(parsePluginCatalog(await readFile(asset(CATALOG_ASSET_V2), 'utf8')), { ...parsed, packages: [history] });
+  assert.deepEqual(parsePluginCatalog(JSON.stringify({ catalog_version: 2, packages: [history], previews: [] })),
+    { packages: [history], previews: [] });
+  assert.equal(parsePluginCatalog(JSON.stringify({ catalog_version: 2, packages: original, previews: [] })), null);
   const { previews } = parsed;
   assert.deepEqual(previews.map(item => item.id), [history.id]);
   assert.equal(previews[0].images.length, 2);
@@ -33,14 +36,14 @@ export async function assertPluginCatalog(db) {
   }
   assert.equal(parsePluginManifest(JSON.stringify({ ...history, previews })), null, 'media does not belong in install manifests');
   const withPackages = packages => JSON.stringify({ catalog_version: 1, packages });
-  const withPreviews = entries => JSON.stringify({ catalog_version: 2, packages: original, previews: entries });
+  const withPreviews = entries => JSON.stringify({ catalog_version: 3, packages: original, previews: entries });
   for (const file of ['/not-a-preview.webp','https://invalid.example/image.webp','a/b.webp','../image.webp',
     '..%2fimage.png','image.webp?next=external','image.svg','bad\\path.webp']) {
     assert.equal(previewImagePath(history.id, file), null);
     assert.equal(parsePluginCatalog(withPreviews([{ id: history.id, images: [{ file, alt: 'Invalid' }] }])), null);
   }
   for (const bad of [
-    JSON.stringify({ catalog_version: 2, packages: original }), withPackages([...original, original[0]]),
+    JSON.stringify({ catalog_version: 3, packages: original }), withPackages([history, history]),
     withPreviews([...previews, previews[0]]), withPreviews([{ id: localExample.id, images: previews[0].images }]),
     withPreviews([{ id: history.id, images: [previews[0].images[0], previews[0].images[0]] }]),
     withPreviews([{ id: history.id, images: [{ file: 'cover.webp', alt: '' }] }]),

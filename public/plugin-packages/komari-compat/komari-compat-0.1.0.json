@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "komari-compat",
+  "name": "Komari nodes compatibility",
+  "developer": "Fable Dog Monitor",
+  "version": "0.1.0",
+  "description": "Public node metadata in the Komari 1.6.2 format on a separate, IP-allowlisted endpoint.",
+  "type": "bundled_runtime",
+  "config": {}
+}
