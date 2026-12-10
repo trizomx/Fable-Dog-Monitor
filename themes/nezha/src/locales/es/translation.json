@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"unreadLabel": "Sin leer",
 		"billing": "Aviso de facturación (vence el {{date}})",
 		"recovery_offline": "Nodo nuevamente en línea",
 		"recovery_traffic": "Alerta de tráfico resuelta",

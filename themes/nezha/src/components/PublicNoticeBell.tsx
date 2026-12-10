@@ -7,7 +7,7 @@ import { formatNoticeBilling, readNoticeLedger, readPublicNotices, type NoticeEv
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
-type NoticeRow = Omit<NoticeEvent, "started_at"> & {started_at?: number};
+type NoticeRow = Omit<NoticeEvent, "started_at" | "read"> & {started_at?: number; read?: boolean};
 function NoticePopover({ items, unread, more }: { items: NoticeRow[]; unread: number; more: boolean }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -69,19 +69,22 @@ function NoticePopover({ items, unread, more }: { items: NoticeRow[]; unread: nu
 							const key = recovered ? `publicNotice.recovery_${item.kind}` : `publicNotice.${item.kind}`;
 							const billing = item.expires_on ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
 							const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
-							return <li key={item.id} className="grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3" data-notice-kind={recovered ? "recovery" : item.kind}>
-								<span aria-hidden="true" className={`mt-[5px] size-2 rounded-full ${dotColor}`} />
-								<div className="min-w-0 space-y-1.5">
-									<div className="flex items-start justify-between gap-2">
-										<span className="min-w-0 break-words text-sm font-semibold">
-											{item.pinned && <Pin aria-label={t("publicNotice.pinned")} className="me-1 inline size-3 align-baseline" />}{item.name}
-										</span>
-										{item.started_at !== undefined && <time className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground" dateTime={new Date(item.started_at).toISOString()}>{timeFormat.format(item.started_at)}</time>}
+							const isUnread = item.read === false;
+							return <li key={item.id} className={`grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
+								<span aria-hidden="true" className={`mt-1.5 size-2 rounded-full ${dotColor}`} />
+								<div className="grid min-w-0 gap-y-[7px]">
+									<div className="flex min-w-0 items-baseline justify-between gap-2">
+										<div className="flex min-w-0 items-center gap-1.5">
+											{item.pinned && <Pin aria-label={t("publicNotice.pinned")} className="size-3 shrink-0" />}
+											<span title={item.name} className="truncate text-sm leading-5 font-semibold tracking-[-0.015em]">{item.name}</span>
+											{isUnread && <span className="inline-flex h-4 min-w-7 shrink-0 items-center justify-center rounded-[4px] bg-foreground/[0.07] px-[5px] text-center text-[10px] leading-none font-medium text-foreground/80">{t("publicNotice.unreadLabel")}</span>}
+										</div>
+										{item.started_at !== undefined && <time className="shrink-0 whitespace-nowrap text-[11px] leading-4 tabular-nums text-muted-foreground" dateTime={new Date(item.started_at).toISOString()}>{timeFormat.format(item.started_at)}</time>}
 									</div>
-									<div className="flex items-start gap-1.5 text-xs leading-snug text-muted-foreground">
-										<Icon aria-hidden="true" className="size-3.5 shrink-0" />
-										<span className="min-w-0 break-words">{t(key, {date:item.expires_on})}{item.metric ? ` (${item.metric.toUpperCase()})` : ""}
-											{amount && <span data-notice-billing="" className="inline-block whitespace-nowrap"> ｜ {amount}</span>}
+									<div className="flex min-w-0 items-start gap-[7px] text-[13px] leading-[19px] text-foreground/75">
+										<Icon aria-hidden="true" className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
+										<span className="min-w-0 [overflow-wrap:anywhere]">{t(key, {date:item.expires_on})}{item.metric ? ` (${item.metric.toUpperCase()})` : ""}
+											{amount && <span data-notice-billing="" className="inline-block max-w-full whitespace-nowrap tabular-nums"> <span aria-hidden="true" className="text-muted-foreground">｜</span> {amount}</span>}
 										</span>
 									</div>
 								</div>
@@ -105,6 +108,6 @@ export function PublicNoticeBell() {
 	if (ledger) return <NoticePopover items={ledger.events} unread={ledger.unread} more={ledger.more} />;
 	const legacy = readPublicNotices(config.features?.fable_public_notices);
 	if (legacy === null) return null;
-	const items: NoticeRow[] = legacy.map(item => ({...item, kind:"kind" in item ? item.kind : "expiry", phase:"notice", read:item.read === true}));
+	const items: NoticeRow[] = legacy.map(item => ({...item, kind:"kind" in item ? item.kind : "expiry", phase:"notice", read:item.read}));
 	return <NoticePopover items={items} unread={items.filter(item => !item.read).length} more={false} />;
 }

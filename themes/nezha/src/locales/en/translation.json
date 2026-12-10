@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"unreadLabel": "Unread",
 		"billing": "Bill reminder (expires {{date}})",
 		"recovery_offline": "Node back online",
 		"recovery_traffic": "Traffic alert resolved",

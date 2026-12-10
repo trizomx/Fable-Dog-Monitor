@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"unreadLabel": "未读",
 		"billing": "账单提醒（{{date}} 到期）",
 		"recovery_offline": "节点恢复在线",
 		"recovery_traffic": "流量告警已恢复",

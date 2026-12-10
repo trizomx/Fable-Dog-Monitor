@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"unreadLabel": "未読",
 		"billing": "請求の通知（{{date}} に期限切れ）",
 		"recovery_offline": "ノードが復旧しました",
 		"recovery_traffic": "トラフィックの警告が解消されました",

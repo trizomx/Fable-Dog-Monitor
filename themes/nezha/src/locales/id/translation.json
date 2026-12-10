@@ -1,5 +1,6 @@
 {
 	"publicNotice": {
+		"unreadLabel": "Belum dibaca",
 		"billing": "Pengingat tagihan (kedaluwarsa {{date}})",
 		"recovery_offline": "Node kembali daring",
 		"recovery_traffic": "Peringatan trafik selesai",
