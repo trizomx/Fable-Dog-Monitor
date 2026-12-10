@@ -77,6 +77,8 @@
               </summary>
               <div class="plugin-menu-items">
                 <button type="button" @click="openPluginDialog(plugin, $event)">{{ trans.pluginDetails }}</button>
+                <button v-if="canSwitchPlugin(plugin)" type="button"
+                  @click="openPluginDialog(plugin, $event, 'versions')">{{ versionCopy.manage }}</button>
                 <button v-if="plugin.id === KOMARI_COMPAT_PACKAGE.id" type="button"
                   @click="openPluginDialog(plugin, $event, 'settings')">{{ trans.settings }}</button>
                 <button v-if="canRemovePlugin(plugin)" type="button" :disabled="busy || !confirmed"
@@ -154,13 +156,22 @@
       </div>
       <PluginPreviewGallery v-if="onlineInstall && preview.images.length" :images="preview.images" :trans="trans" />
       <div v-if="preview" class="plugin-preview">
+        <label v-if="onlineInstall && previewVersions.length > 1" class="plugin-release-select">
+          <span>{{ versionCopy.select }}</span>
+          <select :aria-label="versionCopy.select" :value="preview.manifest.version" :disabled="busy || catalogBusy" @change="selectPreviewVersion($event.target.value)">
+            <option v-for="(release, i) in previewVersions" :key="release.version" :value="release.version">
+              v{{ release.version }}{{ i === 0 ? ' · ' + versionCopy.latest : '' }}
+            </option>
+          </select>
+        </label>
+        <p v-else-if="onlineInstall && catalogVersioned" class="plugin-subtle">{{ versionCopy.only }}</p>
         <strong>{{ nameOf(preview.manifest) }}</strong>
         <p class="plugin-subtle">{{ preview.manifest.developer }} · v{{ preview.manifest.version }}</p>
         <p>{{ descriptionOf(preview.manifest) }}</p>
         <p v-if="preview.manifest.type === ANNOUNCEMENT_TYPE" class="plugin-message">{{ preview.manifest.config.message }}</p>
         <KomariCompatDetails v-if="preview.manifest.id === KOMARI_COMPAT_PACKAGE.id" :copy="komariCopy" />
       </div>
-      <p v-if="installError" class="plugin-error" role="alert">{{ trans[installError] }}</p>
+      <p v-if="installError" class="plugin-error" role="alert">{{ pluginErrorText(installError) }}</p>
       <footer class="plugin-import-footer">
         <a v-if="!onlineInstall" class="plugin-example-link" href="/plugin-examples/site-announcement.json" download>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg>
@@ -179,13 +190,43 @@
       @cancel="preventCloseWhileBusy" @close="clearDetails">
       <template v-if="activePlugin">
         <div class="plugin-dialog-header">
-          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : editingKomari ? trans.settings : nameOf(activePlugin) }}</h2>
+          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : editingKomari ? trans.settings : managingVersion ? versionCopy.title : nameOf(activePlugin) }}</h2>
           <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="detailDialog.close()">×</button>
         </div>
         <KomariCompatDetails v-if="editingKomari" v-model="komariDraft" v-model:allow-any-ip="komariAllowAnyIp"
           :copy="komariCopy" :disabled="busy || !confirmed" :save-label="trans.save"
           :error="detailError === 'komariInvalidAllowlist' ? komariCopy.invalid : trans[detailError]" configurable
           @save="saveKomariSettings" />
+        <div v-else-if="managingVersion" class="plugin-version-panel">
+          <p><strong>{{ nameOf(activePlugin) }}</strong></p>
+          <p>{{ versionCopy.current }}：<strong>v{{ activePlugin.version }}</strong></p>
+          <p>{{ versionCopy.manual }}</p>
+          <p v-if="catalogSource === 'bundled'" class="plugin-subtle">{{ trans.pluginCatalogBundled }}</p>
+          <div v-if="catalogBusy" class="plugin-version-loading" role="status" :aria-label="trans.pluginCatalogLoading">
+            <span class="plugin-spinner" aria-hidden="true"></span>
+          </div>
+          <p v-else-if="catalogError" class="plugin-error" role="alert">{{ trans.pluginCatalogUnavailable }}</p>
+          <p v-else-if="!managedReleases.length" class="plugin-subtle">{{ versionCopy.unavailable }}</p>
+          <template v-else>
+            <p v-if="latestManaged.version === activePlugin.version" class="plugin-subtle">{{ versionCopy.unchanged }}</p>
+            <button v-if="hasUpdate" class="btn btn-primary" type="button" :disabled="busy || !confirmed"
+              @click="switchVersion(latestManaged)">{{ versionCopy.update }} · v{{ latestManaged.version }}</button>
+            <div v-if="managedReleases.some(item => item.version !== activePlugin.version)" class="plugin-version-switch">
+              <label class="plugin-release-select">
+                <span>{{ versionCopy.select }}</span>
+                <select v-model="versionChoice" :aria-label="versionCopy.select" :disabled="busy || !confirmed">
+                  <option disabled value="">{{ versionCopy.select }}</option>
+                  <option v-for="(release, i) in managedReleases" :key="release.version" :value="release.version"
+                    :disabled="release.version === activePlugin.version">
+                    v{{ release.version }}{{ i === 0 ? ' · ' + versionCopy.latest : '' }}
+                  </option>
+                </select>
+              </label>
+              <button class="btn" type="button" :disabled="!selectedManaged || busy || !confirmed"
+                @click="switchVersion(selectedManaged)">{{ versionCopy.apply }}</button>
+            </div>
+          </template>
+        </div>
         <div v-else-if="!confirmRemove">
           <p class="plugin-subtle">{{ trans.pluginDeveloper }}：{{ activePlugin.developer }} · v{{ activePlugin.version }}</p>
           <p>{{ descriptionOf(activePlugin) }}</p>
@@ -200,11 +241,13 @@
           <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
         </div>
         <p v-if="detailError && !editingKomari"
-          class="plugin-error" role="alert">{{ trans[detailError] }}</p>
+          class="plugin-error" role="alert">{{ pluginErrorText(detailError) }}</p>
         <div class="plugin-dialog-actions plugin-dialog-footer">
           <button type="button" class="btn" :autofocus="confirmRemove" :disabled="busy"
             @click="detailDialog.close()">{{ confirmRemove ? trans.cancel : trans.close }}</button>
           <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
+          <button v-else-if="managingVersion" type="button" class="btn" :disabled="catalogBusy || busy"
+            @click="loadCatalog">{{ trans.refresh }}</button>
           <button v-if="confirmRemove" type="button" class="btn btn-red" :disabled="busy || !confirmed"
             @click="deletePlugin(activePlugin)">{{ trans.pluginRemove }}</button>
         </div>
@@ -222,10 +265,11 @@ import { parsePluginCatalog, previewImagePath } from '../../../../plugins/store/
 import PluginPreviewGallery from './PluginPreviewGallery.vue'
 import KomariCompatDetails from './KomariCompatDetails.vue'
 import { komariCompatCopy } from './komariCompatCopy.js'
+import { pluginVersionCopy } from './pluginVersionCopy.js'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
 import { KOMARI_COMPAT_PACKAGE } from '../../../../plugins/komariCompat/package.js'
 import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
-import { canRemovePlugin, filterAndSortPlugins } from './pluginList.js'
+import { canRemovePlugin, comparePluginVersions, filterAndSortPlugins, groupPluginReleases } from './pluginList.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
@@ -241,7 +285,10 @@ const filter = ref('all')
 const sort = ref('default')
 const installDialog = ref(null)
 const catalogDialog = ref(null)
-const catalogEntries = ref([])
+const catalogPackages = ref([])
+const catalogGroups = computed(() => groupPluginReleases(catalogPackages.value))
+const catalogEntries = computed(() => [...catalogGroups.value.values()].map(releases => releases[0]))
+const catalogVersioned = ref(false)
 const catalogPreviews = ref([])
 const catalogSource = ref('')
 const catalogBusy = ref(false)
@@ -264,13 +311,28 @@ const detailError = ref('')
 const komariDraft = ref('')
 const komariAllowAnyIp = ref(false)
 const editingKomari = ref(false)
+const managingVersion = ref(false)
+const versionChoice = ref('')
 const komariCopy = computed(() => komariCompatCopy(getLanguage()))
+const versionCopy = computed(() => pluginVersionCopy(getLanguage()))
+const previewVersions = computed(() => catalogGroups.value.get(preview.value?.manifest.id) ?? [])
+const canSwitchPlugin = plugin => plugin?.source === 'built_in' || plugin?.store_managed === true
+const managedReleases = computed(() => {
+  if (!catalogVersioned.value || !activePlugin.value || !canSwitchPlugin(activePlugin.value)) return []
+  return (catalogGroups.value.get(activePlugin.value.id) ?? [])
+    .filter(release => release.developer === activePlugin.value.developer && release.type === activePlugin.value.type)
+})
+const latestManaged = computed(() => managedReleases.value[0])
+const selectedManaged = computed(() => managedReleases.value.find(release => release.version === versionChoice.value))
+const hasUpdate = computed(() => latestManaged.value && comparePluginVersions(latestManaged.value.version, activePlugin.value.version) > 0)
 const busy = ref(false)
 const confirmed = ref(false)
 const hasLoaded = ref(false)
 let rowMenuFocus = null
 
-const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState', 'komariInvalidAllowlist']
+const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState', 'komariInvalidAllowlist',
+  'pluginVersionUnavailable', 'pluginVersionChanged', 'pluginNotStoreManaged', 'pluginCatalogUnavailable']
+const pluginErrorText = error => versionCopy.value[error] || props.trans[error]
 const nameOf = plugin => plugin.id === KOMARI_COMPAT_PACKAGE.id ? komariCopy.value.name
   : plugin.id === HISTORY_PACKAGE.id ? props.trans.advancedHistoryName : plugin.name
 const descriptionOf = plugin => plugin.id === KOMARI_COMPAT_PACKAGE.id ? komariCopy.value.description
@@ -302,24 +364,34 @@ async function loadCatalog() {
   catalogError.value = false
   try {
     const [result] = await Promise.all([
-      adminApi({ action: 'get_plugin_catalog' }, props.selectedApiIndex),
+      adminApi({ action: 'get_plugin_catalog', catalog_version: 4 }, props.selectedApiIndex),
       reload()
     ])
-    const { source, packages, previews = [] } = result.data ?? {}
+    const { source, packages, previews = [], catalog_version } = result.data ?? {}
     if (result.error || !['github', 'bundled'].includes(source) || !Array.isArray(packages)) throw new Error()
-    const catalog = parsePluginCatalog(JSON.stringify({ catalog_version: 3, packages, previews }))
+    const versioned = catalog_version === 4
+    const catalog = parsePluginCatalog(JSON.stringify({ catalog_version: versioned ? 4 : 3, packages, previews }))
     if (!catalog) throw new Error()
-    catalogEntries.value = catalog.packages
+    catalogPackages.value = catalog.packages
+    catalogVersioned.value = versioned
     catalogPreviews.value = catalog.previews
     catalogSource.value = source
   } catch {
-    catalogEntries.value = []
+    catalogPackages.value = []
+    catalogVersioned.value = false
     catalogPreviews.value = []
     catalogSource.value = ''
     catalogError.value = true
   } finally {
     catalogBusy.value = false
   }
+}
+
+function selectPreviewVersion(version) {
+  const manifest = previewVersions.value.find(item => item.version === version)
+  if (!manifest || !preview.value) return
+  preview.value = { ...preview.value, raw: JSON.stringify(manifest), manifest }
+  installError.value = ''
 }
 
 function previewCatalogManifest(entry) {
@@ -371,9 +443,12 @@ async function openPluginDialog(plugin, event, action = 'details') {
   komariDraft.value = Array.isArray(plugin.allowlist) ? plugin.allowlist.join('\n') : ''
   komariAllowAnyIp.value = plugin.allowAnyIp === true
   editingKomari.value = action === 'settings'
+  managingVersion.value = action === 'versions'
+  versionChoice.value = ''
   confirmRemove.value = removing
   await nextTick()
   detailDialog.value?.showModal()
+  if (managingVersion.value) void loadCatalog()
 }
 
 function clearInstall() {
@@ -389,6 +464,8 @@ function clearDetails() {
   komariDraft.value = ''
   komariAllowAnyIp.value = false
   editingKomari.value = false
+  managingVersion.value = false
+  versionChoice.value = ''
   if (rowMenuFocus?.isConnected) rowMenuFocus.focus()
   else searchInput.value?.focus()
   rowMenuFocus = null
@@ -398,6 +475,11 @@ async function reload() {
   const result = await adminApi({ action: 'get_plugins' }, props.selectedApiIndex)
   if (result.error || !Array.isArray(result.data?.plugins)) throw new Error('Unconfirmed plugin state')
   plugins.value = result.data.plugins
+  if (managingVersion.value && activePlugin.value) {
+    const updated = plugins.value.find(p => p.id === activePlugin.value.id)
+    if (updated) activePlugin.value = updated
+    else detailDialog.value?.close()
+  }
   confirmed.value = true
   hasLoaded.value = true
 }
@@ -470,7 +552,7 @@ async function previewManifest(files) {
   }
 }
 
-async function mutate(body, { errorTarget = error, success, onSuccess } = {}) {
+async function mutate(body, { errorTarget = error, success, successMessage, onSuccess } = {}) {
   if (busy.value || !confirmed.value) return
   busy.value = true
   errorTarget.value = ''
@@ -486,7 +568,7 @@ async function mutate(body, { errorTarget = error, success, onSuccess } = {}) {
     }
     await reload()
     onSuccess?.()
-    if (success) emit('notify', { type: 'success', message: props.trans[success] })
+    if (success || successMessage) emit('notify', { type: 'success', message: successMessage || props.trans[success] })
   } catch {
     // The write may have succeeded even if the response was lost. Reload before retrying.
     confirmed.value = false
@@ -496,7 +578,9 @@ async function mutate(body, { errorTarget = error, success, onSuccess } = {}) {
   }
 }
 
-const install = () => preview.value && !previewOnly.value && mutate({ action: 'install_plugin', manifest: preview.value.raw }, {
+const install = () => preview.value && !previewOnly.value && mutate(onlineInstall.value && catalogVersioned.value ? {
+  action: 'install_store_plugin', id: preview.value.manifest.id, version: preview.value.manifest.version, manifest: preview.value.raw
+} : { action: 'install_plugin', manifest: preview.value.raw }, {
   success: 'pluginInstalled',
   errorTarget: installError,
   onSuccess: () => {
@@ -507,6 +591,17 @@ const install = () => preview.value && !previewOnly.value && mutate({ action: 'i
     if (!catalogDialog.value?.open) searchInput.value?.focus()
   }
 })
+function switchVersion(release) {
+  if (!release || !activePlugin.value || release.version === activePlugin.value.version || catalogBusy.value) return
+  return mutate({
+    action: 'set_plugin_version', id: activePlugin.value.id, version: release.version,
+    expected_version: activePlugin.value.version, manifest: JSON.stringify(release)
+  }, {
+    errorTarget: detailError,
+    successMessage: versionCopy.value.updated,
+    onSuccess: () => { versionChoice.value = '' }
+  })
+}
 const toggle = plugin => mutate(plugin.source === 'built_in'
   ? { action: plugin.id === KOMARI_COMPAT_PACKAGE.id ? 'set_komari_compat' : 'set_advanced_history', enabled: !plugin.enabled }
   : { action: 'set_imported_plugin', id: plugin.id, enabled: !plugin.enabled }, {

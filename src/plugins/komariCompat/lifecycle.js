@@ -1,9 +1,10 @@
 import { parseAllowlist } from './allowlist.js';
-import { KOMARI_COMPAT_PACKAGE } from './package.js';
+import { getKomariPackage, KOMARI_COMPAT_PACKAGE } from './package.js';
 import { AppError, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
 
 const KEY = 'plugin:komari-compat:policy';
-const DISABLED = JSON.stringify({ enabled: false, allowAnyIp: false, allowlist: [] });
+const BASE = KOMARI_COMPAT_PACKAGE.version;
+const disabledPolicy = version => ({ version, enabled: false, allowAnyIp: false, allowlist: [] });
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 export async function getKomariCompat(db) {
@@ -14,17 +15,31 @@ export async function getKomariCompat(db) {
   const ranges = parseAllowlist(stored?.allowlist);
   if (!ranges || typeof stored?.enabled !== 'boolean' ||
       (stored.allowAnyIp !== undefined && typeof stored.allowAnyIp !== 'boolean')) throw new Error('Invalid Komari compatibility policy');
-  return { enabled: stored.enabled, allowAnyIp: stored.allowAnyIp === true, allowlist: ranges.map(range => range.entry), ranges };
+  // Before pins existed the deployed runtime was exactly this baseline.
+  const version = Object.hasOwn(stored, 'version') ? stored.version : BASE;
+  return { version, enabled: stored.enabled, allowAnyIp: stored.allowAnyIp === true, allowlist: ranges.map(range => range.entry), ranges };
 }
 
-export function komariCompatEntry({ enabled, allowAnyIp, allowlist }) {
-  return { ...KOMARI_COMPAT_PACKAGE, source: 'built_in', removable: true, enabled, allowAnyIp, allowlist };
+export function komariCompatEntry({ version, enabled, allowAnyIp, allowlist }) {
+  const pkg = getKomariPackage(version);
+  return { ...(pkg || KOMARI_COMPAT_PACKAGE), version, source: 'built_in', removable: true, enabled: !!pkg && enabled, allowAnyIp, allowlist };
 }
 
-export async function installKomariCompat(db) {
+export async function installKomariCompat(db, version = BASE) {
+  if (!getKomariPackage(version)) return null;
+  const policy = disabledPolicy(version);
   const { meta } = await db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
-    .bind(KEY, DISABLED).run();
-  return meta.changes ? komariCompatEntry({ enabled: false, allowAnyIp: false, allowlist: [] }) : null;
+    .bind(KEY, JSON.stringify(policy)).run();
+  return meta.changes ? komariCompatEntry(policy) : null;
+}
+
+export async function setKomariVersion(db, expected, next) {
+  if (!getKomariPackage(next)) return false;
+  const { meta } = await db.prepare(`
+    UPDATE settings SET value = json_set(value,'$.version',?)
+    WHERE key = ? AND COALESCE(json_extract(value,'$.version'),?) = ?
+  `).bind(next, KEY, BASE, expected).run();
+  return meta.changes > 0;
 }
 
 export async function removeKomariCompat(db) {

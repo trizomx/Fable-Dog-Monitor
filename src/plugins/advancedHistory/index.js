@@ -8,29 +8,40 @@ import { createSuccessResponse, createBadRequestResponse, createNotFoundResponse
 import { getOnlineHistory } from './onlineHistory.js';
 import { getHistoryInstallation, setHistoryEnabled } from './lifecycle.js';
 
-const ONLINE_DAYS = [1, 7, 30];
+const RUNTIMES = Object.freeze({
+  '0.1.0': Object.freeze({ onlineDays: Object.freeze([1, 7, 30]), maxHours: 720, getOnlineHistory })
+});
+const BASE = '0.1.0';
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
-async function isAdvancedHistoryEnabled(db) {
-  return (await getHistoryInstallation(db)).enabled;
+function historyRuntime(version) {
+  return Object.hasOwn(RUNTIMES, version) ? RUNTIMES[version] : null;
+}
+export const hasHistoryRuntime = version => Boolean(historyRuntime(version));
+
+async function getEnabledRuntime(db) {
+  const { enabled, version } = await getHistoryInstallation(db);
+  return enabled ? historyRuntime(version) : null;
 }
 
-export function historyCapabilities(enabled) {
+export function historyCapabilities(enabled, version = BASE) {
+  const runtime = enabled ? historyRuntime(version) : null;
   return {
-    enabled,
-    online_history_days: enabled ? [...ONLINE_DAYS] : [],
-    metric_history_max_hours: enabled ? MAX_HISTORY_HOURS : 168
+    enabled: Boolean(runtime),
+    online_history_days: runtime ? [...runtime.onlineDays] : [],
+    metric_history_max_hours: runtime?.maxHours ?? 168
   };
 }
 
 export async function getAdvancedHistoryCapabilities(db) {
-  return historyCapabilities(await isAdvancedHistoryEnabled(db));
+  const { enabled, version } = await getHistoryInstallation(db);
+  return historyCapabilities(enabled, version);
 }
 
 export async function handleSetAdvancedHistory({ env, data }) {
   if (typeof data.enabled !== 'boolean') return createBadRequestResponse('enabled must be a boolean');
   if (!await setHistoryEnabled(env.DB, data.enabled)) return createNotFoundResponse('pluginNotInstalled');
-  return createSuccessResponse({ advanced_history: historyCapabilities(data.enabled) }, NO_STORE);
+  return createSuccessResponse({ advanced_history: await getAdvancedHistoryCapabilities(env.DB) }, NO_STORE);
 }
 
 function unavailable() {
@@ -42,17 +53,18 @@ function unavailable() {
 // Extension point called only for non-core history periods, before data/cache access.
 export async function checkExtendedMetricHistory(db, hours, isLoggedIn) {
   if (hours !== MAX_HISTORY_HOURS) return createBadRequestResponse('Invalid hours parameter');
-  if (!await isAdvancedHistoryEnabled(db)) return unavailable();
+  if ((await getEnabledRuntime(db))?.maxHours !== hours) return unavailable();
   return isLoggedIn ? null : createUnauthorizedResponse();
 }
 
 export async function handleServerOnlineHistoryAPI(request, env, sys) {
-  if (!await isAdvancedHistoryEnabled(env.DB)) return unavailable();
+  const runtime = await getEnabledRuntime(env.DB);
+  if (!runtime) return unavailable();
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id');
   const days = Number(searchParams.get('days') ?? 1);
   if (!id) return createBadRequestResponse('Missing ID');
-  if (!ONLINE_DAYS.includes(days)) return createBadRequestResponse('Invalid days parameter');
+  if (!runtime.onlineDays.includes(days)) return createBadRequestResponse('Invalid days parameter');
 
   const isLoggedIn = await checkAuth(request, env, sys);
   const canViewPrivate = isLoggedIn || hasAppPasswordAccess(request, sys);
@@ -67,7 +79,7 @@ export async function handleServerOnlineHistoryAPI(request, env, sys) {
   try {
     const { latestReportUpdates } = await getRealtimeStateForServers(env, [id]);
     const timestamps = latestReportUpdates.flatMap(update => update.samples.map(sample => Number(sample.ts)));
-    return createSuccessResponse(await getOnlineHistory(env.DB, server, days, Date.now(), timestamps), {
+    return createSuccessResponse(await runtime.getOnlineHistory(env.DB, server, days, Date.now(), timestamps), {
       'Cache-Control': 'private, no-store'
     });
   } catch (error) {

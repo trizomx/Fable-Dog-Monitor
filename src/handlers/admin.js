@@ -21,7 +21,7 @@ import { isValidTrafficCorrection, normalizeConnectionMode, normalizePingMode, n
 import { scheduleAgentConfigChanged, scheduleAgentReportModeChanged } from '../utils/agentConfigNotify.js';
 import { detectBillingCycle, detectCurrencySymbol, normalizeBillingCycle, normalizeCurrency, normalizePrice, renewExpireDateIfNeeded } from '../utils/serverBilling.js';
 import { THEME_PREVIEW_AUTH_TTL_SECONDS } from '../utils/config.js';
-import { handleGetPlugins, handleInstallPlugin, handleSetImportedPlugin, handleRemovePlugin } from '../plugins/store/index.js';
+import { handleGetPlugins, handleInstallPlugin, handleInstallStorePlugin, handleSetPluginVersion, handleSetImportedPlugin, handleRemovePlugin } from '../plugins/store/index.js';
 import { handleGetPluginCatalog } from '../plugins/store/catalog.js';
 import { handleSetAdvancedHistory } from '../plugins/advancedHistory/index.js';
 import { handleSetKomariCompat } from '../plugins/komariCompat/lifecycle.js';
@@ -959,6 +959,8 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   get_plugins: handleGetPlugins,
   get_plugin_catalog: handleGetPluginCatalog,
   install_plugin: handleInstallPlugin,
+  install_store_plugin: handleInstallStorePlugin,
+  set_plugin_version: handleSetPluginVersion,
   set_imported_plugin: handleSetImportedPlugin,
   remove_plugin: handleRemovePlugin,
   set_advanced_history: handleSetAdvancedHistory,

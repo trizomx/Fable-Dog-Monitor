@@ -11,14 +11,18 @@ export const HISTORY_PACKAGE = Object.freeze({
 });
 export const HISTORY_PACKAGE_FILE = `advanced-history-${HISTORY_PACKAGE.version}.json`;
 export const HISTORY_PACKAGE_URL = `/plugin-packages/advanced-history/${HISTORY_PACKAGE_FILE}`;
+// Keep this baseline and its runtime when later versions are shipped.
+export const HISTORY_PACKAGES = Object.freeze([HISTORY_PACKAGE]);
+export const getHistoryPackage = version => HISTORY_PACKAGES.find(pkg => pkg.version === version);
 
 // Reject unknown fields/versions and all runtime parameters. Key ordering and indentation
 // are immaterial. Always return host-owned metadata, never user-supplied runtime dispatch.
 export function matchesHistoryPackage(value) {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-    && Object.keys(value).length === Object.keys(HISTORY_PACKAGE).length
-    && Object.keys(HISTORY_PACKAGE).every(key => Object.hasOwn(value, key) && (key === 'config'
+  const pkg = getHistoryPackage(value?.version);
+  return pkg && value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === Object.keys(pkg).length
+    && Object.keys(pkg).every(key => Object.hasOwn(value, key) && (key === 'config'
       ? value.config !== null && typeof value.config === 'object' && !Array.isArray(value.config)
         && Object.keys(value.config).length === 0
-      : value[key] === HISTORY_PACKAGE[key]));
+      : value[key] === pkg[key])) ? pkg : null;
 }

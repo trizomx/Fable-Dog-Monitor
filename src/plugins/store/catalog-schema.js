@@ -4,6 +4,7 @@ import { isStorePluginId, parsePluginManifest } from './manifest.js';
 
 export const MAX_CATALOG_BYTES = 32 * 1024;
 export const MAX_CATALOG_PACKAGES = 16;
+export const MAX_CATALOG_RELEASES_PER_PLUGIN = 8;
 export const MAX_PREVIEW_IMAGES = 4;
 
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
@@ -44,16 +45,26 @@ export function parsePluginCatalog(raw) {
     const catalog = JSON.parse(raw);
     if (catalog?.catalog_version === 1) {
       if (!exactKeys(catalog, ['catalog_version','packages'])) return null;
-    } else if (catalog?.catalog_version === 2 || catalog?.catalog_version === 3) {
+    } else if ([2, 3, 4].includes(catalog?.catalog_version)) {
       if (!exactKeys(catalog, ['catalog_version','packages','previews'])) return null;
     } else return null;
-    if (!Array.isArray(catalog.packages) || catalog.packages.length > MAX_CATALOG_PACKAGES) return null;
+    const versioned = catalog.catalog_version === 4;
+    const max = versioned ? MAX_CATALOG_PACKAGES * MAX_CATALOG_RELEASES_PER_PLUGIN : MAX_CATALOG_PACKAGES;
+    if (!Array.isArray(catalog.packages) || catalog.packages.length > max) return null;
     const ids = new Set();
+    const groups = new Map();
     const packages = [];
     for (const entry of catalog.packages) {
       const manifest = parsePluginManifest(JSON.stringify(entry));
-      if (!manifest || ids.has(manifest.id) || (manifest.id === KOMARI_COMPAT_PACKAGE.id && catalog.catalog_version !== 3)) return null;
+      if (!manifest || (!versioned && ids.has(manifest.id)) ||
+          (manifest.id === KOMARI_COMPAT_PACKAGE.id && catalog.catalog_version < 3)) return null;
+      const group = groups.get(manifest.id);
+      if (group && (group.type !== manifest.type || group.developer !== manifest.developer ||
+          group.versions.size >= MAX_CATALOG_RELEASES_PER_PLUGIN || group.versions.has(manifest.version))) return null;
+      if (group) group.versions.add(manifest.version);
+      else groups.set(manifest.id, { type: manifest.type, developer: manifest.developer, versions: new Set([manifest.version]) });
       ids.add(manifest.id);
+      if (ids.size > MAX_CATALOG_PACKAGES) return null;
       packages.push(manifest);
     }
     const previews = readPreviews(catalog.catalog_version === 1 ? [] : catalog.previews, ids);

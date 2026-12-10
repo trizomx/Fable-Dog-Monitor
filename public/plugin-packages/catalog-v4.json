@@ -1,0 +1,40 @@
+{
+  "catalog_version": 4,
+  "packages": [
+    {
+      "manifest_version": 1,
+      "id": "advanced_history",
+      "name": "Uptime and 30-day history",
+      "developer": "Fable Dog Monitor",
+      "version": "0.1.0",
+      "description": "Server uptime for 1, 7 and 30 days, and up to 30 days of metric history.",
+      "type": "bundled_runtime",
+      "config": {}
+    },
+    {
+      "manifest_version": 1,
+      "id": "komari-compat",
+      "name": "Komari nodes compatibility",
+      "developer": "Fable Dog Monitor",
+      "version": "0.1.0",
+      "description": "Public node metadata in the Komari 1.6.2 format on a separate, IP-allowlisted endpoint.",
+      "type": "bundled_runtime",
+      "config": {}
+    }
+  ],
+  "previews": [
+    {
+      "id": "advanced_history",
+      "images": [
+        {
+          "file": "preview-30-day-metrics.webp",
+          "alt": "哪吒主题演示节点的 30 天历史指标，包括 CPU、内存和硬盘。"
+        },
+        {
+          "file": "preview-uptime.webp",
+          "alt": "哪吒主题演示节点的在线率、累计在线与离线时长，以及每日在线记录。"
+        }
+      ]
+    }
+  ]
+}

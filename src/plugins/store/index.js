@@ -1,10 +1,12 @@
-import { historyCapabilities } from '../advancedHistory/index.js';
+import { hasHistoryRuntime, historyCapabilities } from '../advancedHistory/index.js';
 import { AppError, createBadRequestResponse, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
-import { getHistoryInstallation, reinstallHistory, uninstallHistory } from '../advancedHistory/lifecycle.js';
-import { HISTORY_PACKAGE } from '../advancedHistory/package.js';
+import { getHistoryInstallation, reinstallHistory, setHistoryVersion, uninstallHistory } from '../advancedHistory/lifecycle.js';
+import { getHistoryPackage, HISTORY_PACKAGE } from '../advancedHistory/package.js';
 import { KOMARI_COMPAT_PACKAGE } from '../komariCompat/package.js';
-import { getKomariCompat, komariCompatEntry, installKomariCompat, removeKomariCompat } from '../komariCompat/lifecycle.js';
-import { ANNOUNCEMENT_TYPE, isStorePluginId, MAX_IMPORTED_PLUGINS, parsePluginManifest } from './manifest.js';
+import { hasKomariRuntime } from '../komariCompat/nodes.js';
+import { getKomariCompat, komariCompatEntry, installKomariCompat, removeKomariCompat, setKomariVersion } from '../komariCompat/lifecycle.js';
+import { loadPluginCatalog } from './catalog.js';
+import { ANNOUNCEMENT_TYPE, isPluginVersion, isStorePluginId, MAX_IMPORTED_PLUGINS, parsePluginManifest } from './manifest.js';
 
 const STORE_KEY_PREFIX = 'plugin:manifest:';
 const STORE_KEYS = STORE_KEY_PREFIX + '*';
@@ -19,7 +21,7 @@ async function listImportedPlugins(db) {
       const stored = JSON.parse(row.value);
       const manifest = parsePluginManifest(JSON.stringify(stored.manifest));
       if (manifest?.type !== ANNOUNCEMENT_TYPE || row.key !== STORE_KEY_PREFIX + manifest.id) return [];
-      return [{ ...manifest, source: 'imported', enabled: stored.enabled === true }];
+      return [{ ...manifest, source: 'imported', enabled: stored.enabled === true, ...(stored.store_managed === true ? { store_managed: true } : {}) }];
     } catch {
       return [];
     }
@@ -32,43 +34,116 @@ export async function getPublicSiteNotices(db) {
     .map(({ id, name, config: { level, message } }) => ({ id, title: name, level, message }));
 }
 
-function historyEntry(enabled) {
-  return { ...HISTORY_PACKAGE, source: 'built_in', removable: true, enabled };
+function historyEntry(enabled, version = HISTORY_PACKAGE.version) {
+  return { ...(getHistoryPackage(version) || HISTORY_PACKAGE), version, source: 'built_in', removable: true, enabled };
 }
 
 export async function handleGetPlugins({ env }) {
-  const [{ installed, enabled }, komari, imported] = await Promise.all([
+  const [{ installed, enabled, version }, komari, imported] = await Promise.all([
     getHistoryInstallation(env.DB), getKomariCompat(env.DB), listImportedPlugins(env.DB)
   ]);
   return createSuccessResponse({
-    advanced_history: historyCapabilities(enabled), // Preserves the first admin panel's capability contract.
-    plugins: [...(installed ? [historyEntry(enabled)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...imported]
+    advanced_history: historyCapabilities(enabled, version), // Preserves the first admin panel's capability contract.
+    plugins: [...(installed ? [historyEntry(enabled, version)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...imported]
   }, NO_STORE);
 }
 
 export async function handleInstallPlugin({ env, data }) {
   const manifest = parsePluginManifest(data.manifest);
   if (!manifest) return createBadRequestResponse('pluginInvalidManifest');
+  return installPlugin(env, manifest);
+}
+
+async function installPlugin(env, manifest, storeManaged = false) {
+  if (!runtimeAvailable(manifest)) return mutationError('pluginVersionUnavailable', 404);
   if (manifest.id === HISTORY_PACKAGE.id) {
-    if (!await reinstallHistory(env.DB)) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
-    return createSuccessResponse({ plugin: historyEntry(false) }, NO_STORE);
+    if (!await reinstallHistory(env.DB, manifest.version)) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
+    return createSuccessResponse({ plugin: historyEntry(false, manifest.version) }, NO_STORE);
   }
   if (manifest.id === KOMARI_COMPAT_PACKAGE.id) {
-    const plugin = await installKomariCompat(env.DB);
+    const plugin = await installKomariCompat(env.DB, manifest.version);
     if (!plugin) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
     return createSuccessResponse({ plugin }, NO_STORE);
   }
   const key = STORE_KEY_PREFIX + manifest.id;
+  const provenance = storeManaged ? { store_managed: true, store_developer: manifest.developer } : {};
   const result = await env.DB.prepare(
     `INSERT INTO settings (key, value)
      SELECT ?, ? WHERE (SELECT COUNT(*) FROM settings WHERE key GLOB ?) < ?
      ON CONFLICT(key) DO NOTHING`
-  ).bind(key, JSON.stringify({ manifest, enabled: false }), STORE_KEYS, MAX_IMPORTED_PLUGINS).run();
+  ).bind(key, JSON.stringify({ manifest, enabled: false, ...provenance }), STORE_KEYS, MAX_IMPORTED_PLUGINS).run();
   if (!result.meta.changes) {
     const existing = await env.DB.prepare('SELECT key FROM settings WHERE key = ?').bind(key).first();
     return createErrorResponse(new AppError(existing ? 'pluginAlreadyInstalled' : 'pluginStoreFull', 409), false);
   }
-  return createSuccessResponse({ plugin: { ...manifest, source: 'imported', enabled: false } }, NO_STORE);
+  return createSuccessResponse({ plugin: { ...manifest, source: 'imported', enabled: false, ...(storeManaged ? { store_managed: true } : {}) } }, NO_STORE);
+}
+
+const mutationError = (message, status) => createErrorResponse(new AppError(message, status), false);
+const validId = id => id === HISTORY_PACKAGE.id || isStorePluginId(id);
+const runtimeAvailable = manifest => manifest.id === HISTORY_PACKAGE.id ? hasHistoryRuntime(manifest.version)
+  : manifest.id === KOMARI_COMPAT_PACKAGE.id ? hasKomariRuntime(manifest.version) : manifest.type === ANNOUNCEMENT_TYPE;
+
+async function selectedCatalogRelease(env, data) {
+  if (!validId(data.id) || !isPluginVersion(data.version)) return { error: mutationError('pluginInvalidState', 400) };
+  const catalog = await loadPluginCatalog(env, true);
+  if (!catalog) return { error: mutationError('pluginCatalogUnavailable', 502) };
+  const manifest = catalog.packages.find(pkg => pkg.id === data.id && pkg.version === data.version);
+  if (!manifest || !runtimeAvailable(manifest)) return { error: mutationError('pluginVersionUnavailable', 404) };
+  // Confirm the exact manifest that the user previewed, not just its version.
+  // The remote source cannot silently replace a version between preview and click.
+  const snapshot = parsePluginManifest(data.manifest);
+  if (!snapshot || JSON.stringify(snapshot) !== JSON.stringify(manifest)) {
+    return { error: mutationError('pluginVersionChanged', 409) };
+  }
+  return { manifest };
+}
+
+export async function handleInstallStorePlugin({ env, data }) {
+  const { manifest, error } = await selectedCatalogRelease(env, data);
+  return error || installPlugin(env, manifest, true);
+}
+
+export async function handleSetPluginVersion({ env, data }) {
+  if (!isPluginVersion(data.expected_version)) return mutationError('pluginInvalidState', 400);
+  const { manifest, error } = await selectedCatalogRelease(env, data);
+  if (error) return error;
+  const db = env.DB;
+  const { id, version } = manifest;
+  const expected = data.expected_version;
+  let changed;
+  if (id === HISTORY_PACKAGE.id || id === KOMARI_COMPAT_PACKAGE.id) {
+    const history = id === HISTORY_PACKAGE.id;
+    const current = history ? await getHistoryInstallation(db) : await getKomariCompat(db);
+    if (!current || current.installed === false) return createNotFoundResponse('pluginNotInstalled');
+    if (current.version !== expected) return mutationError('pluginVersionChanged', 409);
+    if (version === expected) return createSuccessResponse({ id, version, unchanged: true }, NO_STORE);
+    changed = await (history ? setHistoryVersion : setKomariVersion)(db, expected, version);
+  } else {
+    const key = STORE_KEY_PREFIX + id;
+    const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+    if (!row) return createNotFoundResponse('pluginNotInstalled');
+    let stored;
+    try { stored = JSON.parse(row.value); } catch {}
+    const current = parsePluginManifest(JSON.stringify(stored?.manifest));
+    if (stored?.store_managed !== true || !current || current.type !== ANNOUNCEMENT_TYPE ||
+        current.id !== id || stored.store_developer !== manifest.developer || current.developer !== manifest.developer) {
+      return mutationError('pluginNotStoreManaged', 409);
+    }
+    if (current.version !== expected) return mutationError('pluginVersionChanged', 409);
+    if (version === expected) return createSuccessResponse({ id, version, unchanged: true }, NO_STORE);
+    // The only imported runtime is a plain announcement: message and level
+    // are release content, not user-configured settings. Replace the release
+    // but leave the enclosing installation (including enabled) intact.
+    const { meta } = await db.prepare(`
+      UPDATE settings SET value = json_set(value, '$.manifest', json(?)) WHERE key = ?
+         AND json_extract(value, '$.manifest.version') = ?
+         AND json_extract(value, '$.store_managed') = 1
+         AND json_extract(value, '$.store_developer') = ?
+    `).bind(JSON.stringify(manifest), key, expected, manifest.developer).run();
+    changed = Boolean(meta.changes);
+  }
+  return changed ? createSuccessResponse({ id, version }, NO_STORE) : mutationError('pluginVersionChanged', 409);
 }
 
 export async function handleSetImportedPlugin({ env, data }) {

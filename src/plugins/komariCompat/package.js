@@ -13,12 +13,16 @@ export const KOMARI_COMPAT_PACKAGE = Object.freeze({
 });
 export const KOMARI_MODEL_URL = 'https://github.com/komari-monitor/komari/blob/ae1ae2a2e2df78dfdc262639f6d20734fd9dacbb/database/models/models.go#L11-L45';
 export const KOMARI_MAX_ALLOWLIST = 64;
+export const KOMARI_PACKAGES = Object.freeze([KOMARI_COMPAT_PACKAGE]);
+export const getKomariPackage = version => KOMARI_PACKAGES.find(pkg => pkg.version === version);
 
 export function matchesKomariCompatPackage(value) {
-  const keys = Object.keys(KOMARI_COMPAT_PACKAGE);
+  const pkg = getKomariPackage(value?.version);
+  if (!pkg) return null;
+  const keys = Object.keys(pkg);
   return value && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === keys.length
     && keys.every(key => Object.hasOwn(value, key) && (key === 'config'
       ? value.config && typeof value.config === 'object' && !Array.isArray(value.config) && Object.keys(value.config).length === 0
-      : value[key] === KOMARI_COMPAT_PACKAGE[key]));
+      : value[key] === pkg[key])) ? pkg : null;
 }
