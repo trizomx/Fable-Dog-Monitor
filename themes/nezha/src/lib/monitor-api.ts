@@ -1,4 +1,5 @@
 import { ApiError, requestJson } from "./http";
+import { readCloudflareUsage } from "./cloudflare-usage";
 import { safeLocalStorage } from "./storage";
 import type { OnlineHistoryData } from "@/types/nezha-api";
 
@@ -15,7 +16,7 @@ export const verificationExpired = "monitor:verification-expired";
 
 export const accessExpired = "monitor:access-expired";
 export type SiteConfig = {
-	features?: { monitor_latency?: boolean; fable_public_notices?: unknown; fable_notice_events?: unknown };
+	features?: { monitor_latency?: boolean; fable_public_notices?: unknown; fable_notice_events?: unknown; fable_cloudflare_usage?: boolean };
 	/** Local identity generation; never sent to the Worker. */
 	historySession?: number;
 	/** Browser clock at the start of the config request, for ordering notice read acknowledgments. */
@@ -72,7 +73,7 @@ type NodeSnapshot = {
 
 let turnstileEnabled = true;
 
-async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
+async function read<T>(path: string, signal?: AbortSignal, challenge?: string, updateAccess = true) {
 	const headers = new Headers();
 	const token = safeLocalStorage.getItem("jwt_token");
 	if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -89,7 +90,7 @@ async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
 			credentials: "include",
 		});
 	} catch (error) {
-		if (signal?.aborted) throw error;
+		if (!updateAccess || signal?.aborted) throw error;
 		if (error instanceof ApiError && error.status === 403 && turnstileEnabled) {
 			safeLocalStorage.removeItem(verificationKey);
 			if (path !== "/api/config")
@@ -116,6 +117,11 @@ async function read<T>(path: string, signal?: AbortSignal, challenge?: string) {
 			);
 		throw error;
 	}
+}
+
+// A fallback error or a change in optional usage permissions must not disrupt ordinary notifications.
+export async function fetchCachedCloudflareUsage(signal?: AbortSignal) {
+	return readCloudflareUsage(await read<unknown>("/api/cloudflare-usage", signal, undefined, false));
 }
 
 export function fetchNoticePage(page: number, signal?: AbortSignal) {

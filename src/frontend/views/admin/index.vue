@@ -182,6 +182,7 @@
             :test-notification-loading="testNotificationLoading"
             :notification-saving="notificationSaving"
             :d1-usage-loading="d1UsageLoading"
+            :d1-usage-observed-at="d1UsageCached?.observed_at || 0"
             @toggle-password="togglePassword"
             @toggle-admin-password-change="toggleAdminPasswordChange"
             @save-settings-card="saveSettingsCard"
@@ -191,6 +192,8 @@
             @send-test-notification="sendTestNotification"
             @save-notification-card="saveNotificationCard"
             @query-d1-usage="queryD1Usage"
+            @load-d1-usage="loadCachedD1Usage"
+            @view-d1-usage="d1UsageResult = d1UsageCached"
           />
 
           <DatabasePanel
@@ -417,11 +420,11 @@
           </div>
 
           <div class="mb-4">
-            <div class="warning-box mb-4">
-              {{ getMessage(d1UsageResult.message) || trans.d1UsageQueried }}
+            <div class="mb-4 text-muted text-sm">
+              {{ trans.cfUsageLastChecked || 'Last query' }}：{{ new Date(d1UsageResult.observed_at).toLocaleString() }}
             </div>
-            <div class="quota-section">
-              <div class="quota-section-title">{{ trans.todayUsage }}</div>
+            <div v-if="d1UsageResult.usage.today" class="quota-section">
+              <div class="quota-section-title">{{ trans.todayUsage }}（{{ d1UsageResult.usage.today_date }} UTC）</div>
               <div class="quota-progress-list">
                 <div class="quota-progress-item">
                   <div class="flex-justify-between text-sm mb-1">
@@ -488,8 +491,8 @@
               </div>
             </div>
 
-            <div class="quota-section mt-4">
-              <div class="quota-section-title">{{ trans.yesterdayUsage }}</div>
+            <div v-if="d1UsageResult.usage.yesterday" class="quota-section mt-4">
+              <div class="quota-section-title">{{ trans.yesterdayUsage }}（{{ d1UsageResult.usage.yesterday_date }} UTC）</div>
               <div class="quota-progress-list">
                 <div class="quota-progress-item">
                   <div class="flex-justify-between text-sm mb-1">
@@ -1000,6 +1003,9 @@ const settings = ref({
   public_notice_enabled: false,
   public_notice_guest_enabled: true,
   public_notice_guest_shared: true,
+  cloudflare_usage_front_enabled: false,
+  cloudflare_usage_guest_enabled: false,
+  cloudflare_usage_rule: null,
   show_tf: true,
   show_three_net_details: true,
   wss_report_enabled: true,
@@ -1220,6 +1226,18 @@ const dbOperation = ref('')
 const dbLoading = ref(false)
 const d1UsageLoading = ref(false)
 const d1UsageResult = ref(null)
+const d1UsageState = ref(null)
+let d1UsageReadGeneration = 0
+const d1UsageScope = () => [selectedApiIndex.value, String(settings.value.cloudflare_account_id || '').trim(), String(settings.value.cloudflare_token || '').trim()]
+const sameD1UsageScope = (a, b) => a.every((value,index) => value === b[index])
+const d1UsageCached = computed(() => d1UsageState.value && sameD1UsageScope(d1UsageState.value.scope,d1UsageScope()) ? d1UsageState.value.data : null)
+watch(d1UsageScope, (current,previous) => {
+  if (!sameD1UsageScope(current,previous)) {
+    ++d1UsageReadGeneration
+    d1UsageResult.value = null
+    d1UsageState.value = null
+  }
+})
 const adminToasts = ref([])
 const toastQueue = createAdminToastQueue({ onChange: (toasts) => { adminToasts.value = toasts } })
 const notifyAdmin = toastQueue.push
@@ -1621,6 +1639,9 @@ const loadSettings = async () => {
         public_notice_enabled: settingsData.public_notice_enabled === 'true',
         public_notice_guest_enabled: settingsData.public_notice_guest_enabled !== 'false',
         public_notice_guest_shared: settingsData.public_notice_guest_shared !== 'false',
+        cloudflare_usage_front_enabled: settingsData.cloudflare_usage_front_enabled === 'true',
+        cloudflare_usage_guest_enabled: settingsData.cloudflare_usage_guest_enabled === 'true',
+        cloudflare_usage_rule: settingsData.cloudflare_usage_rule || null,
         show_tf: settingsData.show_tf === 'true',
         show_three_net_details: settingsData.show_three_net_details === 'true' || settingsData.show_three_net_details === true,
         wss_report_enabled: settingsData.wss_report_enabled === 'true' || settingsData.wss_report_enabled === true,
@@ -1682,6 +1703,7 @@ const loadSettings = async () => {
       apiSecret.value = data.api_secret || ''
       // 只有已保存到服务端的自动发现开关才提供复制安装命令，避免复制出当前并未生效的命令
       savedAutoDiscovery.value = settings.value.auto_discovery
+      if (activeTab.value === 'settings') void nextTick(loadCachedD1Usage)
     }
   } catch (e) {
     console.error('[ERROR] Load settings failed:', e)
@@ -1776,6 +1798,8 @@ const saveSettingsCard = async (section) => {
       public_notice_enabled: String(settings.value.public_notice_enabled),
       public_notice_guest_enabled: String(settings.value.public_notice_guest_enabled),
       public_notice_guest_shared: String(settings.value.public_notice_guest_shared),
+      cloudflare_usage_front_enabled: String(settings.value.cloudflare_usage_front_enabled),
+      cloudflare_usage_guest_enabled: String(settings.value.cloudflare_usage_guest_enabled),
     }
   } else if (section === 'display') {
     const current = settings.value
@@ -1818,6 +1842,7 @@ const saveSettingsCard = async (section) => {
     if (section === 'credentials' && settings.value.jwt_secret === fields.jwt_secret) settings.value.jwt_secret = ''
     if (section === 'appearance-extra') applyMikusThemeOptions(themeOptions)
     notifySuccess(trans.value.saveSuccess)
+    if (section === 'cloudflare') void loadCachedD1Usage()
   } catch (error) {
     if (settings.value === draft && index === selectedApiIndex.value) notifyError(error.message)
   } finally {
@@ -2656,25 +2681,35 @@ const closeDbModal = () => {
   }
 }
 
+const loadCachedD1Usage = async () => {
+  const scope = d1UsageScope()
+  if (d1UsageLoading.value || !scope[1] || !scope[2]) return
+  const generation = ++d1UsageReadGeneration
+  try {
+    const result = await adminApiForSite({ action:'d1_usage_cached', cloudflare_account_id:scope[1], cloudflare_token:scope[2] })
+    if (generation !== d1UsageReadGeneration || !sameD1UsageScope(scope,d1UsageScope()) || result.error || !result.data?.success) return
+    d1UsageState.value = { scope, data:result.data.snapshot }
+    if (d1UsageResult.value && result.data.snapshot) d1UsageResult.value = result.data.snapshot
+  } catch { /* The last result remains visible if the cached read fails. */ }
+}
+
 const queryD1Usage = async () => {
   if (d1UsageLoading.value) return
+  const scope = d1UsageScope()
+  ++d1UsageReadGeneration
   d1UsageLoading.value = true
-  d1UsageResult.value = null
-
   try {
-    const result = await adminApiForSite({
-      action: 'd1_usage',
-      cloudflare_account_id: settings.value.cloudflare_account_id,
-      cloudflare_token: settings.value.cloudflare_token
-    })
+    const result = await adminApiForSite({ action:'d1_usage', cloudflare_account_id:scope[1], cloudflare_token:scope[2] })
+    if (!sameD1UsageScope(scope,d1UsageScope())) return
     if (!result.error && result.data?.success) {
+      d1UsageState.value = { scope, data:result.data }
       d1UsageResult.value = result.data
     } else {
       const message = result.error || result.data?.error || result.data?.message
       notifyError(getMessage(message) || message || trans.value.operationFailed)
     }
   } catch (e) {
-    notifyError(getMessage(e.message) || e.message || trans.value.operationFailed)
+    if (sameD1UsageScope(scope,d1UsageScope())) notifyError(getMessage(e.message) || e.message || trans.value.operationFailed)
   } finally {
     d1UsageLoading.value = false
   }

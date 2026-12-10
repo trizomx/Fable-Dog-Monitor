@@ -1,3 +1,4 @@
+import { canViewCloudflareUsage, readCloudflareUsage, checkCloudflareUsage } from './features/cloudflareUsage/store.js';
 import { advanceDueRenewals } from './features/renewal/store.js';
 import { collectPreciseDateNotices } from './features/publicNotices/events.js';
 import { AGENT_MIGRATION_PATH, AGENT_MIGRATION_PROOF_PATH, handleMigrationAgent, handleMigrationProof } from './features/agentMigration/handlers.js';
@@ -343,6 +344,13 @@ export default {
           return createSuccessResponse({ ok: false, reason: e.message });
         }
       }},
+      { method: 'GET', path: '/api/cloudflare-usage', handler: async () => {
+        const fresh = await loadSiteSettings(env.DB, {requireFresh:true});
+        const authorized = await checkAuth(request, env, fresh);
+        const headers = { 'Cache-Control':'private, no-store' };
+        if (!canViewCloudflareUsage(fresh,authorized)) return Response.json({error:'Forbidden'},{status:403,headers});
+        return Response.json({success:true,enabled:true,snapshot:await readCloudflareUsage(env.DB,fresh)},{headers});
+      }},
       { method: 'GET', path: '/api/config', handler: async () => {
         await ensureSiteSettings();
         const appearanceOptions = await loadAppearanceOptions(env.DB);
@@ -377,7 +385,7 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          features: { monitor_latency: true, ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
+          features: { monitor_latency: true, ...(mayView && canViewCloudflareUsage(sys,isLoggedIn) ? {fable_cloudflare_usage:true} : {}), ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
           plugins: {
             advanced_history: await getAdvancedHistoryCapabilities(env.DB),
             site_notices: mayView ? await getPublicSiteNotices(env.DB) : []
@@ -541,6 +549,10 @@ export default {
       });
       await checkOfflineNodes(env.DB, { siteSettings });
       await checkResourceAlerts(env, { siteSettings });
+      if (minute % 15 === 0) {
+        try { await checkCloudflareUsage(env.DB, siteSettings, now.getTime()); }
+        catch { console.warn('[CloudflareUsage] Could not refresh account analytics'); }
+      }
       try { await collectPreciseDateNotices(env.DB, siteSettings, now.getTime()); }
       catch { console.warn('[PublicNotices] Could not collect precise date notices'); }
       if (siteSettings.renewal_schedule_enabled === 'true') {

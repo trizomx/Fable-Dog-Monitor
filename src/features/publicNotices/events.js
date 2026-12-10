@@ -15,13 +15,13 @@ export function ensureEventLog(db) {
       phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, metric TEXT, expires_on TEXT,
       is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
       is_pinned INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
-      price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT
+      price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT, usage_percent REAL
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_fable_notice_events_order ON fable_notice_events(is_deleted,is_pinned DESC,occurred_at DESC,id DESC)')
   ]).then(async () => {
     const {results} = await db.prepare('PRAGMA table_info(fable_notice_events)').all();
     const fields = new Set(results.map(row => row.name));
-    for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT']]) {
+    for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['usage_percent','REAL']]) {
       if (fields.has(name)) continue;
       try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
       catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
@@ -168,7 +168,9 @@ function billingView(row) {
   return {...(price === undefined ? {} : {price}), ...(currency ? {currency} : {}), ...(cycle ? {billing_cycle:cycle} : {})};
 }
 
-const VISIBLE_EVENT = `e.is_hidden = 0 AND s.is_hidden = '0' AND trim(s.name) != ''
+const VISIBLE_EVENT = `e.is_hidden = 0 AND (
+      (e.kind = 'cloudflare' AND json_extract(st.value,'$.cloudflare_usage_rule.publicNotice') = 1) OR
+      (e.kind != 'cloudflare' AND s.is_hidden = '0' AND trim(s.name) != ''))
       AND json_extract(st.value,'$.public_notice_enabled') = 'true'
       AND (e.expires_on IS NULL OR COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true')`;
 const LIVE_EVENTS = `FROM fable_notice_events e LEFT JOIN servers s ON s.id = e.server_id
@@ -177,7 +179,7 @@ const LIVE_EVENTS = `FROM fable_notice_events e LEFT JOIN servers s ON s.id = e.
 export async function listNoticeEvents(db, view, page = 0) {
   await ensureEventLog(db);
   const admin = view === 'management';
-  const {results} = await db.prepare(`SELECT e.*, COALESCE(s.name,e.server_id) AS name,
+  const {results} = await db.prepare(`SELECT e.*, CASE WHEN e.kind = 'cloudflare' THEN 'Cloudflare' ELSE COALESCE(s.name,e.server_id) END AS name,
       COALESCE(json_extract(st.value,'$.show_price'),'true') = 'true' AS show_price
     ${LIVE_EVENTS} ${admin ? '' : 'AND ' + VISIBLE_EVENT}
     ORDER BY e.is_pinned DESC, e.occurred_at DESC, CASE WHEN e.phase = 'recovery' THEN 0 ELSE 1 END, e.id DESC
@@ -185,6 +187,7 @@ export async function listNoticeEvents(db, view, page = 0) {
   const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${VISIBLE_EVENT}`).first('n') : undefined;
   return {unread, events:results.slice(0,LIMIT).map(r => ({
     id:r.id, name:r.name, kind:r.kind, phase:r.phase, started_at:r.occurred_at, read:!!r.is_read, pinned:!!r.is_pinned,
+    ...(r.kind === 'cloudflare' && Number.isFinite(r.usage_percent) ? {usage_percent:r.usage_percent} : {}),
     ...(r.metric ? {metric:r.metric} : {}), ...(r.expires_on ? {expires_on:r.expires_on,...billingView(r),
       ...(r.expire_at_ms !== null && r.expire_timezone ? {expire_at_ms:r.expire_at_ms,expire_timezone:r.expire_timezone} : {})} : {}),
     ...(admin ? {hidden:!!r.is_hidden} : {})

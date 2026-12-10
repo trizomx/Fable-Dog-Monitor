@@ -1,4 +1,4 @@
-export const NOTIFICATION_CATEGORIES = ['offline', 'expiry', 'traffic', 'resource'];
+export const NOTIFICATION_CATEGORIES = ['offline', 'expiry', 'traffic', 'resource', 'cloudflare'];
 export const NOTIFICATION_CHANNEL_TYPES = ['builtin', 'smtp', 'webhook'];
 export const MAX_NOTIFICATION_CHANNELS = 8;
 
@@ -103,7 +103,7 @@ export function notificationDeliveryDraft(settings, legacyName) {
   const configured = type === 'webhook' ? channel.notification_webhook_url.trim() : channel.tg_bot_token.trim();
   return {
     channels: configured ? [channel] : [],
-    routes: configured ? Object.fromEntries(NOTIFICATION_CATEGORIES.map(key => [key, [channel.id]])) : {}
+    routes: configured ? Object.fromEntries(NOTIFICATION_CATEGORIES.filter(key => key !== 'cloudflare').map(key => [key, [channel.id]])) : {}
   };
 }
 

@@ -14,7 +14,7 @@
           <div class="notice-info">
             <strong>{{ item.name }}</strong>
             <p class="notice-detail">
-              <span><i class="notice-dot" :class="item.phase === 'recovery' ? 'notice-recovery' : item.kind === 'billing' ? 'notice-billing' : ''" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
+              <span :class="{ 'notice-critical-text': item.kind === 'cloudflare' && Number.isFinite(item.usage_percent) && item.usage_percent >= 90 }"><i class="notice-dot" :class="eventDot(item)" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
               <time :datetime="new Date(item.started_at).toISOString()">{{ new Date(item.started_at).toLocaleString() }}</time>
               <time v-if="item.expires_on" :datetime="item.expire_at_ms != null ? new Date(item.expire_at_ms).toISOString() : item.expires_on">{{ formatServerExpiry({ ...item, expire_date:item.expires_on }) }}</time>
               <span v-if="item.pinned" class="nz-notify-badge">{{ trans.publicNoticePinned || 'Pinned' }}</span>
@@ -40,6 +40,7 @@
 </template>
 
 <script setup>
+import { CLOUDFLARE_USAGE_LABELS } from '../../../../shared/cloudflare-usage.js'
 import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
 import { onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
@@ -99,7 +100,22 @@ function update(id, update) {
   return request({ action: 'set_public_notice_state', ledger:true, alert_page: page.value, id, ...update })
 }
 
+function eventDot(item) {
+  if (item.kind === 'cloudflare' && Number.isFinite(item.usage_percent)) {
+    return item.usage_percent < 70 ? 'notice-recovery' : item.usage_percent < 90 ? 'notice-billing' : ''
+  }
+  return item.phase === 'recovery' ? 'notice-recovery' : item.kind === 'billing' ? 'notice-billing' : ''
+}
+
 function eventLabel(item) {
+  if (item.kind === 'cloudflare') {
+    const metric = props.trans.cloudflareUsageMetric?.[item.metric] || CLOUDFLARE_USAGE_LABELS[item.metric]
+    if (metric && Number.isFinite(item.usage_percent)) {
+      return (props.trans.cloudflareUsageSummary || '{metric} used {percent}%')
+        .replace('{metric}',() => metric).replace('{percent}',() => String(item.usage_percent))
+    }
+    return props.trans.cloudflareUsageAlert || 'Cloudflare usage alert'
+  }
   const labels = { offline:'offlineAlert', traffic:'trafficAlertThreshold', resource:'resourceAlert', expiry:'expireReminder', billing:'billingNoticeRule' }
   const label = props.trans[labels[item.kind]] || (item.kind === 'billing' ? 'Bill reminder' : item.kind)
   return [label, item.metric?.toUpperCase(), item.phase === 'recovery' ? (props.trans.publicNoticeRecovered || 'Recovered') : ''].filter(Boolean).join(' / ')
@@ -127,6 +143,7 @@ watch(() => props.optionsSaving, (saving, wasSaving) => {
 .notice-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 5px 0 0; color: var(--nz-muted-fg); font-size: 12px; }
 .notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .notice-dot { display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px; border-radius: 50%; background: #e5484d; }
+.notice-critical-text { color: color-mix(in srgb, var(--nz-danger) 78%, var(--nz-fg)); }
 .notice-recovery { background: #1f9d63; }
 .notice-billing { background: #3680ef; }
 </style>

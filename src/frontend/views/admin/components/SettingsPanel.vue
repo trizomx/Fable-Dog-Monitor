@@ -311,6 +311,14 @@
             <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeGuestShared }}</span><HelpTooltip :text="trans.publicNoticeGuestHint" /></div>
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeGuestShared" :aria-checked="settings.public_notice_guest_shared" :disabled="!settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.public_notice_guest_shared = !settings.public_notice_guest_shared"><span aria-hidden="true"></span></button>
           </div>
+          <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.cloudflareUsageFront || 'CF usage in notification bell' }}</span></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.cloudflareUsageFront || 'CF usage in notification bell'" :aria-checked="!!settings.cloudflare_usage_front_enabled" @click="settings.cloudflare_usage_front_enabled = !settings.cloudflare_usage_front_enabled"><span aria-hidden="true"></span></button>
+          </div>
+          <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.cloudflareUsageGuest || 'Allow visitors to see CF usage' }}</span><HelpTooltip :text="trans.cloudflareUsageGuestTip || 'Publishes account-wide usage and limits, but never the credentials. Visitor notifications and a public site must also be enabled.'" /></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.cloudflareUsageGuest || 'Allow visitors to see CF usage'" :aria-checked="!!settings.cloudflare_usage_guest_enabled" :disabled="!settings.cloudflare_usage_front_enabled || !settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.cloudflare_usage_guest_enabled = !settings.cloudflare_usage_guest_enabled"><span aria-hidden="true"></span></button>
+          </div>
         </div>
         <div class="nz-settings-card-actions"><button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'public-notices')">{{ saving ? trans.saving : trans.saveConfig }}</button></div>
       </section>
@@ -398,7 +406,7 @@
               <p v-if="!settings.notificationDraft.routes[category]?.length" class="text-muted text-sm">{{ trans.notificationNoRecipients }}</p>
             </fieldset>
 
-            <div v-if="category !== 'resource' && category !== 'billing'" class="nz-basic-switch-row">
+            <div v-if="category !== 'resource' && category !== 'billing' && category !== 'cloudflare'" class="nz-basic-switch-row">
               <span>{{ trans.publicNoticePublishRule }}</span>
               <button type="button" role="switch" class="nz-basic-switch" :aria-label="trans.publicNoticePublishRule" :aria-checked="!!settings.publicAlertDraft[category]" @click="settings.publicAlertDraft[category] = !settings.publicAlertDraft[category]"><span aria-hidden="true"></span></button>
             </div>
@@ -466,6 +474,27 @@
                   <option v-for="node in availableBillingNodes" :key="node.id" :value="node.id">{{ node.name }}</option>
                 </select>
               </fieldset>
+            </div>
+            <div v-else-if="category === 'cloudflare' && settings.cloudflare_usage_rule" class="form-group">
+              <p class="text-muted text-sm">{{ trans.cloudflareUsageAlertTip || 'Account-wide UTC daily usage. Limits default to Workers Free and can be edited.' }}</p>
+              <label class="form-group">
+                <span class="form-label">{{ trans.cloudflareUsageThreshold || 'Threshold (%)' }}</span>
+                <input v-model.number="settings.cloudflare_usage_rule.percent" type="number" min="1" max="100" class="form-input">
+              </label>
+              <fieldset class="nz-notify-targets">
+                <legend>{{ trans.cloudflareUsageLimits || 'Metrics and daily reference limits' }}</legend>
+                <div v-for="metric in CLOUDFLARE_USAGE_METRICS" :key="metric" class="billing-node-row">
+                  <label class="nz-notify-target">
+                    <input v-model="settings.cloudflare_usage_rule.metrics" type="checkbox" :value="metric">
+                    {{ trans.cloudflareUsageMetric?.[metric] || CLOUDFLARE_USAGE_LABELS[metric] }}
+                  </label>
+                  <input v-model.number="settings.cloudflare_usage_rule.limits[metric]" :aria-label="trans.cloudflareUsageMetric?.[metric] || CLOUDFLARE_USAGE_LABELS[metric]" type="number" min="1" step="1" class="form-input">
+                </div>
+              </fieldset>
+              <div class="nz-basic-switch-row">
+                <span>{{ trans.publicNoticePublishRule }}</span>
+                <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticePublishRule" :aria-checked="settings.cloudflare_usage_rule.publicNotice" @click="settings.cloudflare_usage_rule.publicNotice = !settings.cloudflare_usage_rule.publicNotice"><span aria-hidden="true"></span></button>
+              </div>
             </div>
             <div v-else-if="category === 'traffic'" class="form-row">
               <div class="form-group flex-1">
@@ -621,8 +650,14 @@
         </div>
 
         <div class="nz-settings-card-actions nz-settings-card-actions-split">
-          <button type="button" @click="$emit('query-d1-usage')" class="btn btn-sm" :disabled="d1UsageLoading">{{ trans.queryD1Quota }}</button>
+          <div class="nz-notify-actions">
+            <button type="button" @click="$emit('query-d1-usage')" class="btn btn-sm" :disabled="d1UsageLoading">{{ d1UsageObservedAt ? (trans.cfUsageRefresh || 'Refresh usage') : trans.queryD1Quota }}</button>
+            <button v-if="d1UsageObservedAt" type="button" @click="$emit('view-d1-usage')" class="btn btn-sm">{{ trans.cfUsageView || 'View usage' }}</button>
+          </div>
           <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="$emit('save-settings-card', 'cloudflare')">{{ saving ? trans.saving : trans.saveConfig }}</button>
+        </div>
+        <div v-if="d1UsageObservedAt" class="mt-2 text-muted text-sm">
+          {{ trans.cfUsageLastChecked || 'Last query' }}：{{ new Date(d1UsageObservedAt).toLocaleString() }}
         </div>
       </div>
 
@@ -835,6 +870,7 @@ import TotpPanel from './TotpPanel.vue'
 import PasskeyManager from './PasskeyManager.vue'
 import NotificationChannelFields from './NotificationChannelFields.vue'
 import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
+import { CLOUDFLARE_USAGE_METRICS, CLOUDFLARE_USAGE_FREE_LIMITS, CLOUDFLARE_USAGE_LABELS, normalizeCloudflareUsageRule } from '../../../../shared/cloudflare-usage.js'
 import {
   blankNotificationChannel, MAX_NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES,
   NOTIFICATION_CHANNEL_TYPES, normalizeNotificationDelivery, notificationChannelPreferences
@@ -869,7 +905,8 @@ const props = defineProps({
   changeAdminPassword: { type: Boolean, default: false },
   testNotificationLoading: { type: Boolean, default: false },
   notificationSaving: { type: Boolean, default: false },
-  d1UsageLoading: { type: Boolean, default: false }
+  d1UsageLoading: { type: Boolean, default: false },
+  d1UsageObservedAt: { type: Number, default: 0 }
 })
 
 // Keep settings drafts shared across top-level pages.
@@ -893,8 +930,15 @@ const settingsSubTab = computed({
 const emit = defineEmits([
   'toggle-password', 'toggle-admin-password-change',
   'save-settings-card', 'upload-bg', 'upload-bg-mobile', 'upload-favicon',
-  'send-test-notification', 'save-notification-card', 'query-d1-usage',
+  'send-test-notification', 'save-notification-card', 'query-d1-usage', 'view-d1-usage', 'load-d1-usage',
 ])
+
+watch(() => [props.activeTab === 'settings' && settingsSubTab.value === 'advanced', props.selectedApiIndex], ([visible], _, onCleanup) => {
+  if (!visible) return
+  emit('load-d1-usage')
+  const timer = setInterval(() => emit('load-d1-usage'), 60_000)
+  onCleanup(() => clearInterval(timer))
+})
 
 const displaySwitches = [
   { key: 'is_public', label: 'publicAccess' },
@@ -912,7 +956,7 @@ const channelTypeNames = computed(() => ({
 }))
 const alertTypeNames = computed(() => ({
   offline: props.trans.offlineAlert, expiry: props.trans.expireReminder,
-  traffic: props.trans.trafficAlertThreshold, resource: props.trans.resourceAlert, billing: props.trans.billingNoticeRule || 'Bill reminder'
+  cloudflare: props.trans.cloudflareUsageAlert || 'Cloudflare usage alert', traffic: props.trans.trafficAlertThreshold, resource: props.trans.resourceAlert, billing: props.trans.billingNoticeRule || 'Bill reminder'
 }))
 const alertCategories = [...NOTIFICATION_CATEGORIES, 'billing']
 const showBillingDraft = ref(false)
@@ -932,7 +976,7 @@ const visibleAlertTypes = computed(() => {
   const enabled = {
     offline: Number(settings.tg_notify) > 0, expiry: Number(settings.expire_reminder) > 0,
     billing: showBillingDraft.value || Number(settings.billing_notice_days) > 0 || Object.keys(settings.billing_notice_overrides || {}).length > 0,
-    traffic: Number(settings.traffic_alert_threshold) > 0, resource: Boolean(settings.resource_alert_rules?.length)
+    cloudflare: !!settings.cloudflare_usage_rule, traffic: Number(settings.traffic_alert_threshold) > 0, resource: Boolean(settings.resource_alert_rules?.length)
   }
   return alertCategories.filter(category => enabled[category] ||
     Object.hasOwn(settings.notificationDraft.routes, category))
@@ -958,6 +1002,9 @@ function addAlert(category) {
   if (category === 'offline' && Number(props.settings.tg_notify) === 0) props.settings.tg_notify = '5'
   if (category === 'expiry' && Number(props.settings.expire_reminder) === 0) props.settings.expire_reminder = '7'
   if (category === 'traffic' && Number(props.settings.traffic_alert_threshold) === 0) props.settings.traffic_alert_threshold = 80
+  if (category === 'cloudflare' && !props.settings.cloudflare_usage_rule) {
+    props.settings.cloudflare_usage_rule = {percent:80,publicNotice:false,metrics:[...CLOUDFLARE_USAGE_METRICS],limits:{...CLOUDFLARE_USAGE_FREE_LIMITS}}
+  }
   if (category === 'resource') addResourceAlertRule()
   selectedAlert.value = category
   if (addAlertMenu.value) addAlertMenu.value.open = false
@@ -1010,7 +1057,7 @@ function saveChannel(channel) {
 }
 
 function deleteAlertCategory(category) {
-  if (!['offline', 'expiry', 'traffic', 'billing'].includes(category)) return
+  if (!['offline', 'expiry', 'traffic', 'billing', 'cloudflare'].includes(category)) return
   const prompt = `${props.trans.confirmDelete || 'Confirm deletion'}: ${alertTypeNames.value[category]}?`
   if (!window.confirm(prompt)) return
   emit('save-notification-card', { kind: 'delete-alert-category', category }, () => {
@@ -1020,6 +1067,7 @@ function deleteAlertCategory(category) {
     if (category === 'offline') settings.tg_notify = '0'
     if (category === 'expiry') settings.expire_reminder = '0'
     if (category === 'traffic') settings.traffic_alert_threshold = '0'
+    if (category === 'cloudflare') settings.cloudflare_usage_rule = null
     if (category === 'billing') {
       settings.billing_notice_days = '0'
       settings.billing_notice_overrides = {}
@@ -1030,6 +1078,11 @@ function deleteAlertCategory(category) {
 }
 
 function saveAlertCategory(category) {
+  if (category === 'cloudflare') {
+    const rule = normalizeCloudflareUsageRule(props.settings.cloudflare_usage_rule)
+    emit('save-notification-card', {kind:'cloudflare-usage-rule',rule,ids:[...(props.settings.notificationDraft.routes.cloudflare || [])]})
+    return
+  }
   if (category === 'billing') {
     emit('save-notification-card', { kind:'billing-rule', value: props.settings.billing_notice_days,
       overrides: Object.fromEntries(billingOverrideRows.value) })

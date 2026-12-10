@@ -66,10 +66,20 @@ export function parseSeen(raw: string | null): string[] {
 	} catch { return []; }
 }
 
+const cloudflareMetrics = ["d1Read", "d1Write", "workersRequests", "doRequests", "doDuration"] as const;
+export type CloudflareNoticeMetric = typeof cloudflareMetrics[number];
+export function isCloudflareNoticeMetric(value: unknown): value is CloudflareNoticeMetric {
+	return cloudflareMetrics.some(metric => value === metric);
+}
+
+export function cloudflareUsageSeverity(percent: number | undefined) {
+	return percent === undefined ? undefined : percent >= 90 ? "red" : percent >= 70 ? "blue" : "green";
+}
+
 export type NoticeEvent = {
-	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "billing";
+	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "billing" | "cloudflare";
 	phase: "notice" | "recovery"; started_at: number; read?: boolean; pinned?: boolean;
-	metric?: string; expires_on?: string; price?: number; currency?: string; billing_cycle?: string;
+	metric?: string; usage_percent?: number; expires_on?: string; price?: number; currency?: string; billing_cycle?: string;
 	expire_at_ms?: number; expire_timezone?: string;
 };
 
@@ -78,15 +88,30 @@ export function readNoticeLedger(value: unknown) {
 	const ledger = value as {version?: unknown; events?:unknown; unread?:unknown; more?:unknown; mode?:unknown};
 	if (ledger.version !== 1 || !Array.isArray(ledger.events) || ledger.events.length > 100 || typeof ledger.more !== "boolean") return null;
 	const guestDot = ledger.mode === "guest-dot";
-	const events = ledger.events.filter((entry): entry is NoticeEvent => {
-		if (!entry || typeof entry !== "object") return false;
+	const events = ledger.events.flatMap((entry): NoticeEvent[] => {
+		if (!entry || typeof entry !== "object") return [];
 		const e = entry as Partial<NoticeEvent>;
-		return typeof e.id === "string" && typeof e.name === "string" && !!e.name.trim() &&
-			["offline", "resource", "traffic", "expiry", "billing"].includes(e.kind ?? "") &&
-			(e.phase === "notice" || e.phase === "recovery") && (guestDot ? e.read === undefined : typeof e.read === "boolean") &&
-			Number.isSafeInteger(e.started_at) && Number(e.started_at) > 0 && Number(e.started_at) <= 8.64e15 &&
+		if (typeof e.id !== "string" || typeof e.name !== "string" || !e.name.trim() ||
+			(guestDot ? e.read !== undefined : typeof e.read !== "boolean") ||
+			typeof e.started_at !== "number" || !Number.isSafeInteger(e.started_at) || e.started_at <= 0 || e.started_at > 8.64e15) return [];
+		if (e.kind === "cloudflare") {
+			const metric = isCloudflareNoticeMetric(e.metric) ? e.metric : undefined;
+			const percent = typeof e.usage_percent === "number" && Number.isFinite(e.usage_percent) &&
+				e.usage_percent >= 0 && e.usage_percent <= 1e6 ? e.usage_percent : undefined;
+			if (e.name !== "Cloudflare" || e.phase !== "notice" || (metric === undefined && percent === undefined)) return [];
+			// Only the public description and ordinary ledger metadata belong in these rows.
+			return [{
+				id: e.id, name: "Cloudflare", kind: "cloudflare", phase: "notice", started_at: e.started_at,
+				...(metric !== undefined ? {metric} : {}),
+				...(percent !== undefined ? {usage_percent:percent} : {}),
+				...(typeof e.read === "boolean" ? {read:e.read} : {}),
+				...(typeof e.pinned === "boolean" ? {pinned:e.pinned} : {}),
+			}];
+		}
+		return ["offline", "resource", "traffic", "expiry", "billing"].includes(e.kind ?? "") &&
+			(e.phase === "notice" || e.phase === "recovery") &&
 			((e.kind !== "expiry" && e.kind !== "billing") || (typeof e.expires_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.expires_on))) &&
-			(e.metric === undefined || metrics.includes(e.metric));
+			(e.metric === undefined || metrics.includes(e.metric)) ? [e as NoticeEvent] : [];
 	});
 	return {events, guestDot, more:ledger.more, unread:typeof ledger.unread === "number" && Number.isSafeInteger(ledger.unread) && ledger.unread >= 0
 		? ledger.unread : events.filter(e => !e.read).length};
