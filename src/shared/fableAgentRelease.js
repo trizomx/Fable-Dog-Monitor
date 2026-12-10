@@ -1,5 +1,5 @@
-export const FABLE_AGENT_RELEASE_VERSION = '1.1.5o'
-export const FABLE_AGENT_INSTALL_SCRIPT_VERSION = '1.1.5o'
+export const FABLE_AGENT_RELEASE_VERSION = '1.1.5p'
+export const FABLE_AGENT_INSTALL_SCRIPT_VERSION = '1.1.5p'
 export const FABLE_AGENT_INSTALL_TARGET = 'fable-linux'
 export const FABLE_AGENT_ALPINE_INSTALL_TARGET = 'fable-alpine'
 const scriptTag = FABLE_AGENT_INSTALL_SCRIPT_VERSION === FABLE_AGENT_RELEASE_VERSION
@@ -10,7 +10,7 @@ export const FABLE_AGENT_INSTALL_URL =
 
 // Digest of the generated installer in that fixed release; never trust a
 // downloaded checksum alongside the unexecuted script.
-export const FABLE_AGENT_INSTALL_SHA256 = '9c9377dcb5ba4489ed70492574fb91d30e0d0a1d3a03306940e1b4f7aef2c8ef'
+export const FABLE_AGENT_INSTALL_SHA256 = 'd12a48d740c92d10ab16dca6e3589ca34fe2d5e3ec2e811ab281801d6e62ae19'
 export const FABLE_AGENT_BOOTSTRAP_PATH = '/agent/install'
 export const FABLE_AGENT_BOOTSTRAP_END = '# FABLE_DOG_BOOTSTRAP_V1_END'
 export const FABLE_AGENT_ALPINE_PREREQUISITES = 'apk add --no-cache bash ca-certificates curl coreutils flock'
