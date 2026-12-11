@@ -19,3 +19,10 @@ export class HomeDashCollapse {
 	destroy(): void;
 	render(ms: number, dt?: number): void;
 }
+
+export function heldTrafficTime(
+	wall: number,
+	windowSecs: number,
+	previous: number,
+	latest: number,
+): number;

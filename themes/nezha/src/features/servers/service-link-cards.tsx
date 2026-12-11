@@ -102,7 +102,7 @@ function LinkCard({
 		],
 		queryFn: ({ signal }) => fetchLinkTrafficHistory(server.id, signal),
 		enabled: inView && online,
-		refetchOnWindowFocus: false,
+		refetchOnWindowFocus: true,
 		refetchOnReconnect: false,
 		staleTime: 90_000,
 		retry: false,

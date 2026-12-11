@@ -1,5 +1,5 @@
 /* Cali-Lite 0.20.108, MIT: see CALI-LINKS-NOTICE.md.
- * Integration: ES module export, loading palette, eased Fable time window and right edge fade.
+ * Integration: ES module export, loading palette and eased Fable time window.
  */
 /**
  * HomeDash loading-collapse renderer (independent port).
@@ -27,7 +27,6 @@ const AUTHOR = Object.freeze({
   timeBaseMs: 16.67,
   maxDtMs: 50,
   fadeLeftPx: 40,
-  fadeRightPx: 13,
   waveAmplitudeRatio: 0.07,
   referenceThreshold: 3,
   pixelRatioCap: 3
@@ -191,16 +190,6 @@ function eraseLeft(ctx,w,h,left) {
   ctx.fillRect(0,0,left+AUTHOR.fadeLeftPx,h);
   ctx.restore();
 }
-// Keep the moving tip inside a soft mask instead of snapping at the edge.
-function eraseRight(ctx,w,h) {
-  const start=w-Math.min(AUTHOR.fadeRightPx,w*.16);
-  const grad=ctx.createLinearGradient(start,0,w,0);
-  grad.addColorStop(0,'rgba(0,0,0,0)');
-  grad.addColorStop(.56,'rgba(0,0,0,.28)');
-  grad.addColorStop(1,'rgba(0,0,0,1)');
-  ctx.save();ctx.globalCompositeOperation='destination-out';
-  ctx.fillStyle=grad;ctx.fillRect(start,0,w-start,h);ctx.restore();
-}
 function computeRange(series,current,referenceValue,exaggerate=false) {
   let min=Infinity,max=-Infinity;
   for (const p of series) { min=Math.min(min,p.value); max=Math.max(max,p.value); }
@@ -221,6 +210,13 @@ function normalizeTime(time) {
     return Date.parse(time)/1000;
   }
   return NaN;
+}
+
+// Fable's page may be backgrounded longer than the graph's real-time
+// viewport. Keep the last measured curve on screen until new samples arrive.
+function heldTrafficTime(wall, windowSecs, previous, latest) {
+  const safeRight = Math.max(latest, previous + windowSecs * (1 - AUTHOR.futureRatio) - 1);
+  return Math.min(Math.max(wall, latest), safeRight, latest + windowSecs * .22);
 }
 
 /** Standalone replica of only the author HomeDash top-card loading-to-line transition. */
@@ -348,7 +344,7 @@ class HomeDashCollapse {
         drawEmptyTextCenterEraser(ctx,w,h,pad,ms,1-q);
       }
       this.viewWindowSecs=this.windowSecs;
-      eraseLeft(ctx,w,h,pad.left);eraseRight(ctx,w,h);
+      eraseLeft(ctx,w,h,pad.left);
       return;
     }
 
@@ -363,8 +359,11 @@ class HomeDashCollapse {
     // rather than reprojecting the whole history in a single frame.
     this.viewWindowSecs=u<.03?this.windowSecs:
       frameLerp(this.viewWindowSecs,this.windowSecs,.10,dt);
-    const windowSecs=this.viewWindowSecs;
-    const now=this.nowSeconds(),right=now+windowSecs*AUTHOR.futureRatio;
+    const latest=visibleSeries.at(-1).time, previous=visibleSeries.at(-2).time;
+    // If reporting slowed while hidden, ease the view but fit the last two actual samples.
+    const windowSecs=Math.max(this.viewWindowSecs,(latest-previous+2)/(1-AUTHOR.futureRatio));
+    const now=heldTrafficTime(this.nowSeconds(),windowSecs,previous,latest);
+    const right=now+windowSecs*AUTHOR.futureRatio;
     const left=right-windowSecs;
     const rangeSeries=visibleSeries.filter(row=>row.time>=left-2&&row.time<=right);
     // Keep two offscreen neighbours: removing a point while its
@@ -391,34 +390,22 @@ class HomeDashCollapse {
     const span=this.rangeMax-this.rangeMin||.001;
     const toX=time=>pad.left+(time-left)/windowSecs*chartW;
     const toY=value=>pad.top+(1-(value-this.rangeMin)/span)*chartH;
+    const centerY=pad.top+chartH/2;
+    const amplitude=chartH*AUTHOR.waveAmplitudeRatio;
     const actualY=value=>clamp(toY(value),pad.top,h-pad.bottom);
-    const dataPoints=selected.map((row,i)=>[
-      toX(row.time),actualY(i===selected.length-1?this.smoothedValue:row.value)
-    ]);
+    const morph=(y,x)=> {
+      if(u>=1)return y;
+      const pos=clamp((x-pad.left)/chartW);
+      const simulated=preloadY(pos,h);
+      return simulated+(y-simulated)*revealAtX(u,x,pad.left,chartW);
+    };
+    const points=selected.map((row,i)=>{
+      const x=toX(row.time);
+      return [x,morph(actualY(i===selected.length-1?this.smoothedValue:row.value),x)];
+    });
     const currentX=toX(now);
-    dataPoints.push([Math.max(currentX,dataPoints.at(-1)[0]),actualY(this.smoothedValue)]);
-    let points=dataPoints;
-    if(u<1){
-      // Start at the *same width and coordinates* as the visible loading
-      // wave, then collapse that geometry into the measured scroll window.
-      // Resampling is drawing-only: it never adds telemetry records.
-      const dataLeft=clamp(dataPoints[0][0],pad.left,currentX);
-      const dataRight=dataPoints.at(-1)[0];
-      const actualAt=x=>{
-        if(x<=dataPoints[0][0])return dataPoints[0][1];
-        for(let i=1;i<dataPoints.length;i++)if(x<=dataPoints[i][0]){
-          const [ax,ay]=dataPoints[i-1],[bx,by]=dataPoints[i];
-          return ay+(by-ay)*(x-ax)/(bx-ax||1);
-        }
-        return dataPoints.at(-1)[1];
-      };
-      points=Array.from({length:61},(_,i)=>{
-        const p=i/60,fromX=pad.left+p*chartW,toX=dataLeft+p*(dataRight-dataLeft);
-        const x=fromX+(toX-fromX)*u, grayY=preloadY(p,h);
-        const blend=revealAtX(u,x,pad.left,chartW);
-        return [x,grayY+(actualAt(toX)-grayY)*blend];
-      });
-    }
+    const endX=u<1? currentX+(pad.left+chartW-currentX)*(1-u):currentX;
+    points.push([endX,morph(actualY(this.smoothedValue),endX)]);
 
     // Resample both shapes at identical screen x positions: no reveal/restart.
     if(transition){
@@ -465,8 +452,8 @@ class HomeDashCollapse {
       const alpha=(1-q)*(1-u);
       if(alpha>.01)drawEmptyTextCenterEraser(ctx,w,h,pad,ms,alpha);
     }
-    eraseLeft(ctx,w,h,pad.left);eraseRight(ctx,w,h);
+    eraseLeft(ctx,w,h,pad.left);
   }
 }
 
-export { HomeDashCollapse };
+export { HomeDashCollapse, heldTrafficTime };
