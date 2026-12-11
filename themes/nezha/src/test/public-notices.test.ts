@@ -104,3 +104,11 @@ it("reads renewal facts without passing through price, private metadata or inval
 	expect(read([{...event,price:5,manual_renewal_record:"private"}])).toEqual([event]);
 	expect(read([{...event,renewal_to_date:"unavailable"}])).toEqual([]);
 });
+
+it("opts into guest detail with an explicit flag independent of guest-dot mode", () => {
+	const feed = {version:1,more:false,events:[]};
+	expect(readNoticeLedger(feed)?.guestDetails).toBe(false);
+	expect(readNoticeLedger({...feed,guest_details:"true"})?.guestDetails).toBe(false);
+	expect(readNoticeLedger({...feed,guest_details:true})).toMatchObject({guestDetails:true,guestDot:false});
+	expect(readNoticeLedger({...feed,guest_details:true,mode:"guest-dot"})).toMatchObject({guestDetails:true,guestDot:true});
+});

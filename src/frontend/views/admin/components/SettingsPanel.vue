@@ -312,6 +312,10 @@
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeGuestShared" :aria-checked="settings.public_notice_guest_shared" :disabled="!settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.public_notice_guest_shared = !settings.public_notice_guest_shared"><span aria-hidden="true"></span></button>
           </div>
           <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeGuestDetails }}</span><HelpTooltip :text="trans.publicNoticeGuestDetailsHint" /></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeGuestDetails" :aria-checked="settings.public_notice_guest_details" :disabled="!settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.public_notice_guest_details = !settings.public_notice_guest_details"><span aria-hidden="true"></span></button>
+          </div>
+          <div class="nz-basic-switch-row">
             <div class="nz-basic-switch-label"><span>{{ trans.cloudflareUsageFront || 'CF usage in notification bell' }}</span></div>
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.cloudflareUsageFront || 'CF usage in notification bell'" :aria-checked="!!settings.cloudflare_usage_front_enabled" @click="settings.cloudflare_usage_front_enabled = !settings.cloudflare_usage_front_enabled"><span aria-hidden="true"></span></button>
           </div>

@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "Show notification bell",
   publicNoticeGuestEnabled: "Show notices to signed-out visitors",
   publicNoticeGuestShared: "Show the same unread state to visitors",
+  publicNoticeGuestDetails: "Allow visitors to view details",
+  publicNoticeGuestDetailsHint: "Opening a notification as a visitor does not change its read status in the admin panel.",
   publicNoticeGuestHint: "When off, visitors see only a new-notice dot. Opening the panel clears the dot in that browser.",
   billingNoticeRule: "Bill reminder",
   billingNoticeDays: "Default days before expiry (0 = off)",

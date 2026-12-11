@@ -106,7 +106,7 @@ export type NoticeEvent = {
 
 export function readNoticeLedger(value: unknown) {
 	if (!value || typeof value !== "object") return null;
-	const ledger = value as {version?: unknown; events?:unknown; unread?:unknown; more?:unknown; mode?:unknown};
+	const ledger = value as {version?: unknown; events?:unknown; unread?:unknown; more?:unknown; mode?:unknown; guest_details?:unknown};
 	if (ledger.version !== 1 || !Array.isArray(ledger.events) || ledger.events.length > 100 || typeof ledger.more !== "boolean") return null;
 	const guestDot = ledger.mode === "guest-dot";
 	const events = ledger.events.flatMap((entry): NoticeEvent[] => {
@@ -152,6 +152,6 @@ export function readNoticeLedger(value: unknown) {
 			(e.kind !== "expiry_online" || e.phase === "notice") &&
 			(e.metric === undefined || metrics.includes(e.metric)) ? [e as NoticeEvent] : [];
 	});
-	return {events, guestDot, more:ledger.more, unread:typeof ledger.unread === "number" && Number.isSafeInteger(ledger.unread) && ledger.unread >= 0
+	return {events, guestDot, guestDetails:ledger.guest_details === true, more:ledger.more, unread:typeof ledger.unread === "number" && Number.isSafeInteger(ledger.unread) && ledger.unread >= 0
 		? ledger.unread : events.filter(e => !e.read).length};
 }

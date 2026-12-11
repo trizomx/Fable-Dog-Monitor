@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "Mostrar la campana de notificaciones",
   publicNoticeGuestEnabled: "Mostrar avisos sin iniciar sesión",
   publicNoticeGuestShared: "Mostrar el mismo estado de lectura",
+  publicNoticeGuestDetails: "Permitir que los visitantes vean los detalles",
+  publicNoticeGuestDetailsHint: "Abrir una notificación como visitante no cambia su estado de lectura en el panel de administración.",
   publicNoticeGuestHint: "Al desactivar, los visitantes solo ven un punto de avisos nuevos. Al abrir el panel, desaparece en ese navegador.",
   billingNoticeRule: "Aviso de facturación",
   billingNoticeDays: "Días predeterminados antes del vencimiento (0 = desactivado)",

@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "Afficher la cloche de notification",
   publicNoticeGuestEnabled: "Afficher les notifications aux visiteurs non connectés",
   publicNoticeGuestShared: "Même état de lecture pour les visiteurs",
+  publicNoticeGuestDetails: "Autoriser les visiteurs à consulter les détails",
+  publicNoticeGuestDetailsHint: "Ouvrir une notification en tant que visiteur ne change pas son état de lecture dans le tableau de bord.",
   publicNoticeGuestHint: "Si désactivé, les visiteurs voient seulement un point. Ouvrir le panneau efface le point dans ce navigateur.",
   billingNoticeRule: "Rappel de facturation",
   billingNoticeDays: "Jours par défaut avant expiration (0 = désactivé)",

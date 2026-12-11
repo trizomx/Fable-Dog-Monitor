@@ -60,8 +60,8 @@ function NoticePaneBody({ open, pane, children }: {open:boolean; pane?:string; c
 	</div>;
 }
 
-function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, usageScope, usageOnly, usageZone }: {
-	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean; requestedAt?: number; usageScope?: string; usageZone?: string; usageOnly?: boolean;
+function NoticePopover({ items, unread, more, signedIn, guestDot, guestDetails = false, requestedAt, usageScope, usageOnly, usageZone }: {
+	items: NoticeRow[]; unread: number; more: boolean; signedIn: boolean; guestDot: boolean; guestDetails?: boolean; requestedAt?: number; usageScope?: string; usageZone?: string; usageOnly?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -131,8 +131,9 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 		if (!usageScope) setUsagePane(false);
 	}, [usageScope]);
 	const showingUsage = Boolean(usageScope && (usageOnly || usagePane));
+	const canOpenDetails = (item: NoticeRow) => signedIn || guestDetails || (Boolean(usageScope) && item.kind === "cloudflare");
 	const selected = !showingUsage ? shown.find(item => item.id === expanded && item.started_at !== undefined &&
-		(signedIn || Boolean(usageScope) && item.kind === "cloudflare")) : undefined;
+		canOpenDetails(item)) : undefined;
 	const showingId = showingUsage ? "cloudflare-usage-pane" : selected?.id;
 	const hasBack = Boolean(selected || (showingUsage && !usageOnly));
 	useEffect(() => {
@@ -189,7 +190,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 	function toggleDetails(item: NoticeRow) {
 		returnTo.current = item.id;
 		setExpanded(item.id);
-		void markRead(item);
+		if (signedIn) void markRead(item);
 	}
 	const usageTitle = t("publicNotice.cfUsageTitle");
 	const title = usageOnly ? usageTitle : t("publicNotice.title");
@@ -265,8 +266,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, requestedAt, u
 							const usageTimeLabel = timestamp && item.kind === "cloudflare"
 								? `${t("publicNotice.cfUsagePreviousQuery")}: ${formatCloudflareQueryTime(timestamp, locale, {exact:true,zone:usageZone,showOffset:true})}`
 								: undefined;
-							const opensUsage = Boolean(usageScope && item.kind === "cloudflare");
-							const clickable = timestamp && (signedIn || opensUsage);
+							const clickable = timestamp && canOpenDetails(item);
 							const detailLabel = item.kind === "cloudflare" ? t("publicNotice.cfAlertTitle") : t("publicNotice.showTimeDetails", {name:item.name});
 							return <li key={item.id} className={`relative grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
 								{clickable && (
@@ -334,7 +334,7 @@ export function PublicNoticeBell() {
 	useCloudflareUsageSnapshot(usageScope);
 	const ledger = readNoticeLedger(config.features?.fable_notice_events);
 	if (ledger) return <NoticePopover key={`ledger:${config.authorization}:${ledger.guestDot}`} items={ledger.events}
-		unread={ledger.unread} more={ledger.more} signedIn={config.authorization === true} guestDot={ledger.guestDot} requestedAt={config.noticeRequestStartedAt} usageScope={usageScope} usageZone={config.features?.fable_cloudflare_timezone} />;
+		unread={ledger.unread} more={ledger.more} signedIn={config.authorization === true} guestDot={ledger.guestDot} guestDetails={ledger.guestDetails} requestedAt={config.noticeRequestStartedAt} usageScope={usageScope} usageZone={config.features?.fable_cloudflare_timezone} />;
 	const legacy = readPublicNotices(config.features?.fable_public_notices);
 	if (legacy === null) return usageScope
 		? <NoticePopover key={`cf-usage:${usageScope}`} items={[]} unread={0} more={false} signedIn={false} guestDot={false} usageOnly usageScope={usageScope} usageZone={config.features?.fable_cloudflare_timezone} />

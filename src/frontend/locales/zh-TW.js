@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "顯示通知鈴鐺",
   publicNoticeGuestEnabled: "未登入時顯示通知",
   publicNoticeGuestShared: "訪客使用登入使用者的顯示方式",
+  publicNoticeGuestDetails: "允許訪客查看詳情",
+  publicNoticeGuestDetailsHint: "訪客開啟通知詳情不會改變後台的已讀或未讀狀態。",
   publicNoticeGuestHint: "關閉後，訪客只會看到新通知紅點，不區分已讀、未讀。開啟通知後，本瀏覽器的紅點會消失。",
   billingNoticeRule: "帳單產生提醒",
   billingNoticeDays: "預設提前天數（0 為關閉）",

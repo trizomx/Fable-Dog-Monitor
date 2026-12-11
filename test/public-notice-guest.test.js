@@ -38,6 +38,14 @@ test('guest display options are independent and only a logged-in public detail c
   const ledger = async headers => (await config(headers)).fable_notice_events;
   assert.deepEqual(await ledger({}),await ledger(admin));
   assert.equal((await ledger({})).unread,2);
+  assert.equal((await ledger({})).guest_details,undefined);
+  assert.equal((await settings({public_notice_guest_details:'true'})).status,200);
+  const withDetails = await ledger({});
+  assert.equal(withDetails.guest_details,true);
+  assert.deepEqual(withDetails.events.map(n=>n.id),['notice2','notice1']);
+  assert.equal((await ledger(admin)).guest_details,undefined);
+  assert.equal((await mark('notice1',{})).status,401);
+  assert.equal((await ledger(admin)).unread,2);
   const optOut = await settings({public_notice_guest_enabled:'false'});
   assert.equal(optOut.status,200,await optOut.text());
   assert.deepEqual(await publicNoticeFeature(DB,before,true,false),{},'stale policy cannot leak older guest content');
@@ -48,6 +56,7 @@ test('guest display options are independent and only a logged-in public detail c
   assert.equal((await settings({public_notice_guest_enabled:'true',public_notice_guest_shared:'false'})).status,200);
   const guest = await ledger({});
   assert.equal(guest.mode,'guest-dot');
+  assert.equal(guest.guest_details,true);
   assert.ok(guest.events.every(e=>!Object.hasOwn(e,'read')));
   assert.equal(guest.unread,undefined);
   assert.equal((await ledger(admin)).unread,2);
@@ -62,6 +71,10 @@ test('guest display options are independent and only a logged-in public detail c
   }
   assert.equal((await ledger(admin)).events.find(n=>n.id==='notice1').read,true);
   assert.deepEqual(await ledger({}),guest,'a visitor has no access to the administrator read state in dot mode');
+  const beforeDisable = await loadSiteSettings(DB);
+  assert.equal((await settings({public_notice_guest_details:'false'})).status,200);
+  assert.equal((await publicNoticeFeature(DB,beforeDisable,true,false)).fable_notice_events.guest_details,undefined);
+  assert.equal((await ledger({})).mode,'guest-dot');
   assert.equal((await settings({public_notice_guest_shared:'true'})).status,200);
   assert.deepEqual(await ledger({}),await ledger(admin));
   assert.equal((await ledger({})).unread,1);

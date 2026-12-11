@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "通知ベルを表示",
   publicNoticeGuestEnabled: "未ログインの訪問者にも通知を表示",
   publicNoticeGuestShared: "訪問者にも既読状態を表示",
+  publicNoticeGuestDetails: "ゲストに詳細の表示を許可",
+  publicNoticeGuestDetailsHint: "ゲストが通知の詳細を開いても、管理画面の既読状態は変わりません。",
   publicNoticeGuestHint: "無効の場合、訪問者には新着ドットのみが表示され、パネルを開くとそのブラウザでドットが消えます。",
   billingNoticeRule: "請求の通知",
   billingNoticeDays: "既定の通知日数（期限の何日前、0で無効）",

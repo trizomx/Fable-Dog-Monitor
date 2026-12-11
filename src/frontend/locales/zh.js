@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "显示通知铃铛",
   publicNoticeGuestEnabled: "未登录时显示通知",
   publicNoticeGuestShared: "访客使用登录用户的显示方式",
+  publicNoticeGuestDetails: "允许访客查看详情",
+  publicNoticeGuestDetailsHint: "访客打开通知详情不会改变后台的已读或未读状态。",
   publicNoticeGuestHint: "关闭后，访客只看到新通知红点，不区分已读、未读。打开通知后，本浏览器的红点会消失。",
   billingNoticeRule: "账单生成提醒",
   billingNoticeDays: "默认提前天数（0 为关闭）",

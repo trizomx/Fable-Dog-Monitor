@@ -44,6 +44,8 @@ export default {
   publicNoticeBell: "Tampilkan lonceng pemberitahuan",
   publicNoticeGuestEnabled: "Tampilkan pemberitahuan untuk pengunjung",
   publicNoticeGuestShared: "Tampilkan status baca yang sama",
+  publicNoticeGuestDetails: "Izinkan pengunjung melihat detail",
+  publicNoticeGuestDetailsHint: "Membuka notifikasi sebagai pengunjung tidak mengubah status baca di panel admin.",
   publicNoticeGuestHint: "Jika nonaktif, pengunjung hanya melihat titik notifikasi baru. Titik hilang setelah panel dibuka di browser itu.",
   billingNoticeRule: "Pengingat tagihan",
   billingNoticeDays: "Hari bawaan sebelum kedaluwarsa (0 = nonaktif)",

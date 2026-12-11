@@ -1063,7 +1063,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeFrontendWsTimeoutMinutes(settings[field]);
           } else if (field === 'resource_alert_rules') {
             siteOptions[field] = normalizedResourceAlertRules;
-          } else if (['wss_report_enabled', 'public_notice_enabled', 'public_notice_guest_enabled', 'public_notice_guest_shared', 'cloudflare_usage_front_enabled', 'cloudflare_usage_guest_enabled'].includes(field)) {
+          } else if (['wss_report_enabled', 'public_notice_enabled', 'public_notice_guest_enabled', 'public_notice_guest_shared', 'public_notice_guest_details', 'cloudflare_usage_front_enabled', 'cloudflare_usage_guest_enabled'].includes(field)) {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
           } else if (field === 'cloudflare_usage_display_timezone') {
             siteOptions[field] = cfDisplayTimezone;
