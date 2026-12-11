@@ -11,6 +11,7 @@ import {
 	PopoverTrigger,
 } from "@/components/ui/popover";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
+import { formatExpiryInstant } from "@/lib/expiry";
 import { formatBytes } from "@/lib/format";
 import { operatingSystemDetailLabel } from "@/lib/operating-system";
 import { useRuntimeConfig } from "@/lib/runtime-config";
@@ -98,7 +99,7 @@ export default function ServerDetailOverview({
 }: {
 	server_id: string;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const navigate = useNavigate();
 	const { backgroundImage: customBackgroundImage } = useRuntimeConfig();
 
@@ -196,6 +197,12 @@ export default function ServerDetailOverview({
 		.join(" · ");
 	const cpuModels = cpu_info.map((model) => model.trim()).filter(Boolean);
 
+	const expiryAt = server.billing?.expiresAt;
+	const expiry = formatExpiryInstant(
+		expiryAt,
+		server.billing?.expiryTimeZone,
+		i18n.resolvedLanguage || "en",
+	);
 	const temperatures = server.state.temperatures;
 	const hasHardwareDetails = gpu_info.length > 0 || !!temperatures?.length;
 
@@ -326,9 +333,17 @@ export default function ServerDetailOverview({
 					<dd className="mt-0.5 tabular-nums">{boot_time_string || "—"}</dd>
 				</div>
 			</dl>
-			{hasHardwareDetails ? (
+			{hasHardwareDetails || expiry ? (
 				<dl className="flex flex-wrap gap-x-5 gap-y-2 border-t border-border py-2 text-xs">
-					{gpu_info.length > 0 && (
+					{expiry && expiryAt !== undefined && (
+					<div className="min-w-0">
+						<dt className="text-muted-foreground">{t("publicNotice.detailExpiryDate")}</dt>
+						<dd className="mt-0.5 tabular-nums wrap-anywhere">
+							<time dateTime={new Date(expiryAt).toISOString()}>{expiry}</time>
+						</dd>
+					</div>
+				)}
+				{gpu_info.length > 0 && (
 						<div className="min-w-0">
 							<dt className="text-muted-foreground">GPU</dt>
 							<dd className="mt-0.5 wrap-anywhere">{gpu_info.join(", ")}</dd>

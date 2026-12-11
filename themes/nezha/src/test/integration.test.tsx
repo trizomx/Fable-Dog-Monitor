@@ -786,6 +786,52 @@ test.each([
 	).toBeNull();
 });
 
+test("precise expired dates do not add a visible line to dashboard cards", async () => {
+	const expired = new Date(now - 10 * 86_400_000);
+	const expiredNode = {
+		...node,
+		expire_date: expired.toISOString().slice(0, 10),
+		expire_at_ms: expired.getTime(),
+		expire_timezone: "Asia/Shanghai",
+	};
+	vi.stubGlobal("fetch", createTransport(true, false, false, [expiredNode], undefined, {
+		show_expire: true,
+	}));
+	mount(<QuotaCards />);
+	const region = await screen.findByRole("region", { name: node.name });
+	const times = region.querySelectorAll("time.sr-only");
+	expect(times).toHaveLength(2);
+	for (const time of times) {
+		expect(time.getAttribute("datetime")).toBe(expired.toISOString());
+	}
+	expect(screen.getAllByText(/billingInfo.expired:/)).toHaveLength(2);
+	expect(screen.queryByRole("progressbar", { name: "billingInfo.remaining" })).toBeNull();
+});
+
+test.each([true, false])("node detail displays precise expiry only when supplied (%s)", async (showExpiry) => {
+	const expired = new Date("2026-12-02T02:20:33.000Z");
+	const detail = {
+		...node,
+		expire_date: "2026-12-02",
+		...(showExpiry ? { expire_at_ms: expired.getTime(), expire_timezone: "Asia/Shanghai" } : {}),
+	};
+	const transport = createTransport(true, false, false);
+	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+		new URL(url).pathname === "/api/server" ? Response.json(detail) : transport(url, init),
+	);
+	mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
+	await screen.findByRole("button", { name: node.name });
+	const label = screen.queryByText("publicNotice.detailExpiryDate");
+	if (showExpiry) {
+		const time = label?.nextElementSibling?.querySelector("time");
+		expect(time?.getAttribute("datetime")).toBe(expired.toISOString());
+		expect(time?.textContent).toContain("10:20:33");
+		expect(time?.textContent).toContain("GMT+8");
+	} else {
+		expect(label).toBeNull();
+	}
+});
+
 const quotaNode = {
 	...node,
 	traffic_limit: "1",

@@ -227,6 +227,8 @@ export async function fetchNodes(
 		);
 		return {
 			servers: [node],
+			// The detail endpoint omits these fields when expiry display is disabled.
+			sysConfig: { show_expire: typeof node.expire_at_ms === "number" && !!node.expire_timezone },
 			latestReportUpdates: (node.latestReportUpdates ?? []) as MonitorUpdate[],
 		};
 	}

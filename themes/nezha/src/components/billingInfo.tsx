@@ -77,7 +77,7 @@ export default function BillingInfo({
 						{Math.abs(daysLeft)} {t("billingInfo.days")}
 					</p>
 					<time dateTime={exact && expiresAt !== undefined ? new Date(expiresAt).toISOString() : expiresOn}
-						className={exact ? "break-words" : "sr-only"} title={exact ? expiryTimeZone : undefined}>
+						className="sr-only" title={exact ? expiryTimeZone : undefined}>
 						{exact || expiresOn}
 					</time>
 					{daysLeft >= 0 && (
