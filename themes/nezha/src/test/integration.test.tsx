@@ -808,28 +808,25 @@ test("precise expired dates do not add a visible line to dashboard cards", async
 	expect(screen.queryByRole("progressbar", { name: "billingInfo.remaining" })).toBeNull();
 });
 
-test.each([true, false])("node detail displays precise expiry only when supplied (%s)", async (showExpiry) => {
+test.each([true, false])("node detail hides expiry and retains hardware details when present (%s)", async (hasGpu) => {
 	const expired = new Date("2026-12-02T02:20:33.000Z");
 	const detail = {
 		...node,
 		expire_date: "2026-12-02",
-		...(showExpiry ? { expire_at_ms: expired.getTime(), expire_timezone: "Asia/Shanghai" } : {}),
+		expire_at_ms: expired.getTime(),
+		expire_timezone: "Asia/Shanghai",
+		...(hasGpu ? { gpu_info: [{ name: "Demo GPU" }] } : {}),
 	};
 	const transport = createTransport(true, false, false);
 	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
 		new URL(url).pathname === "/api/server" ? Response.json(detail) : transport(url, init),
 	);
-	mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
+	const { container } = mount(<ServerDetailOverview server_id={node.id} />, `/server/${node.id}`);
 	await screen.findByRole("button", { name: node.name });
-	const label = screen.queryByText("publicNotice.detailExpiryDate");
-	if (showExpiry) {
-		const time = label?.nextElementSibling?.querySelector("time");
-		expect(time?.getAttribute("datetime")).toBe(expired.toISOString());
-		expect(time?.textContent).toContain("10:20:33");
-		expect(time?.textContent).toContain("GMT+8");
-	} else {
-		expect(label).toBeNull();
-	}
+	expect(screen.queryByText("publicNotice.detailExpiryDate")).toBeNull();
+	expect(container.querySelector(`time[datetime="${expired.toISOString()}"]`)).toBeNull();
+	expect(container.querySelectorAll("dl")).toHaveLength(hasGpu ? 2 : 1);
+	expect(!!screen.queryByText("Demo GPU")).toBe(hasGpu);
 });
 
 const quotaNode = {
