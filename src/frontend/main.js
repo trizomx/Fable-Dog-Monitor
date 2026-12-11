@@ -75,15 +75,16 @@ const applyStartupThemeOptions = (config, isAdmin) => {
   }
 }
 
-async function fetchConfig() {
+async function fetchConfig(isAdmin = false) {
+  const path = isAdmin ? '/api/config?view=admin' : '/api/config'
   try {
-    let result = await http.get('/api/config', { includeAuth: true, includeTurnstile: true, autoRedirect: false, timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS })
+    let result = await http.get(path, { includeAuth: true, includeTurnstile: true, autoRedirect: false, timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS })
 
     // 超时或 403：清掉可疑的 Turnstile 缓存，不带 header 重试走 bypass 路径
     if (result.error && (result.timeout || result.status === 403)) {
       localStorage.removeItem(STORAGE.TURNSTILE_TOKEN)
       localStorage.removeItem(STORAGE.TURNSTILE_VERIFIED)
-      result = await http.get('/api/config', { includeAuth: true, includeTurnstile: false, includeTurnstileVerified: false, autoRedirect: false, timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS })
+      result = await http.get(path, { includeAuth: true, includeTurnstile: false, includeTurnstileVerified: false, autoRedirect: false, timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS })
     }
 
     if (result.error) {
@@ -350,7 +351,7 @@ async function initApp() {
       config = { turnstile_enabled: false, turnstile_login_enabled: false, turnstile_site_key: '', turnstile_api_index: 0, version: '', last_workers_version: '', last_agent_version: '', verified: false, is_public: true, authorization: false, site_title: '', display_mode: 'bar', preferred_theme: 'auto', default_language: 'auto', frontend_ws_timeout_minutes: 0, theme_options: {} }
     }
   } else {
-    config = await fetchConfig()
+    config = await fetchConfig(isAdmin)
   }
 
   applyDefaultTheme(config?.preferred_theme)

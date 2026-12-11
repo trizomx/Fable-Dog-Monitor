@@ -15,9 +15,14 @@ test('guest display options are independent and only a logged-in public detail c
   const origin = 'https://local.invalid';
   const ctx = {waitUntil(){}};
   const fetch = globalThis.fetch;
+  let upstreamRequests = 0;
   t.mock.method(globalThis,'fetch',(input,...args) => {
     const u = new URL(typeof input === 'string' ? input : input.url || input);
-    if (['github.com','api.github.com','raw.githubusercontent.com'].includes(u.hostname)) return Promise.resolve(new Response('{}',{status:503}));
+    if (['github.com','api.github.com','raw.githubusercontent.com'].includes(u.hostname)) {
+      upstreamRequests++;
+      return Promise.resolve(Response.json(u.hostname === 'raw.githubusercontent.com'
+        ? {workers:'2.8.8beta3'} : {tag_name:'v1.1.5',draft:false,prerelease:false}));
+    }
     return fetch(input,...args);
   });
   const config = async headers => (await (await worker.fetch(new Request(origin+'/api/config',{headers}),env,ctx)).json()).features;
@@ -35,6 +40,24 @@ test('guest display options are independent and only a logged-in public detail c
   await DB.prepare(`INSERT INTO fable_notice_events(id,server_id,kind,phase,occurred_at,is_hidden)
     VALUES ('notice1','pub','offline','notice',100,0),('notice2','pub','offline','recovery',120,0),
            ('hidden','pub','offline','notice',130,1),('private','private','offline','notice',150,0)`).run();
+  const configRequest = (view,headers={}) =>
+    worker.fetch(new Request(origin+'/api/config?view='+view,{headers}),env,ctx);
+  const initial = await (await configRequest('admin',admin)).json();
+  assert.equal(initial.authorization,true);
+  assert.equal(initial.features,undefined);
+  assert.equal(initial.plugins,undefined);
+  assert.equal(initial.upstream_version_checks,undefined);
+  assert.equal((await (await configRequest('admin')).json()).authorization,false);
+  assert.equal((await configRequest('admin-version')).status,401);
+  assert.equal(upstreamRequests,0);
+  const versions = await (await configRequest('admin-version',admin)).json();
+  assert.equal(versions.last_agent_version,'v1.1.5');
+  assert.equal(versions.upstream_version_checks.agent.status,'fresh');
+  assert.equal(versions.features,undefined);
+  const counted = upstreamRequests;
+  assert.equal(counted,2);
+  await configRequest('admin-version',admin);
+  assert.equal(upstreamRequests,counted,'warm version check uses cache');
   const ledger = async headers => (await config(headers)).fable_notice_events;
   assert.deepEqual(await ledger({}),await ledger(admin));
   assert.equal((await ledger({})).unread,2);

@@ -1393,7 +1393,7 @@ const completeLogin = async () => {
   syncApiIndexQuery()
   clearTurnstile()
   turnstileVerified.value = hasSharedTurnstileVerified()
-  await Promise.all([loadSettings(), loadServers(), loadLatestAgentVersion()])
+  await loadAdminPageData()
 }
 
 const handleLogin = async () => {
@@ -1522,11 +1522,7 @@ const initAdmin = async () => {
     if (savedTurnstileToken) {
       turnstileToken.value = savedTurnstileToken
     }
-    await Promise.all([
-      loadSettings(),
-      loadServers(),
-      loadLatestAgentVersion()
-    ])
+    await loadAdminPageData()
   } else {
     await loadTurnstileConfig()
   }
@@ -1565,11 +1561,7 @@ const switchAdminSite = async () => {
   resetAdminContext()
   adminSiteLoading.value = true
   try {
-    await Promise.all([
-      loadSettings(),
-      loadServers(),
-      loadLatestAgentVersion()
-    ])
+    await loadAdminPageData()
   } finally {
     adminSiteLoading.value = false
   }
@@ -1580,12 +1572,18 @@ const handleAdminApiIndexChange = async () => {
   await switchAdminSite()
 }
 
+const loadAdminPageData = async () => {
+  const index = selectedApiIndex.value
+  await Promise.all([loadSettings(), loadServers()])
+  if (isLoggedIn.value && selectedApiIndex.value === index) void loadLatestAgentVersion()
+}
+
 const getStartupConfigForCurrentSite = () => {
   if (startupConfigConsumed) return null
   if (selectedApiIndex.value !== 0) return null
   // An anonymous startup snapshot has no upstream version. Recheck with the
   // newly established session rather than treating an unchecked version as current.
-  if (appConfig?.authorization !== true) return null
+  if (appConfig?.authorization !== true || !appConfig.upstream_version_checks) return null
   startupConfigConsumed = true
   return appConfig
 }
@@ -1596,7 +1594,7 @@ const loadLatestAgentVersion = async () => {
   upstreamVersions.value = null
   try {
     const startupConfig = getStartupConfigForCurrentSite()
-    const config = startupConfig || await fetchConfig(index)
+    const config = startupConfig || await fetchConfig(index, { versionOnly: true })
     let checks = config?.upstream_version_checks
     let agentVersion = normalizeVersion(config?.last_agent_version)
 

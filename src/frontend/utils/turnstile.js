@@ -59,7 +59,7 @@ export const fetchAllTurnstileConfigs = async () => {
 }
 
 export const fetchTurnstileConfigByIndex = async (apiIndex = 0) => {
-  return http.getByIndex('/api/config', apiIndex, {
+  return http.getByIndex('/api/config?view=admin', apiIndex, {
     includeAuth: true,
     includeTurnstile: false,
     includeTurnstileVerified: false,

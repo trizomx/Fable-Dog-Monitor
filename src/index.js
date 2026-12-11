@@ -355,6 +355,22 @@ export default {
       }},
       { method: 'GET', path: '/api/config', handler: async () => {
         await ensureSiteSettings();
+        const view = url.searchParams.get('view');
+        const adminBootstrap = view === 'admin';
+        const headers = { 'Cache-Control': 'private, no-store' };
+        const isLoggedIn = await checkAuth(request, env, sys);
+        const versionFields = async () => {
+          const remote = await getRemoteVersion();
+          return {
+            last_workers_version: remote?.workers || null,
+            last_agent_version: remote?.agent || null,
+            upstream_version_checks: getUpstreamVersionChecks()
+          };
+        };
+        if (view === 'admin-version') {
+          if (!isLoggedIn) return simpleAuthResponse();
+          return createSuccessResponse({ version: CURRENT_VERSION, ...await versionFields() }, headers);
+        }
         const appearanceOptions = await loadAppearanceOptions(env.DB);
         const turnstileEnabled = sys.turnstile_enabled === 'true';
         const turnstileLoginEnabled = sys.turnstile_login_enabled === 'true';
@@ -371,8 +387,6 @@ export default {
           }
         }
 
-        const isLoggedIn = await checkAuth(request, env, sys);
-        const remoteVersion = isLoggedIn ? await getRemoteVersion() : null;
         const mayView = ((sys.is_public === 'true' || isLoggedIn) && (!turnstileEnabled || verified))
           || hasAppPasswordAccess(request, sys);
 
@@ -380,19 +394,18 @@ export default {
         const noticePage = /^\d{1,5}$/.test(noticePageParam) ? Number(noticePageParam) : 0;
         return createSuccessResponse({
           version: CURRENT_VERSION,
-          ...(isLoggedIn ? {
-            last_workers_version: remoteVersion?.workers || null,
-            last_agent_version: remoteVersion?.agent || null,
-            upstream_version_checks: getUpstreamVersionChecks()
-          } : {}),
+          ...(isLoggedIn && !adminBootstrap ? await versionFields() : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
-          features: { monitor_latency: true, ...(mayView && canViewCloudflareUsage(sys,isLoggedIn) ? {fable_cloudflare_usage:true} : {}),
-            ...(mayView ? {fable_cloudflare_timezone:parseCloudflareUsageDisplayTimezone(sys.cloudflare_usage_display_timezone) || CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE} : {}), ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
-          plugins: {
-            advanced_history: await getAdvancedHistoryCapabilities(env.DB),
-            site_notices: mayView ? await getPublicSiteNotices(env.DB) : []
-          },
+          ...(!adminBootstrap ? {
+            features: { monitor_latency: true, ...(mayView && canViewCloudflareUsage(sys,isLoggedIn) ? {fable_cloudflare_usage:true} : {}),
+              ...(mayView ? {fable_cloudflare_timezone:parseCloudflareUsageDisplayTimezone(sys.cloudflare_usage_display_timezone) || CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE} : {}),
+              ...await publicNoticeFeature(env.DB, sys, mayView, isLoggedIn, Date.now(), noticePage) },
+            plugins: {
+              advanced_history: await getAdvancedHistoryCapabilities(env.DB),
+              site_notices: mayView ? await getPublicSiteNotices(env.DB) : []
+            }
+          } : {}),
           turnstile_enabled: turnstileEnabled,
           turnstile_login_enabled: turnstileEnabled || turnstileLoginEnabled,
           turnstile_site_key: sys.turnstile_site_key || '',
@@ -418,7 +431,7 @@ export default {
             points: DASHBOARD_LATENCY_WINDOW_POINTS,
             hours: DASHBOARD_LATENCY_WINDOW_HOURS
           }
-        }, { 'Cache-Control': 'private, no-store' });
+        }, headers);
       }},
       { method: 'GET', path: '/theme', handler: async () => {
         const themeResult = await handleTheme()

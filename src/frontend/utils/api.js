@@ -422,8 +422,9 @@ export const logout = () => {
   localStorage.removeItem(STORAGE.JWT_TOKEN)
 }
 
-export const fetchConfig = async (apiIndex = 0) => {
-  const result = await http.getByIndex('/api/config', apiIndex, { includeAuth: true, includeTurnstile: false })
+export const fetchConfig = async (apiIndex = 0, { versionOnly = false } = {}) => {
+  const path = versionOnly ? '/api/config?view=admin-version' : '/api/config'
+  const result = await http.getByIndex(path, apiIndex, { includeAuth: true, includeTurnstile: false })
   if (result.error) return null
   if (result.data && result.data.version) {
     VERSION.value = result.data.version
