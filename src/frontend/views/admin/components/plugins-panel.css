@@ -340,3 +340,6 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
 @media (max-width: 480px) {
   .service-link-editor { grid-template-columns: minmax(0, 1fr); }
 }
+
+.service-link-checks-toggle{display:flex;align-items:center;gap:.45rem;margin:.5rem 0 .15rem}
+.service-link-editor input[type=checkbox]{width:auto;min-height:0}

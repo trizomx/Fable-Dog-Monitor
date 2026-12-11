@@ -93,3 +93,21 @@
 }
 @media(min-width:1024px) { .cali-link-pane .link-cards { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 @media(prefers-reduced-motion:reduce) { .cali-link-pane .link-ring-fill { transition:none } }
+
+.cali-link-pane .link-probe { margin-top:7px;color:var(--cali-link-muted);font-size:11px;line-height:1.45 }
+.cali-link-pane .link-probe summary { cursor:pointer }
+.cali-link-pane .link-checks { display:grid;gap:4px;margin-top:5px;overflow-wrap:anywhere }
+/* Dual-cycle quota, independent of live curves and health markers. */
+.cali-link-pane .link-pool-details{position:relative;flex:none}
+.cali-link-pane .link-pool-details summary{cursor:pointer;list-style:none}
+.cali-link-pane .link-pool-details summary::-webkit-details-marker{display:none}
+.cali-link-pane .link-pool-ring{width:24px;height:24px}
+.cali-link-pane .link-pool-ring circle{stroke-width:3.5}
+.cali-link-pane .link-pool-breakdown{position:absolute;z-index:3;inset-inline-end:0;top:100%;min-width:145px;margin:4px 0 0;padding:6px 8px;border:1px solid #8885;border-radius:6px;background:var(--cali-link-surface);color:var(--cali-link-text);font-size:11px;box-shadow:0 3px 14px #0002}
+.cali-link-pane .link-pool-breakdown div{display:flex;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap}
+.cali-link-pane .link-pool-breakdown [data-limiting=true]{font-weight:650}
+.cali-link-pane .link-pool-unknown{font-size:11px;color:var(--cali-link-muted,#888)}
+.cali-link-pane .link-pool-breakdown .link-pool-segments{height:4px;gap:0;align-items:stretch;overflow:hidden;border-radius:4px;margin-block:4px}
+.cali-link-pane .link-pool-segments [data-part=used]{background:#c85d5d}
+.cali-link-pane .link-pool-segments [data-part=locked]{background:#d79644}
+.cali-link-pane .link-pool-segments [data-part=available]{background:#54a16a}

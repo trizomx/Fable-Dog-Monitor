@@ -163,6 +163,9 @@
 		"loading": "Loading..."
 	},
 	"serviceLinks": {
+		"status": {"offline": "Offline", "warn": "Degraded", "bad": "Abnormal"},
+		"checks": "Check details",
+		"pool": {"unavailable": "Shared quota unavailable", "details": "Shared quota details", "billing": "Billing cycle", "monthly": "Calendar month", "both": "Both", "used": "Used", "locked": "Locked", "available": "Available", "limit": "Limited by", "next": "Next reset"},
 		"reset": "Resets in {{days}} d",
 		"days": "{{days}}d",
 		"offline": "Offline",

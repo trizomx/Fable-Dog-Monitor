@@ -125,13 +125,37 @@ export async function fetchCachedCloudflareUsage(signal?: AbortSignal) {
 	return readCloudflareUsage(await read<unknown>("/api/cloudflare-usage", signal, undefined, false));
 }
 
+export type ServiceLinkPool = { available: false } | {
+	available: true;
+	remaining: number;
+	nextResetAt: number;
+	approximate: boolean;
+	billingRatio: number;
+	monthlyRatio: number;
+	details?: {
+		quota: number;
+		billingUsed: number;
+		monthlyUsed: number;
+		used: number;
+		locked: number;
+		billingResetAt: number;
+		monthlyResetAt: number;
+		limiting: "billing" | "monthly" | "both";
+	};
+};
 export type ServiceLink = {
+	presentation?: {
+		warning: "warn" | "bad" | null;
+		sourceOffline: boolean;
+		checks?: { nodeName: string; taskName: string; latencyMs: number | null }[];
+	};
+  pool?: ServiceLinkPool;
 	name: string | null;
 	node: { uuid: string; name: string | null; traffic_limit: number | null; traffic_limit_type: "sum" | "max" | "up" | "down" | null };
 };
 
 export async function fetchServiceLinks(signal?: AbortSignal) {
-	const result = await read<{ status: string; data: ServiceLink[] }>("/compat/komari/api/nodes?view=service-links", signal, undefined, false);
+	const result = await read<{ status: string; data: ServiceLink[] }>("/compat/komari/api/nodes?view=service-links&checks=2&pools=1", signal, undefined, false);
 	if (result.status !== "success" || !Array.isArray(result.data)) throw new Error("Service links unavailable");
 	return result.data;
 }

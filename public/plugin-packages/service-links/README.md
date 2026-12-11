@@ -10,3 +10,5 @@
 ## 预览
 
 [桌面端](./preview-desktop.webp) · [手机端](./preview-mobile.webp)。两张图均为本地模拟数据截图。
+
+[订阅用量设置](SUBSCRIPTIONS.md) · [共享流量池设置](TRAFFIC-POOLS.md)

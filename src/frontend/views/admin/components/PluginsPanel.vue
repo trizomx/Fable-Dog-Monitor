@@ -199,6 +199,8 @@
           @save="saveKomariSettings" />
         <div v-else-if="editingLinks">
           <p class="plugin-subtle">{{ descriptionOf(activePlugin) }} 仅显示公开节点。</p>
+          <label class="service-link-checks-toggle"><input v-model="linkShowChecks" type="checkbox" :disabled="busy || linkNodesLoading" /> 前台允许查看检查详情</label>
+          <p class="plugin-subtle">开启后，访客可以查看公开节点的任务名称和最近成功的探测耗时。</p>
           <div v-if="linkNodesLoading" class="plugin-version-loading" role="status" :aria-label="trans.pluginLoading">
             <span class="plugin-spinner" aria-hidden="true"></span>
           </div>
@@ -213,7 +215,8 @@
               </select>
             </label>
             <label>卡片名称<input v-model.trim="card.name" maxlength="60" placeholder="默认使用节点名称" :disabled="busy" /></label>
-            <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">{{ trans.pluginRemove }}</button>
+            <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">移除卡片</button>
+            <ServiceLinkChecks :card="card" :nodes="linkNodes" :tasks="linkTasks" :disabled="busy || linkNodesLoading" @update="value => linkDraft[index] = value" />
           </div>
           <button type="button" class="btn" :disabled="busy || linkNodesLoading || linkDraft.length >= Math.min(24, linkNodes.length)"
             @click="linkDraft.push({nodeId:'',name:''})">＋ 添加链路</button>
@@ -264,6 +267,8 @@
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
           <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
         </div>
+        <ServiceLinkSubscriptions v-if="editingLinks" :selected-api-index="selectedApiIndex" :enabled="activePlugin.enabled" />
+        <ServiceLinkTrafficPools v-if="editingLinks" :selected-api-index="selectedApiIndex" :nodes="linkNodes" :cards="activePlugin.cards" />
         <p v-if="detailError && !editingKomari"
           class="plugin-error" role="alert">{{ pluginErrorText(detailError) }}</p>
         <div class="plugin-dialog-actions plugin-dialog-footer">
@@ -285,6 +290,8 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import ServiceLinkTrafficPools from './ServiceLinkTrafficPools.vue'
+import ServiceLinkSubscriptions from './ServiceLinkSubscriptions.vue'
 import { adminApi } from '../../../utils/api'
 import { getLanguage } from '../../../utils/i18n.js'
 import { CATALOG_REPO } from '../../../../plugins/store/catalog.js'
@@ -292,6 +299,7 @@ import { parsePluginCatalog, previewImagePath } from '../../../../plugins/store/
 import PluginPreviewGallery from './PluginPreviewGallery.vue'
 import KomariCompatDetails from './KomariCompatDetails.vue'
 import { komariCompatCopy } from './komariCompatCopy.js'
+import ServiceLinkChecks from './ServiceLinkChecks.vue'
 import { pluginVersionCopy } from './pluginVersionCopy.js'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
 import { SERVICE_LINKS_PACKAGE, SERVICE_LINKS_PACKAGE_URL } from '../../../../plugins/serviceLinks/package.js'
@@ -342,6 +350,8 @@ const editingKomari = ref(false)
 const editingLinks = ref(false)
 const linkDraft = ref([])
 const linkNodes = ref([])
+const linkTasks = ref([])
+const linkShowChecks = ref(false)
 const linkNodesLoading = ref(false)
 const linkNodesError = ref(false)
 let linkNodesRequest = 0
@@ -352,7 +362,7 @@ async function loadLinkNodes() {
   try {
     const result = await adminApi({ action: 'get_service_link_nodes' }, props.selectedApiIndex)
     if (result.error || !Array.isArray(result.data?.nodes)) throw new Error('Node list unavailable')
-    if (request === linkNodesRequest) linkNodes.value = result.data.nodes
+    if (request === linkNodesRequest) { linkNodes.value = result.data.nodes; linkTasks.value = result.data.tasks ?? [] }
   } catch {
     if (request === linkNodesRequest) linkNodesError.value = true
   } finally {
@@ -493,6 +503,7 @@ async function openPluginDialog(plugin, event, action = 'details') {
   editingKomari.value = action === 'settings' && plugin.id === KOMARI_COMPAT_PACKAGE.id
   editingLinks.value = action === 'settings' && plugin.id === SERVICE_LINKS_PACKAGE.id
   if (editingLinks.value) {
+    linkShowChecks.value = plugin.showChecks === true
     linkDraft.value = (plugin.cards ?? []).map(card => ({ ...card }))
     void loadLinkNodes()
   }
@@ -520,6 +531,8 @@ function clearDetails() {
   editingLinks.value = false
   linkDraft.value = []
   linkNodes.value = []
+  linkTasks.value = []
+  linkShowChecks.value = false
   ++linkNodesRequest
   managingVersion.value = false
   versionChoice.value = ''
@@ -667,7 +680,7 @@ const toggle = plugin => mutate(plugin.source === 'built_in'
   }
 })
 const saveLinkSettings = () => mutate(
-  { action: 'set_service_links', cards: linkDraft.value },
+  { action: 'set_service_links', cards: linkDraft.value, showChecks: linkShowChecks.value },
   { errorTarget: detailError, success: 'saveSuccess' }
 )
 const saveKomariSettings = () => mutate({

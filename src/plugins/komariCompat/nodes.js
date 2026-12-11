@@ -83,10 +83,11 @@ export async function handleKomariNodes(request, env, isTurnstileVerified) {
     if (sys.turnstile_enabled === 'true' && !hasAppAccess && !await isTurnstileVerified(request, env, sys)) {
       return reject(403, 'Turnstile verification required');
     }
-    if (new URL(request.url).searchParams.get('view') === 'service-links') {
+    const params = new URL(request.url).searchParams;
+    if (params.get('view') === 'service-links') {
       const links = await getServiceLinks(db);
       if (!links?.enabled) return reject(404, 'Not found');
-      return json({ status: 'success', message: '', data: await projectServiceLinks(db, links.cards, sys, project) });
+      return json({ status: 'success', message: '', data: await projectServiceLinks(db, links.cards, sys, project, {includeHealth:['1','2'].includes(params.get('checks')), presentation:params.get('checks')==='2', showChecks:links.showChecks===true, includePools:params.get('pools')==='1'}) });
     }
     return json({ status: 'success', message: '', data: await getKomariNodes(db, sys, project) });
   } catch {

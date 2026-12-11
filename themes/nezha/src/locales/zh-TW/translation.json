@@ -163,6 +163,9 @@
 		"loading": "載入中..."
 	},
 	"serviceLinks": {
+		"status": {"offline": "離線中", "warn": "降級中", "bad": "異常中"},
+		"checks": "檢查詳情",
+		"pool": {"unavailable": "共享流量池不可用", "details": "共享流量池詳情", "billing": "訂購週期", "monthly": "自然月", "both": "雙週期", "used": "已用", "locked": "鎖定", "available": "可用", "limit": "限制週期", "next": "下次重置"},
 		"reset": "距流量重置 {{days}} 天",
 		"days": "{{days}}天",
 		"offline": "離線中",

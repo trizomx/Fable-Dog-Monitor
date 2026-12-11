@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Miniflare } from 'miniflare';
+import worker from '../src/index.js';
+import { generateToken } from '../src/middleware/auth.js';
+import { initDatabase } from '../src/database/schema.js';
+import { buildHistoryId } from '../src/database/indexOptimization.js';
+import { KOMARI_COMPAT_PACKAGE, KOMARI_NODES_PATH } from '../src/plugins/komariCompat/package.js';
+import { SERVICE_LINKS_PACKAGE } from '../src/plugins/serviceLinks/package.js';
+const visible='00000000-0000-4000-8000-000000000001',blank='00000000-0000-4000-8000-000000000002';
+
+test('Cali link view keeps the standard API and prior link view intact, gates details and applies strict evidence', async t => {
+  const {curveSeverity, recentPacketLoss}=await import('../src/plugins/serviceLinks/composition.js');
+  const mf = new Miniflare({ modules:true, script:'export default {fetch(){return new Response()}}', d1Databases:['DB'] });
+  t.after(() => mf.dispose());
+  const DB=await mf.getD1Database('DB'), env={DB,API_SECRET:'synthetic-recovery-only'}, ctx={waitUntil(){}};
+  await initDatabase(DB);
+  const config={is_public:'true',jwt_secret:'u'.repeat(32),turnstile_enabled:'false'};
+  await DB.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').bind('site_options',JSON.stringify(config)).run();
+  const now=Date.now();
+  for(const [i,n] of [visible,blank].entries()) {
+    await DB.prepare("INSERT INTO servers(id,name,is_hidden,timestamp,history_partition_id) VALUES (?,?,'0',?,?)").bind(n,'source '+i,now-86400000,i+1).run();
+    await DB.prepare('INSERT INTO metrics_history(id,server_id,timestamp) VALUES (?,?,?)').bind(buildHistoryId(i+1,now),n,now).run();
+  }
+  const auth={Authorization:'Bearer '+await generateToken(env,config)};
+  const req=(path,o)=>worker.fetch(new Request('https://fixture.invalid'+path,o),env,ctx);
+  const post=(path,data,headers)=>req(path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+  const admin=(action,p={})=>post('/admin/api',{action,...p},auth);
+  for(const manifest of [KOMARI_COMPAT_PACKAGE,SERVICE_LINKS_PACKAGE])
+    assert.equal((await admin('install_plugin',{manifest:JSON.stringify(manifest)})).status,200);
+  assert.equal((await admin('set_komari_compat',{enabled:true,allowAnyIp:true})).status,200);
+  const definition={name:'TCP egress',kind:'tcp',target:'example.com:443',interval_seconds:60,timeout_seconds:5,enabled:true,node_ids:[blank]};
+  const task=(await (await admin('monitorSave',{task:definition})).json()).task;
+  assert.deepEqual((await (await admin('get_service_link_nodes')).json()).tasks,[{nodeId:blank,taskId:task.id,name:'TCP egress',kind:'tcp'}]);
+  const c={nodeId:blank,taskId:task.id,latencyThresholdMs:180,lossThresholdPercent:10};
+  const cards=[{nodeId:visible,checks:[c],latencyColor:{enabled:true,referenceMs:10,redOffsetMs:10}}];
+  assert.equal((await admin('set_service_links',{enabled:true,cards})).status,200);
+  const path=KOMARI_NODES_PATH+'?view=service-links';
+  const card=async mode=>(await (await req(path+mode)).json()).data[0];
+  const send=(checked_at,ok)=>post('/update/monitors',{schema:1,results:[{id:task.id,revision:1,checked_at,ok,latency_ms:ok?17:null,code:ok?'ok':'timeout'}]},
+    {Authorization:'Bearer '+env.API_SECRET,'X-Server-ID':blank});
+  assert.equal((await card('&checks=1')).health.state,'unknown');
+  for(const offset of [-180000,-120000,-60000]) assert.equal((await (await send(now+offset,false)).json()).accepted.length,1);
+  assert.equal((await card('&checks=1')).health.state,'fault');
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:null,sourceOffline:false},'socket failure is not measured packet loss');
+  assert.equal('presentation' in await card(''),false);
+  assert.equal('health' in await card(''),false);
+  assert.equal((await (await send(now-5000,true)).json()).accepted.length,1);
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:'warn',sourceOffline:false});
+  assert.equal((await admin('set_service_links',{showChecks:true})).status,200);
+  const shown=(await card('&checks=2')).presentation;
+  assert.deepEqual(shown,{warning:'warn',sourceOffline:false,checks:[{nodeName:'source 1',taskName:'TCP egress',latencyMs:17}]});
+  assert.equal(JSON.stringify(shown).includes('example.com'),false);
+  await DB.prepare("UPDATE servers SET is_hidden='1' WHERE id=?").bind(blank).run();
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:null,sourceOffline:false,checks:[]});
+  assert.equal(curveSeverity(1,null,null),'warn');
+  assert.equal(curveSeverity(3,null,null),'bad');
+  assert.equal(curveSeverity(null,50,{enabled:true,referenceMs:50,redOffsetMs:20}),null);
+  assert.equal(recentPacketLoss({checked_at:now,link_observations:JSON.stringify([[now-610000,1,10,10],[now-60000,1,2,1],[now,1,98,0]])},now),1);
+});

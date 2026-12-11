@@ -20,6 +20,7 @@ import {
 import type { NezhaServer } from "@/types/nezha-api";
 
 import "./cali-link-cards.css";
+import { ServiceLinkPoolQuota } from "./service-link-pool";
 
 import {
 	CaliLinkTrafficChart,
@@ -187,14 +188,17 @@ function LinkCard({
 	const fraction =
 		remaining !== null && limit ? Math.min(1, remaining / limit) : 0;
 	const now = new Date();
-	const reset = quota?.nextResetAt;
+	const reset = link.pool ? (link.pool.available ? link.pool.nextResetAt : undefined) : quota?.nextResetAt;
 	const days =
 		typeof reset === "number" && reset > 0
 			? Math.max(0, Math.ceil((reset - now.getTime()) / 86_400_000))
-			: !quota?.preciseReset
+			: !link.pool && !quota?.preciseReset
 				? resetInDays(quota?.resetDay, now)
 				: null;
-	const offline = server.online === false && Date.parse(last_active) > 0;
+	const presentation = link.presentation;
+	const offline = presentation?.sourceOffline === true || (server.online === false && Date.parse(last_active) > 0);
+	const warning = presentation?.warning;
+	const badge = offline ? "offline" : warning;
 	const name = link.name ?? server.name;
 	const [balance, unit] =
 		remaining === null
@@ -233,16 +237,16 @@ function LinkCard({
 							</span>
 						)}
 					</h3>
-					{offline && (
-						<span className="link-status-badge" data-state="offline">
+					{badge && (
+						<span className="link-status-badge" data-state={badge}>
 							<span className="link-status-dot" aria-hidden="true" />
 							<span className="link-status-label">
-								{t("serviceLinks.offline")}
+								{t(`serviceLinks.status.${badge}`)}
 							</span>
 						</span>
 					)}
 				</div>
-				{remaining !== null && (
+				{link.pool ? <ServiceLinkPoolQuota pool={link.pool} /> : remaining !== null && (
 					<div className="link-usage" title={t("serviceLinks.remaining")}>
 						<div className="link-usage-text">
 							<span className="link-usage-value">
@@ -281,16 +285,27 @@ function LinkCard({
 						value={online && Number.isFinite(down) ? down : null}
 					/>
 				</div>
-				<div className="link-chart">
+				<div className={warning ? `link-chart is-loss-${warning}` : "link-chart"}>
 					{online && (
 						<CaliLinkTrafficChart
 							points={samples}
 							label={t("serviceLinks.trend")}
+							warning={warning}
 						/>
 					)}
 				</div>
 				{offline && <span className="link-offline-empty">—</span>}
 			</div>
+			{!offline && Boolean(presentation?.checks?.length) && (
+				<details className="link-probe">
+					<summary>{t("serviceLinks.checks")}</summary>
+					<div className="link-checks">
+						{presentation?.checks?.map((check,index) => (
+							<p key={index}>{check.nodeName} · {check.taskName} · {check.latencyMs === null ? "—" : `${check.latencyMs.toFixed(1)} ms`}</p>
+						))}
+					</div>
+				</details>
+			)}
 		</article>
 	);
 }

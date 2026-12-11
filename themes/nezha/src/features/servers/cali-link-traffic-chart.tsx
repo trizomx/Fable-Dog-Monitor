@@ -51,15 +51,24 @@ export function trafficWindowSecs(rows: TrafficChartRow[], now = Date.now()) {
 	return Math.min(600, Math.max(30, gap * 2.5, (now - prev) / 1000 + 3));
 }
 
+function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
+	return warning === "bad" ? (dark ? "#e06a60" : "#c34238")
+		: warning === "warn" ? (dark ? "#e0a33a" : "#b27a17")
+		: dark ? "#f5f5f4" : "#1c1917";
+}
+
 export function CaliLinkTrafficChart({
 	points,
 	label,
+	warning,
 }: {
 	points: TrafficSample[];
 	label: string;
+	warning?: "warn" | "bad" | null;
 }) {
 	const target = useRef<HTMLCanvasElement>(null);
 	const chart = useRef<HomeDashCollapse | null>(null);
+	const currentWarning = useRef(warning);
 	const input = useRef<TrafficChartRow[]>([]);
 	const hasRevealed = useRef(false);
 	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,7 +91,7 @@ export function CaliLinkTrafficChart({
 			const dark = root.classList.contains("dark");
 			inst.setOptions({
 				theme: dark ? "dark" : "light",
-				color: dark ? "#f5f5f4" : "#1c1917",
+				color: linkCurveColor(dark, currentWarning.current),
 			});
 			if (media.matches) inst.render(performance.now());
 		};
@@ -139,6 +148,14 @@ export function CaliLinkTrafficChart({
 			inst.destroy();
 		};
 	}, []);
+
+	useEffect(() => {
+		currentWarning.current = warning;
+		const inst = chart.current;
+		if (!inst) return;
+		inst.setOptions({ color: linkCurveColor(document.documentElement.classList.contains("dark"), warning) });
+		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) inst.render(performance.now());
+	}, [warning]);
 
 	useEffect(() => {
 		const rows = points.flatMap(({ at, speed }) => {

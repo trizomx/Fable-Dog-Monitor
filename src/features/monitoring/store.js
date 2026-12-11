@@ -34,7 +34,7 @@ const columns = {
     sort_order: 'INTEGER NOT NULL DEFAULT 0',
     series_id: 'INTEGER NOT NULL DEFAULT 1'
   },
-  monitor_results: { packets_sent: 'INTEGER', packets_lost: 'INTEGER', packet_sample_key: 'TEXT' },
+  monitor_results: { packets_sent: 'INTEGER', packets_lost: 'INTEGER', packet_sample_key: 'TEXT', link_observations: 'TEXT' },
   monitor_hourly: { packets_sent: 'INTEGER NOT NULL DEFAULT 0', packets_lost: 'INTEGER NOT NULL DEFAULT 0' }
 };
 
@@ -276,13 +276,22 @@ export async function listMonitorPlan(db, node, flexibleInterval = false, nextTr
 }
 
 const REPORT_INSERT = `WITH eligible AS (SELECT t.id FROM monitor_tasks t ${planEligibility})
-  INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code,packets_sent,packets_lost,packet_sample_key)
-  SELECT t.id,?1,?3,?4,?5,?6,?7,CASE WHEN ${recordPacketCounts} THEN ?8 END,CASE WHEN ${recordPacketCounts} THEN ?9 END,CASE WHEN ${recordPacketCounts} AND ?8 IS NOT NULL THEN (CAST(?3 AS INTEGER) || ':' || CAST(?4 AS INTEGER)) END
+  INSERT INTO monitor_results (task_id,node_id,revision,checked_at,ok,latency_ms,code,packets_sent,packets_lost,packet_sample_key,link_observations)
+  SELECT t.id,?1,?3,?4,?5,?6,?7,CASE WHEN ${recordPacketCounts} THEN ?8 END,CASE WHEN ${recordPacketCounts} THEN ?9 END,CASE WHEN ${recordPacketCounts} AND ?8 IS NOT NULL THEN (CAST(?3 AS INTEGER) || ':' || CAST(?4 AS INTEGER)) END,
+    json_array(json_array(CAST(?4 AS INTEGER),CAST(?5 AS INTEGER),CASE WHEN ${recordPacketCounts} THEN ?8 END,CASE WHEN ${recordPacketCounts} THEN ?9 END,CASE WHEN ?5=1 THEN ?6 END))
     FROM monitor_tasks t JOIN eligible e ON t.id=e.id
     WHERE t.id=?2 AND t.revision=?3 AND EXISTS (SELECT 1 FROM servers WHERE id=?1)
   ON CONFLICT(task_id,node_id) DO UPDATE SET
     revision=excluded.revision,checked_at=excluded.checked_at,ok=excluded.ok,
     latency_ms=excluded.latency_ms,code=excluded.code,
+    -- At least 45s between accepted rows. 81 samples cover one hour.
+    -- Same-revision history only; retries never update the observation window.
+    link_observations=CASE WHEN monitor_results.revision=excluded.revision
+        AND json_extract(monitor_results.link_observations,'$[#-1][0]')=monitor_results.checked_at
+      THEN json_insert(CASE WHEN json_array_length(monitor_results.link_observations)>=81
+        THEN json_remove(monitor_results.link_observations,'$[0]') ELSE monitor_results.link_observations END,
+        '$[#]',json_extract(excluded.link_observations,'$[0]'))
+      ELSE excluded.link_observations END,
     packets_sent=excluded.packets_sent,packets_lost=excluded.packets_lost,packet_sample_key=excluded.packet_sample_key
   WHERE excluded.revision>monitor_results.revision OR (
     excluded.revision=monitor_results.revision AND excluded.checked_at >= monitor_results.checked_at +
@@ -463,4 +472,23 @@ export async function pruneMonitorHistory(db, now = Date.now()) {
   await db.prepare(`DELETE FROM monitor_tasks WHERE id IN (
     SELECT id FROM monitor_tasks WHERE deleted_at<? LIMIT 32
   )`).bind(end).run();
+}
+
+export async function serviceLinkOptions(db) {
+  await ensure(db);
+  return (await db.prepare(`SELECT s.id nodeId,t.id taskId,t.name,t.kind FROM servers s JOIN monitor_tasks t
+    ON t.enabled=1 AND t.deleted_at IS NULL AND (${assignment('t','s.id')})
+    WHERE s.is_hidden='0' ORDER BY s.id,${taskDisplayOrder}`).all()).results;
+}
+export async function serviceLinkEvidence(db, checks) {
+  if (!checks.length) return [];
+  const {results}=await db.prepare(`WITH pairs AS (
+    SELECT DISTINCT json_extract(value,'$.nodeId') node,json_extract(value,'$.taskId') task FROM json_each(?)
+  ) SELECT s.id nodeId,t.id taskId,s.history_partition_id,s.timestamp,s.name node_name,t.name task_name,t.kind,t.interval_seconds,
+    r.checked_at,r.ok,r.latency_ms,r.link_observations FROM pairs p
+    JOIN servers s ON s.id=p.node AND s.is_hidden='0'
+    JOIN monitor_tasks t ON t.id=p.task AND t.enabled=1 AND t.deleted_at IS NULL AND (${assignment('t','s.id')})
+    LEFT JOIN monitor_results r ON r.node_id=s.id AND r.task_id=t.id AND r.revision=t.revision`)
+    .bind(JSON.stringify(checks.map(({nodeId,taskId})=>({nodeId,taskId})))).all();
+  return results;
 }

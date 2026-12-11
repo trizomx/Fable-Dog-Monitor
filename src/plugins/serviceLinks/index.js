@@ -1,3 +1,6 @@
+import { publicTrafficPools } from './trafficPool.js';
+import { parseComposition, parseLatencyColor, getLinkHealth } from './composition.js';
+import { serviceLinkOptions } from '../../features/monitoring/store.js';
 import { SERVICE_LINKS_PACKAGE } from './package.js';
 import { getKomariCompat } from '../komariCompat/lifecycle.js';
 import { getKomariPackage } from "../komariCompat/package.js";
@@ -19,7 +22,9 @@ export function parseServiceLinks(value) {
     if (typeof id !== 'string' || !UUID.test(id) || seen.has(id.toLowerCase()) || name.length > 60
       || /[\x00-\x1f\x7f]/.test(name)) return null;
     seen.add(id.toLowerCase());
-    cards.push({ nodeId: id, name });
+    const composition=parseComposition(card), color=parseLatencyColor(card.latencyColor);
+    if (!composition||!color) return null;
+    cards.push({nodeId:id,name,...composition,...color});
   }
   return cards;
 }
@@ -28,10 +33,10 @@ export async function getServiceLinks(db) {
   const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(KEY).first();
   if (!row) return null;
   try {
-    const { version, enabled, cards } = JSON.parse(row.value);
+    const { version, enabled, cards, showChecks } = JSON.parse(row.value);
     const normalized = parseServiceLinks(cards);
     return version === SERVICE_LINKS_PACKAGE.version && typeof enabled === 'boolean' && normalized
-      ? { version, enabled, cards: normalized } : null;
+      ? { version, enabled, cards: normalized, ...(showChecks===true?{showChecks}:{}) } : null;
   } catch { return null; }
 }
 
@@ -50,14 +55,23 @@ export async function removeServiceLinks(db) {
 }
 
 export async function handleSetServiceLinks({ env, data }) {
-  const { enabled, cards } = data;
+  const { enabled, cards, showChecks } = data;
   const normalized = cards === undefined ? null : parseServiceLinks(cards);
-  if ((enabled === undefined && cards === undefined) || (enabled !== undefined && typeof enabled !== 'boolean')
-    || (cards !== undefined && !normalized)) return createBadRequestResponse('pluginInvalidState');
+  if ((enabled === undefined && cards === undefined && showChecks === undefined) || (enabled !== undefined && typeof enabled !== 'boolean')
+    || (cards !== undefined && !normalized) || (showChecks !== undefined && typeof showChecks !== 'boolean')) return createBadRequestResponse('pluginInvalidState');
   const pairs = [], values = [];
   if (enabled !== undefined) {
     pairs.push("'$.enabled', json(?)");
     values.push(JSON.stringify(enabled));
+  }
+  if (showChecks !== undefined) {
+    pairs.push("'$.showChecks', json(?)");
+    values.push(JSON.stringify(showChecks));
+  }
+  if (normalized?.some(card => card.checks?.length)) {
+    const allowed = new Set((await serviceLinkOptions(env.DB)).map(row=>row.nodeId+':'+row.taskId));
+    if (normalized.some(card => card.checks?.some(c=>!allowed.has(c.nodeId+':'+c.taskId))))
+      return createBadRequestResponse('pluginInvalidState');
   }
   if (normalized) {
     pairs.push("'$.cards', json(?)");
@@ -82,18 +96,23 @@ export async function canShowServiceLinks(db, request) {
   } catch { return false; }
 }
 
-export async function projectServiceLinks(db, cards, settings, project) {
+export async function projectServiceLinks(db, cards, settings, project, options = {}) {
   if (!cards.length) return [];
   const { results } = await db.prepare(`
     SELECT id, name, traffic_limit, traffic_calc_type FROM servers
     WHERE is_hidden = '0' AND id IN (${cards.map(() => '?').join(',')})
   `).bind(...cards.map(card => card.nodeId)).all();
   const rows = new Map(results.map(row => [row.id, row]));
+  const eligibleCards = cards.filter(c => rows.has(c.nodeId));
+  const [health, pools] = await Promise.all([
+    options.includeHealth ? getLinkHealth(db, eligibleCards, Date.now(), options) : new Map(),
+    options.includePools && settings.show_tf === 'true' ? publicTrafficPools(db, eligibleCards) : new Map(),
+  ]);
   return cards.flatMap(({ nodeId, name }) => {
     const row = rows.get(nodeId);
     if (!row) return [];
     const { uuid, name: nodeName, traffic_limit, traffic_limit_type } = project(row, undefined, settings);
-    return [{ name: name || nodeName, node: { uuid, name: nodeName, traffic_limit, traffic_limit_type } }];
+    return [{ name: name || nodeName, ...(health.has(nodeId) ? { [options.presentation?'presentation':'health']:health.get(nodeId) } : {}), ...(pools.has(nodeId) ? { pool:pools.get(nodeId) } : {}), node: { uuid, name: nodeName, traffic_limit, traffic_limit_type } }];
   });
 }
 
@@ -101,5 +120,5 @@ export async function handleGetServiceLinkNodes({ env }) {
   const { results } = await env.DB.prepare(
     "SELECT id, name FROM servers WHERE is_hidden = '0' ORDER BY sort_order ASC, id ASC"
   ).all();
-  return createSuccessResponse({ nodes: results.filter(row => UUID.test(row.id)) }, NO_STORE);
+  return createSuccessResponse({ nodes: results.filter(row => UUID.test(row.id)), tasks: await serviceLinkOptions(env.DB) }, NO_STORE);
 }
