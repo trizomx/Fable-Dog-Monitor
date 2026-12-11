@@ -1,4 +1,4 @@
-import { listNoticeEvents } from './events.js';
+import { archivedLegacyNoticeIds, listNoticeEvents } from './events.js';
 import { listActiveAlerts, seedNoticeEvents } from './alerts.js';
 import { listNoticeItems } from './store.js';
 
@@ -24,8 +24,11 @@ export async function publicNoticeFeature(db, settings, mayView, isAdministrator
       settings.show_expire === 'true' ? listNoticeItems(db, settings, view, now) : [],
       listActiveAlerts(db, settings, view)
     ]);
-    // Older v1 themes ignore alerts and still understand the original expiry array.
-    const legacy = { fable_public_notices: { version: 1, items, ...(alerts.length ? {alerts} : {}) } };
+    // Older themes still read this separate payload. Never fall back to
+    // unfiltered rows if the archive state cannot be loaded.
+    const archived = await archivedLegacyNoticeIds(db,[...items,...alerts].map(item=>item.id));
+    const visibleAlerts = alerts.filter(item=>!archived.has(item.id));
+    const legacy = { fable_public_notices: { version: 1, items:items.filter(item=>!archived.has(item.id)), ...(visibleAlerts.length ? {alerts:visibleAlerts} : {}) } };
     try {
       await seedNoticeEvents(db, settings);
       const ledger = await listNoticeEvents(db, isAdministrator ? 'signed-in' : 'public', eventPage);

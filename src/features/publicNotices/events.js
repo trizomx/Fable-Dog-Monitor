@@ -15,6 +15,7 @@ export function ensureEventLog(db) {
       phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, metric TEXT, expires_on TEXT,
       is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
       is_pinned INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0,
       price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT, usage_percent REAL, detail TEXT,
       renewal_from_date TEXT, renewal_from_ms INTEGER, renewal_from_timezone TEXT,
       renewal_to_date TEXT, renewal_to_ms INTEGER, renewal_to_timezone TEXT
@@ -25,7 +26,8 @@ export function ensureEventLog(db) {
     const fields = new Set(results.map(row => row.name));
     for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['usage_percent','REAL'],['detail','TEXT'],
         ['renewal_from_date','TEXT'],['renewal_from_ms','INTEGER'],['renewal_from_timezone','TEXT'],
-        ['renewal_to_date','TEXT'],['renewal_to_ms','INTEGER'],['renewal_to_timezone','TEXT']]) {
+        ['renewal_to_date','TEXT'],['renewal_to_ms','INTEGER'],['renewal_to_timezone','TEXT'],
+        ['is_archived','INTEGER NOT NULL DEFAULT 0']]) {
       if (fields.has(name)) continue;
       try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
       catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
@@ -199,7 +201,7 @@ function detailView(row) {
 }
 
 const renewalKind = `e.kind IN ('renewal_manual','renewal_auto','renewal_undo')`;
-const visibleEvent = (administrator = false) => `e.is_hidden = 0 AND (
+const visibleEvent = (administrator = false) => `e.is_hidden = 0 AND e.is_archived = 0 AND (
       (${renewalKind} AND ${administrator ? '1' : '0'}) OR
       (e.kind = 'cloudflare' AND json_extract(st.value,'$.cloudflare_usage_rule.publicNotice') = 1) OR
       (e.kind != 'cloudflare' AND NOT (${renewalKind}) AND s.is_hidden = '0' AND trim(s.name) != ''))
@@ -211,11 +213,11 @@ const LIVE_EVENTS = `FROM fable_notice_events e LEFT JOIN servers s ON s.id = e.
 
 export async function listNoticeEvents(db, view, page = 0) {
   await ensureEventLog(db);
-  const admin = view === 'management';
+  const admin = view === 'management' || view === 'archive';
   const visible = visibleEvent(view === 'signed-in');
   const {results} = await db.prepare(`SELECT e.*, CASE WHEN e.kind = 'cloudflare' THEN 'Cloudflare' ELSE COALESCE(s.name,e.server_id) END AS name,
       COALESCE(json_extract(st.value,'$.show_price'),'true') = 'true' AS show_price
-    ${LIVE_EVENTS} ${admin ? '' : 'AND ' + visible}
+    ${LIVE_EVENTS} ${admin ? (view === 'archive' ? 'AND e.is_archived = 1' : 'AND e.is_archived = 0') : 'AND ' + visible}
     ORDER BY e.is_pinned DESC, e.occurred_at DESC, CASE WHEN e.phase = 'recovery' THEN 0 ELSE 1 END, e.id DESC
     LIMIT ? OFFSET ?`).bind(LIMIT+1,page*LIMIT).all();
   const unread = !admin && page === 0 ? await db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${visible}`).first('n') : undefined;
@@ -227,13 +229,23 @@ export async function listNoticeEvents(db, view, page = 0) {
       'renewal_to_date','renewal_to_ms','renewal_to_timezone'].filter(k=>r[k] != null).map(k=>[k,r[k]])) : {}),
     ...(r.metric ? {metric:r.metric} : {}), ...(r.expires_on ? {expires_on:r.expires_on,...billingView(r),
       ...(r.expire_at_ms !== null && r.expire_timezone ? {expire_at_ms:r.expire_at_ms,expire_timezone:r.expire_timezone} : {})} : {}),
-    ...(admin ? {hidden:!!r.is_hidden} : {})
+    ...(admin ? {hidden:!!r.is_hidden, archived:!!r.is_archived} : {})
   })),more:results.length > LIMIT};
+}
+
+// Legacy themes consume a separate feed. Apply the same archive state there
+// without changing the read or hide flags of either source.
+export async function archivedLegacyNoticeIds(db, ids) {
+  if (!ids.length) return new Set();
+  await ensureEventLog(db);
+  const { results } = await db.prepare(`SELECT id FROM fable_notice_events
+    WHERE is_archived = 1 AND id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
+  return new Set(results.map(row => row.id));
 }
 
 export async function updateNoticeEvent(db, id, data) {
   if (typeof id !== 'string' || id.length > 310) return false;
-  const fields = {read:'is_read',hidden:'is_hidden',pinned:'is_pinned',deleted:'is_deleted'};
+  const fields = {read:'is_read',hidden:'is_hidden',pinned:'is_pinned',archived:'is_archived',deleted:'is_deleted'};
   const keys = Object.keys(fields).filter(key => Object.hasOwn(data,key));
   if (keys.length !== 1 || typeof data[keys[0]] !== 'boolean' || (keys[0] === 'deleted' && data.deleted !== true)) return false;
   await ensureEventLog(db);

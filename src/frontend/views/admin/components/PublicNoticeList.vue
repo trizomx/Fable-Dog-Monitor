@@ -4,11 +4,15 @@
       <h2 id="public-notice-items-title" class="section-title">{{ trans.publicNoticeItems }}</h2>
       <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="refresh">{{ trans.refresh }}</button>
     </div>
+    <div class="notice-views" role="group" :aria-label="trans.publicNoticeItems">
+      <button type="button" class="btn btn-sm" :class="!archive ? 'btn-primary' : 'btn-secondary'" :aria-pressed="!archive" :disabled="busy || optionsSaving" @click="selectView(false)">{{ trans.publicNoticeInbox }}</button>
+      <button type="button" class="btn btn-sm" :class="archive ? 'btn-primary' : 'btn-secondary'" :aria-pressed="archive" :disabled="busy || optionsSaving" @click="selectView(true)">{{ trans.publicNoticeArchive }}</button>
+    </div>
     <p v-if="error" class="text-red" role="alert">{{ error }}</p>
     <div v-if="!loaded && busy" class="notice-placeholder"><MonitorSpinner :label="trans.publicNoticeItems" /></div>
     <template v-if="loaded">
       <p v-if="!enabled" class="notice-note">{{ trans.publicNoticeInactive }}</p>
-      <p v-if="!items.length" class="nz-notify-empty">{{ trans.publicNoticeNoItems }}</p>
+      <p v-if="!items.length" class="nz-notify-empty">{{ archive ? trans.publicNoticeNoArchived : trans.publicNoticeNoItems }}</p>
       <ul v-else class="notice-list">
         <li v-for="item in items" :key="item.id" class="nz-notify-card notice-row">
           <div class="notice-info">
@@ -26,6 +30,7 @@
             <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { read: !item.read })">{{ item.read ? trans.publicNoticeMarkUnread : trans.publicNoticeMarkRead }}</button>
             <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { hidden: !item.hidden })">{{ item.hidden ? trans.publicNoticeShowItem : trans.publicNoticeHideItem }}</button>
             <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { pinned: !item.pinned })">{{ item.pinned ? (trans.publicNoticeUnpin || 'Unpin') : (trans.publicNoticePinned || 'Pin') }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="toggleArchive(item)">{{ archive ? trans.publicNoticeRestoreItem : trans.publicNoticeArchiveItem }}</button>
             <button type="button" class="btn btn-red btn-sm" :disabled="busy || optionsSaving" @click="remove(item)">{{ trans.delete }}</button>
           </div>
         </li>
@@ -54,6 +59,7 @@ const props = defineProps({
 
 const items = ref([])
 const page = ref(0)
+const archive = ref(false)
 const hasMore = ref(false)
 const loaded = ref(false)
 const enabled = ref(false)
@@ -72,10 +78,12 @@ async function request(body) {
       return
     }
     page.value = result.data.alert_page || 0
+    archive.value = body.archive === true
     hasMore.value = result.data.more_alerts === true
     items.value = result.data.items
     enabled.value = result.data.enabled
     loaded.value = true
+    return true
   } catch {
     error.value = props.trans.operationFailed
   } finally {
@@ -92,12 +100,22 @@ function refresh() {
   return goToPage(page.value)
 }
 
-function goToPage(next) {
-  return request({ action: 'list_public_notices', ledger:true, alert_page: next })
+function goToPage(next, view = archive.value) {
+  return request({ action: 'list_public_notices', ledger:true, archive:view, alert_page: next })
+}
+
+function selectView(view) {
+  if (archive.value !== view) return goToPage(0, view)
 }
 
 function update(id, update) {
-  return request({ action: 'set_public_notice_state', ledger:true, alert_page: page.value, id, ...update })
+  return request({ action: 'set_public_notice_state', ledger:true, archive:archive.value, alert_page: page.value, id, ...update })
+}
+
+async function toggleArchive(item) {
+  if (await update(item.id, { archived: !item.archived })) {
+    if (!items.value.length && page.value > 0) await goToPage(page.value - 1)
+  }
 }
 
 function eventDot(item) {
@@ -134,6 +152,7 @@ watch(() => props.optionsSaving, (saving, wasSaving) => {
 </script>
 
 <style scoped>
+.notice-views { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .notice-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 12px; }
 .notice-placeholder { display: flex; justify-content: center; padding: 20px; }
 .notice-note { color: var(--nz-muted-fg); font-size: 13px; margin: 0 0 12px; }

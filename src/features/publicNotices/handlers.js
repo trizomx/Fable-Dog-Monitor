@@ -13,8 +13,9 @@ async function getNotices({ env, sys, data }) {
   if (page === null) return createBadRequestResponse('operationFailed');
   try {
     if (data?.ledger === true) {
+      if (data.archive !== undefined && typeof data.archive !== 'boolean') return createBadRequestResponse('operationFailed');
       await Promise.all([collectDateNotices(env.DB, sys), seedNoticeEvents(env.DB, sys)]);
-      const {events, more} = await listNoticeEvents(env.DB, 'management', page);
+      const {events, more} = await listNoticeEvents(env.DB, data.archive ? 'archive' : 'management', page);
       return createSuccessResponse({items:events, alert_page:page, more_alerts:more,
         enabled:sys.public_notice_enabled === 'true'}, {'Cache-Control':'private, no-store'});
     }
@@ -45,7 +46,8 @@ export const publicNoticeAdminActions = {
   async set_public_notice_state(context) {
     if (context.data?.ledger === true) {
       try {
-        if (noticePage(context.data) === null || !await updateNoticeEvent(context.env.DB, context.data.id, context.data))
+        if (noticePage(context.data) === null ||
+            (context.data.archive !== undefined && typeof context.data.archive !== 'boolean') || !await updateNoticeEvent(context.env.DB, context.data.id, context.data))
           return createBadRequestResponse('publicNoticeRefreshNeeded');
         return getNotices(context);
       } catch {

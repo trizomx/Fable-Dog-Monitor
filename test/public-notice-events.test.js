@@ -5,7 +5,7 @@ import worker from '../src/index.js';
 import { generateToken } from '../src/middleware/auth.js';
 import { loadSiteSettings, saveSiteOptions } from '../src/utils/settings.js';
 import { applyAlertObservations } from '../src/features/publicNotices/alerts.js';
-import { collectDateNotices } from '../src/features/publicNotices/events.js';
+import { collectDateNotices, ensureEventLog, updateNoticeEvent } from '../src/features/publicNotices/events.js';
 
 test('notification ledger retains each transition, dedupes bills, and shares public visibility and read state', async t => {
   const mf = new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
@@ -55,6 +55,21 @@ test('notification ledger retains each transition, dedupes bills, and shares pub
   assert.equal(alarm.offline_at,now+6000);
   assert.equal(alarm.started_at,now+20000);
   assert.doesNotMatch(JSON.stringify(alarm),/neverExposed/);
+  assert.ok((await (await get()).json()).features.fable_public_notices.alerts.some(n=>n.id===alarm.id));
+  assert.equal((await change(alarm.id,{archived:true},{})).status,401);
+  assert.equal((await change(alarm.id,{archived:true, read:true})).status,400);
+  assert.equal((await change(alarm.id,{archived:true, archive:'yes'})).status,400);
+  assert.equal((await change(alarm.id,{archived:true})).status,200);
+  assert.equal((await publicFeed()).unread,1);
+  assert.ok(!(await publicFeed(authorization)).events.some(n=>n.id===alarm.id));
+  assert.ok(!((await (await get()).json()).features.fable_public_notices.alerts ?? []).some(n=>n.id===alarm.id));
+  assert.equal((await post('read_public_notice',{id:alarm.id})).status,400);
+  assert.equal((await (await post('list_public_notices',{})).json()).items.some(n=>n.id===alarm.id),false);
+  const archivedAlarm = (await (await post('list_public_notices',{archive:true})).json()).items.find(n=>n.id===alarm.id);
+  assert.equal(archivedAlarm.archived,true);
+  assert.equal(archivedAlarm.read,false);
+  assert.equal((await change(alarm.id,{archived:false,archive:true})).status,200);
+  assert.equal((await publicFeed()).unread,2);
   await observe(false,now+30000);
   await observe(false,now+40000);
   const feed = await publicFeed();
@@ -78,6 +93,13 @@ test('notification ledger retains each transition, dedupes bills, and shares pub
   assert.equal((await change(bill.id,{hidden:true})).status,200);
   assert.ok(!(await publicFeed()).events.some(n=>n.id===bill.id));
   assert.equal((await change(bill.id,{hidden:false})).status,200);
+  assert.equal((await change(bill.id,{archived:true})).status,200);
+  await collectDateNotices(DB, await loadSiteSettings(DB), now+43000);
+  assert.equal((await publicFeed()).events.some(n=>n.id===bill.id),false);
+  const archive = (await (await post('list_public_notices',{archive:true})).json()).items;
+  assert.deepEqual(archive.map(n=>[n.id,n.pinned,n.read]),[[bill.id,true,false]]);
+  assert.equal((await change(bill.id,{archived:false,archive:true})).status,200);
+  assert.equal((await publicFeed()).events[0].id,bill.id);
 
   await DB.prepare("UPDATE servers SET expire_date = ? WHERE id = 'visible'").bind(date(35)).run();
   await saveSiteOptions(DB,{show_price:'false'});
@@ -115,4 +137,24 @@ test('notification ledger retains each transition, dedupes bills, and shares pub
     [{metric:'netOut',value:2000000,threshold:8000000}],[{metric:'netOut',value:12500000,threshold:8000000}],
   ]);
 
+});
+
+test('archive migration keeps existing notification rows and can be rerun', async t => {
+  const mf = new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+  t.after(() => mf.dispose());
+  const db = await mf.getD1Database('DB');
+  await db.prepare(`CREATE TABLE fable_notice_events (
+    id TEXT PRIMARY KEY NOT NULL, server_id TEXT NOT NULL, kind TEXT NOT NULL,
+    phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, is_read INTEGER NOT NULL DEFAULT 0,
+    is_hidden INTEGER NOT NULL DEFAULT 0, is_pinned INTEGER NOT NULL DEFAULT 0,
+    is_deleted INTEGER NOT NULL DEFAULT 0)`).run();
+  await db.prepare("INSERT INTO fable_notice_events VALUES ('old','node','offline','notice',10,1,0,1,0)").run();
+  const row = () => db.prepare("SELECT is_read,is_pinned,is_hidden,is_archived FROM fable_notice_events WHERE id='old'").first();
+  await ensureEventLog(db);
+  assert.deepEqual(await row(),{is_read:1,is_pinned:1,is_hidden:0,is_archived:0});
+  assert.equal(await updateNoticeEvent(db,'old',{archived:true}),true);
+  await ensureEventLog(await mf.getD1Database('DB'));
+  assert.deepEqual(await row(),{is_read:1,is_pinned:1,is_hidden:0,is_archived:1});
+  assert.equal(await updateNoticeEvent(db,'old',{archived:false}),true);
+  assert.deepEqual(await row(),{is_read:1,is_pinned:1,is_hidden:0,is_archived:0});
 });
