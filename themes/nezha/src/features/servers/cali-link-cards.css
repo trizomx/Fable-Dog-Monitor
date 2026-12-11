@@ -26,7 +26,7 @@
 }
 .cali-link-pane .link-card header { display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0 }
 .cali-link-pane .link-heading { display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0 }
-.cali-link-pane .link-title { min-width:0;font-size:15px;font-weight:600;line-height:1.25;margin:0;overflow-wrap:anywhere }
+.cali-link-pane .link-title { min-width:0;font-size:16px;font-weight:600;line-height:1.25;margin:0;overflow-wrap:anywhere }
 .cali-link-pane .link-reset {
   display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:10px;
   font-weight:400;line-height:1;color:var(--cali-link-muted);white-space:nowrap;vertical-align:-1px
@@ -60,11 +60,11 @@
   display:flex;align-items:baseline;flex-wrap:wrap;column-gap:4px;row-gap:2px;
   line-height:1.05;font-variant-numeric:tabular-nums
 }
-.cali-link-pane .link-metric-value strong { flex:0 0 auto;font-size:14px;font-weight:650;letter-spacing:-.03em }
+.cali-link-pane .link-metric-value strong { flex:0 0 auto;font-size:15px;font-weight:650;letter-spacing:-.03em }
 .cali-link-pane .link-metric-value small { flex:0 0 auto;font-size:10px;font-weight:400;color:var(--cali-link-muted);white-space:nowrap }
 @supports(font-size:1cqi) {
   .cali-link-pane .link-metric { container-type:inline-size }
-  .cali-link-pane .link-metric-value strong { font-size:min(14px,22cqi) }
+  .cali-link-pane .link-metric-value strong { font-size:min(15px,22cqi) }
 }
 .cali-link-pane .link-chart { height:40px;min-width:0;color:var(--cali-link-curve);overflow:hidden }
 .cali-link-pane .link-chart.is-loss-warn { color:#b27a17 }

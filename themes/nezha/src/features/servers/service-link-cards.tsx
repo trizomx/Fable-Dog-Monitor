@@ -1,8 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	type CSSProperties,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import {
+	fetchLinkTrafficHistory,
 	fetchServiceLinks,
 	monitorOrigin,
 	type ServiceLink,
@@ -13,6 +20,7 @@ import "./cali-link-cards.css";
 
 import {
 	CaliLinkTrafficChart,
+	mergeTrafficSamples,
 	type TrafficSample,
 } from "./cali-link-traffic-chart";
 
@@ -51,19 +59,85 @@ function LinkCard({
 	server: NezhaServer;
 }) {
 	const { t } = useTranslation();
-	const [samples, setSamples] = useState<TrafficSample[]>([]);
+	const { authorization, historySession } = useSiteConfig();
+	const queryClient = useQueryClient();
+	const key = useMemo(
+		() =>
+			[
+				"link-traffic-buffer",
+				monitorOrigin,
+				authorization,
+				historySession,
+				server.id,
+			] as const,
+		[authorization, historySession, server.id],
+	);
+	const [samples, setSamples] = useState<TrafficSample[]>(
+		() => queryClient.getQueryData<TrafficSample[]>(key) ?? [],
+	);
+	const [inView, setInView] = useState(!("IntersectionObserver" in window));
+	const card = useRef<HTMLElement>(null);
+	useEffect(() => {
+		if (!card.current || !("IntersectionObserver" in window)) return;
+		const observer = new IntersectionObserver((items) => {
+			if (items.some((item) => item.isIntersecting)) {
+				setInView(true);
+				observer.disconnect();
+			}
+		});
+		observer.observe(card.current);
+		return () => observer.disconnect();
+	}, []);
 	const online = server.online === true;
 	const up = server.state.net_out_speed;
 	const down = server.state.net_in_speed;
 	const { last_active } = server;
+	const history = useQuery({
+		queryKey: [
+			"link-traffic-history",
+			monitorOrigin,
+			authorization,
+			historySession,
+			server.id,
+		],
+		queryFn: ({ signal }) => fetchLinkTrafficHistory(server.id, signal),
+		enabled: inView && online,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		staleTime: 90_000,
+		retry: false,
+	});
 	useEffect(() => {
 		if (!online || !Number.isFinite(up) || !Number.isFinite(down)) return;
-		setSamples((current) =>
-			current[current.length - 1]?.at === last_active
-				? current
-				: [...current.slice(-29), { at: last_active, speed: up + down }],
-		);
-	}, [last_active, online, up, down]);
+		const historic = Array.isArray(history.data)
+			? history.data.flatMap((row) => {
+					const at = Number(row.timestamp);
+					const numeric = (v: unknown) =>
+						typeof v === "number" || (typeof v === "string" && v.trim() !== "")
+							? Number(v)
+							: NaN;
+					const input = numeric(row.net_in_speed),
+						output = numeric(row.net_out_speed);
+					return Number.isFinite(at) &&
+						at > 0 &&
+						at <= 8.64e15 &&
+						Number.isFinite(input) &&
+						input >= 0 &&
+						Number.isFinite(output) &&
+						output >= 0
+						? [{ at: new Date(at).toISOString(), speed: input + output }]
+						: [];
+				})
+			: [];
+		// A delayed history response cannot replace already received live data.
+		const cached = queryClient.getQueryData<TrafficSample[]>(key) ?? [];
+		const next = mergeTrafficSamples(historic, [
+			...cached,
+			{ at: last_active, speed: up + down },
+		]);
+		queryClient.setQueryData(key, next);
+		setSamples(next);
+	}, [last_active, online, up, down, history.data, key, queryClient]);
 	const limit = link.node.traffic_limit;
 	const quota = server.trafficQuota;
 	const mode =
@@ -100,7 +174,10 @@ function LinkCard({
 				? [(remaining / 1024 ** 4).toFixed(2), "TiB"]
 				: [(remaining / 1024 ** 3).toFixed(1), "GiB"];
 	return (
-		<article className={offline ? "link-card is-offline" : "link-card"}>
+		<article
+			ref={card}
+			className={offline ? "link-card is-offline" : "link-card"}
+		>
 			<header>
 				<div className="link-heading">
 					<h3 className="link-title">
@@ -207,7 +284,13 @@ export default function ServiceLinkCards({
 	const cards = (query.data ?? []).flatMap((link) => {
 		const server = nodes.get(link.node.uuid);
 		return server
-			? [<LinkCard key={server.id} link={link} server={server} />]
+			? [
+					<LinkCard
+						key={`${historySession ?? 0}:${authorization}:${server.id}`}
+						link={link}
+						server={server}
+					/>,
+				]
 			: [];
 	});
 	if (query.isPending)

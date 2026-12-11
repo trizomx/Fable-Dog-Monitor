@@ -136,6 +136,11 @@ export async function fetchServiceLinks(signal?: AbortSignal) {
 	return result.data;
 }
 
+export function fetchLinkTrafficHistory(id: string, signal?: AbortSignal) {
+	// Links use only the existing, authorized 10-minute chart history.
+	return read<MonitorRow[]>(`/api/history/all?${new URLSearchParams({ id, hours: "0.167" })}`, signal, undefined, false);
+}
+
 export function fetchNoticePage(page: number, signal?: AbortSignal) {
 	return read<SiteConfig>(`/api/config?notice_page=${page}`, signal);
 }

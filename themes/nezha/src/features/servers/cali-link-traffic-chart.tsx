@@ -6,13 +6,47 @@ import {
 
 export type TrafficSample = { at: string; speed: number };
 
+export const TRAFFIC_HISTORY_MS = 600_000;
+
+export function mergeTrafficSamples(
+	current: TrafficSample[],
+	added: TrafficSample[],
+	now = Date.now(),
+) {
+	const series = new Map<number, TrafficSample>();
+	for (const { at, speed } of [...current, ...added]) {
+		const time = Date.parse(at);
+		if (
+			!Number.isFinite(time) ||
+			time < now - TRAFFIC_HISTORY_MS ||
+			time > now + 3_000 ||
+			!Number.isFinite(speed) ||
+			speed < 0
+		)
+			continue;
+		series.set(time, { at: new Date(time).toISOString(), speed });
+	}
+	return [...series.entries()]
+		.sort(([a], [b]) => a - b)
+		.slice(-60)
+		.map(([, point]) => point);
+}
+
 export function trafficWindowSecs(rows: TrafficChartRow[], now = Date.now()) {
 	if (rows.length < 2) return 30;
 	const last = rows[rows.length - 1].time;
 	const prev = rows[rows.length - 2].time;
 	// Preserve Cali's 30-second window for frequent reports, but leave time
 	// for both real samples to stay visible at Fable's slower report intervals.
-	const gap = (last - prev) / 1000;
+	// A fast catch-up point must not instantly replace a wider existing span.
+	const recentGaps = rows
+		.slice(-4)
+		.slice(1)
+		.map(
+			(row, i) =>
+				(row.time - rows[Math.max(0, rows.length - 4) + i].time) / 1000,
+		);
+	const gap = Math.max(0, (last - prev) / 1000, ...recentGaps);
 	return Math.min(600, Math.max(30, gap * 2.5, (now - prev) / 1000 + 3));
 }
 
@@ -26,6 +60,8 @@ export function CaliLinkTrafficChart({
 	const target = useRef<HTMLCanvasElement>(null);
 	const chart = useRef<HomeDashCollapse | null>(null);
 	const input = useRef<TrafficChartRow[]>([]);
+	const hasRevealed = useRef(false);
+	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useEffect(() => {
 		const canvas = target.current;
@@ -37,6 +73,7 @@ export function CaliLinkTrafficChart({
 			return;
 		}
 		chart.current = inst;
+		hasRevealed.current = false;
 		const root = document.documentElement;
 		const media = window.matchMedia("(prefers-reduced-motion: reduce)");
 		let onscreen = !("IntersectionObserver" in window);
@@ -53,6 +90,9 @@ export function CaliLinkTrafficChart({
 				inst.stop();
 				if (onscreen && !document.hidden && media.matches) {
 					const rows = input.current;
+					if (revealTimer.current !== null) clearTimeout(revealTimer.current);
+					revealTimer.current = null;
+					hasRevealed.current ||= rows.length >= 2;
 					inst.switchData(rows);
 					inst.setOptions({
 						loading: rows.length < 2,
@@ -92,6 +132,8 @@ export function CaliLinkTrafficChart({
 			resize?.disconnect();
 			document.removeEventListener("visibilitychange", updatePlayback);
 			media.removeEventListener("change", updatePlayback);
+			if (revealTimer.current !== null) clearTimeout(revealTimer.current);
+			revealTimer.current = null;
 			chart.current = null;
 			inst.destroy();
 		};
@@ -107,15 +149,27 @@ export function CaliLinkTrafficChart({
 		input.current = rows;
 		const inst = chart.current;
 		if (!inst) return;
-		inst.setOptions({
-			loading: rows.length < 2,
-			windowSecs: trafficWindowSecs(rows),
-		});
+		inst.setData(rows);
+		inst.setOptions({ windowSecs: trafficWindowSecs(rows) });
 		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			hasRevealed.current ||= rows.length >= 2;
 			inst.switchData(rows);
 			inst.setOptions({ loading: rows.length < 2 });
 			inst.render(performance.now());
-		} else inst.setData(rows);
+			return;
+		}
+		if (rows.length < 2) return;
+		if (hasRevealed.current) {
+			inst.setOptions({ loading: false });
+		} else if (revealTimer.current === null) {
+			// Cali-Lite held the full placeholder briefly before collapsing.
+			revealTimer.current = setTimeout(() => {
+				revealTimer.current = null;
+				if (input.current.length < 2) return;
+				hasRevealed.current = true;
+				inst.setOptions({ loading: false });
+			}, 500);
+		}
 	}, [points]);
 
 	// The animated loading wave is not a traffic sample and has no chart label.
