@@ -12,12 +12,14 @@ import { Routes, Route, useNavigate, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { NetworkChart as ProbeNetworkChart } from "@/components/NetworkChart";
 import ServerDetail from "@/pages/ServerDetail";
+import Servers from "@/pages/Server";
 import ServerCard from "@/components/ServerCard";
 import ServerCardInline from "@/components/ServerCardInline";
 import ServerDetailChart from "@/components/ServerDetailChart";
 import ServerDetailOnlineHistory from "@/components/ServerDetailOnlineHistory";
 import ServerDetailOverview from "@/components/ServerDetailOverview";
 import TrafficBar from "@/components/TrafficBar";
+import { SortProvider } from "@/context/sort-provider";
 import { StatusProvider } from "@/context/status-provider";
 import { SiteConfigGate } from "@/context/site-config";
 import { WebSocketProvider } from "@/context/websocket-provider";
@@ -140,9 +142,9 @@ function createTransport(
 	});
 }
 
-function mount(children: React.ReactNode, entry = "/") {
+function mount(children: React.ReactNode, entry = "/", client = new QueryClient()) {
 	return render(
-		<QueryClientProvider client={new QueryClient()}>
+		<QueryClientProvider client={client}>
 			<MemoryRouter initialEntries={[entry]}>
 				<StatusProvider>
 					<SiteConfigGate>
@@ -311,6 +313,76 @@ test("a public theme reuses the Turnstile verification on a new load", async () 
 		"/api/config",
 		"/api/servers",
 	]);
+});
+
+test.each([200, 403, 503])("returning to the home route retains link cards during refresh (%s)", async (status) => {
+	const transport = createTransport(true, false, false);
+	const client = new QueryClient();
+	window.localStorage.setItem("showServices", "1");
+	vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+	const link = (name: string) => ({
+		name,
+		node: { uuid: node.id, name: node.name, traffic_limit: null, traffic_limit_type: null },
+	});
+	let linkCalls = 0;
+	let finishRefresh: (value: Response) => void = () => {};
+	const refresh = new Promise<Response>((resolve) => {
+		finishRefresh = resolve;
+	});
+	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		if (url.pathname === "/compat/komari/api/nodes") {
+			linkCalls++;
+			return linkCalls === 1
+				? Response.json({ status: "success", data: [link("Saved link")] })
+				: refresh;
+		}
+		if (url.pathname === "/api/history/all") return Response.json([
+			{ timestamp: now - 12_000, net_in_speed: 10, net_out_speed: 20 },
+			{ timestamp: now - 6_000, net_in_speed: 30, net_out_speed: 40 },
+		]);
+		const response = await transport(input, init);
+		if (url.pathname !== "/api/config") return response;
+		const config = await response.json();
+		config.plugins.service_links = { enabled: true };
+		return Response.json(config);
+	});
+	mount(
+		<SortProvider>
+			<Routes>
+				<Route path="/" element={<Servers />} />
+				<Route path="/server/:id" element={<ServerDetailOverview server_id={node.id} />} />
+			</Routes>
+		</SortProvider>,
+		"/",
+		client,
+	);
+	await screen.findByRole("heading", { name: "Saved link" });
+	await screen.findByRole("img", { name: "serviceLinks.trend" });
+	fireEvent.click(screen.getByText(node.name));
+	const back = await screen.findByRole("button", { name: node.name });
+	expect(screen.queryByRole("heading", { name: "Saved link" })).toBeNull();
+	fireEvent.click(back);
+	await waitFor(() => expect(linkCalls).toBe(2));
+	expect(screen.getByRole("heading", { name: "Saved link" })).toBeTruthy();
+	expect(screen.getByRole("img", { name: "serviceLinks.trend" })).toBeTruthy();
+	expect(screen.queryByLabelText("serviceLinks.loading")).toBeNull();
+	await act(async () => finishRefresh(status === 200
+		? Response.json({ status: "success", data: [link("Updated link")] })
+		: Response.json({ error: "failed" }, { status })));
+	if (status === 503) {
+		await waitFor(() => {
+			const linkQuery = client.getQueryCache().find({ queryKey: ["service-links"], exact: false });
+			expect(linkQuery?.state.status).toBe("error");
+		});
+	}
+	if (status === 403) {
+		await screen.findByText("serviceLinks.unavailable");
+		expect(screen.queryByRole("heading", { name: "Saved link" })).toBeNull();
+	} else {
+		await screen.findByRole("heading", { name: status === 200 ? "Updated link" : "Saved link" });
+	}
 });
 
 test("the first-paint placeholder remains until the site can render its header", async () => {

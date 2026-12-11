@@ -10,7 +10,9 @@ export function useServerPreferences(
 ) {
 	const { forceShowServices, forceShowMap, forceCardInline } =
 		useRuntimeConfig();
-	const [desiredShowServices, setShowServices] = useState<string>("0");
+	const [desiredShowServices, setShowServices] = useState<string>(() =>
+		forceShowServices ? "1" : (safeLocalStorage.getItem("showServices") ?? "0"),
+	);
 	const [showMap, setShowMap] = useState<string>("0");
 	const [inline, setInline] = useState<string>("0");
 	const unsavedInline = useRef<string | null>(null);

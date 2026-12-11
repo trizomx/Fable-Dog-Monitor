@@ -59,10 +59,12 @@ function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
 
 export function CaliLinkTrafficChart({
 	points,
+	restoreCurve = false,
 	label,
 	warning,
 }: {
 	points: TrafficSample[];
+	restoreCurve?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
@@ -71,6 +73,7 @@ export function CaliLinkTrafficChart({
 	const currentWarning = useRef(warning);
 	const input = useRef<TrafficChartRow[]>([]);
 	const hasRevealed = useRef(false);
+	const restoreOnMount = useRef(restoreCurve);
 	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useEffect(() => {
@@ -169,7 +172,10 @@ export function CaliLinkTrafficChart({
 		if (!inst) return;
 		inst.setData(rows);
 		inst.setOptions({ windowSecs: trafficWindowSecs(rows) });
-		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		if (
+			(restoreOnMount.current && !hasRevealed.current && rows.length >= 2) ||
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches
+		) {
 			hasRevealed.current ||= rows.length >= 2;
 			inst.switchData(rows);
 			inst.setOptions({ loading: rows.length < 2 });

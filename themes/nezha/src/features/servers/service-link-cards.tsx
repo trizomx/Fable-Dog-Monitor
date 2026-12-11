@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { WebSocketContext } from "@/context/websocket-context";
+import { ApiError } from "@/lib/http";
 import {
 	fetchLinkTrafficHistory,
 	fetchServiceLinks,
@@ -77,8 +78,9 @@ function LinkCard({
 		[authorization, historySession, server.id],
 	);
 	const [samples, setSamples] = useState<TrafficSample[]>(
-		() => queryClient.getQueryData<TrafficSample[]>(key) ?? [],
+		() => mergeTrafficSamples([], queryClient.getQueryData<TrafficSample[]>(key) ?? []),
 	);
+	const hasCachedCurve = useRef(samples.length >= 2);
 	const { subscribeLinkTraffic } = useContext(WebSocketContext);
 	const receivedRawTraffic = useRef(false);
 	const saveSamples = useCallback(
@@ -289,6 +291,7 @@ function LinkCard({
 					{online && (
 						<CaliLinkTrafficChart
 							points={samples}
+							restoreCurve={hasCachedCurve.current}
 							label={t("serviceLinks.trend")}
 							warning={warning}
 						/>
@@ -319,9 +322,19 @@ export default function ServiceLinkCards({
 	const { authorization, historySession } = useSiteConfig();
 	const query = useQuery({
 		queryKey: ["service-links", monitorOrigin, authorization, historySession],
-		queryFn: ({ signal }) => fetchServiceLinks(signal),
+		queryFn: async ({ signal }) => {
+			try {
+				return await fetchServiceLinks(signal);
+			} catch (error) {
+				// A policy change replaces cached cards, unlike a transient failure.
+				if (error instanceof ApiError && [401, 403, 404].includes(error.status))
+					return null;
+				throw error;
+			}
+		},
 		retry: false,
-		gcTime: 0,
+		// Keep successful cards across an in-app return; still revalidate on mount.
+		gcTime: 5 * 60_000,
 		refetchInterval: 60_000,
 	});
 	const nodes = new Map(servers.map((server) => [server.id, server]));
@@ -337,6 +350,7 @@ export default function ServiceLinkCards({
 				]
 			: [];
 	});
+	const unavailable = query.data === null || (query.isError && !cards.length);
 	if (query.isPending)
 		return (
 			<div
@@ -355,9 +369,9 @@ export default function ServiceLinkCards({
 			aria-label={t("serverControls.services")}
 			className="cali-link-pane mt-4"
 		>
-			{query.isError || !cards.length ? (
+			{unavailable || !cards.length ? (
 				<p className="col-span-full py-3 text-center text-sm text-muted-foreground">
-					{t(query.isError ? "serviceLinks.unavailable" : "serviceLinks.empty")}
+					{t(unavailable ? "serviceLinks.unavailable" : "serviceLinks.empty")}
 				</p>
 			) : (
 				<div className="link-cards">{cards}</div>
