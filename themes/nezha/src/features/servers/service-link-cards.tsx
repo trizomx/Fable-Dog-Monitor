@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, useEffect, useId, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import {
@@ -11,81 +11,10 @@ import type { NezhaServer } from "@/types/nezha-api";
 
 import "./cali-link-cards.css";
 
-type Sample = { at: string; speed: number };
-
-// Monotone curve from Cali-Lite's preloadCurve. Feed only measured samples.
-function curvePath(points: [number, number][]) {
-	const slopes = points
-		.slice(1)
-		.map(([x, y], i) => (y - points[i][1]) / (x - points[i][0]));
-	const tangent = points.map((_, i) =>
-		i === 0
-			? slopes[0]
-			: i === points.length - 1
-				? slopes[i - 1]
-				: slopes[i - 1] * slopes[i] <= 0
-					? 0
-					: (slopes[i - 1] + slopes[i]) / 2,
-	);
-	const position = (x: number, y: number) => `${x.toFixed(2)} ${y.toFixed(2)}`;
-	let path = `M${position(...points[0])}`;
-	if (points.length === 2) return `${path} L${position(...points[1])}`;
-	for (const [i, slope] of slopes.entries()) {
-		if (slope === 0) {
-			tangent[i] = tangent[i + 1] = 0;
-		} else {
-			const a = tangent[i] / slope,
-				b = tangent[i + 1] / slope;
-			const sum = a * a + b * b;
-			if (sum > 9) {
-				const scale = 3 / Math.sqrt(sum);
-				tangent[i] = scale * a * slope;
-				tangent[i + 1] = scale * b * slope;
-			}
-		}
-	}
-	for (let i = 0; i < points.length - 1; i++) {
-		const [x, y] = points[i],
-			[nx, ny] = points[i + 1],
-			span = (nx - x) / 3;
-		path += ` C${position(x + span, y + tangent[i] * span)} ${position(nx - span, ny - tangent[i + 1] * span)} ${position(nx, ny)}`;
-	}
-	return path;
-}
-
-function Trend({ points, label }: { points: Sample[]; label: string }) {
-	const gradient = useId();
-	if (points.length < 2) return null;
-	const peak = Math.max(1, ...points.map((point) => point.speed));
-	const coordinates: [number, number][] = points.map(({ speed }, index) => [
-		(index * 100) / (points.length - 1),
-		34 - (26 * speed) / peak,
-	]);
-	const line = curvePath(coordinates);
-	return (
-		<svg
-			viewBox="0 0 100 40"
-			preserveAspectRatio="none"
-			role="img"
-			aria-label={label}
-		>
-			<defs>
-				<linearGradient id={gradient} x1="0%" y1="0%" x2="0%" y2="100%">
-					<stop stopColor="currentColor" stopOpacity=".19" />
-					<stop offset="1" stopColor="currentColor" stopOpacity=".015" />
-				</linearGradient>
-			</defs>
-			<path d={`${line} L100 40 L0 40 Z`} fill={`url(#${gradient})`} />
-			<path
-				d={line}
-				fill="none"
-				stroke="currentColor"
-				strokeWidth="1.5"
-				vectorEffect="non-scaling-stroke"
-			/>
-		</svg>
-	);
-}
+import {
+	CaliLinkTrafficChart,
+	type TrafficSample,
+} from "./cali-link-traffic-chart";
 
 function resetInDays(day: number | undefined, now: Date) {
 	if (!day || !Number.isInteger(day) || day > 31 || day < 1) return null;
@@ -122,7 +51,7 @@ function LinkCard({
 	server: NezhaServer;
 }) {
 	const { t } = useTranslation();
-	const [samples, setSamples] = useState<Sample[]>([]);
+	const [samples, setSamples] = useState<TrafficSample[]>([]);
 	const online = server.online === true;
 	const up = server.state.net_out_speed;
 	const down = server.state.net_in_speed;
@@ -247,7 +176,12 @@ function LinkCard({
 					/>
 				</div>
 				<div className="link-chart">
-					{online && <Trend points={samples} label={t("serviceLinks.trend")} />}
+					{online && (
+						<CaliLinkTrafficChart
+							points={samples}
+							label={t("serviceLinks.trend")}
+						/>
+					)}
 				</div>
 				{offline && <span className="link-offline-empty">—</span>}
 			</div>

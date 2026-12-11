@@ -1,6 +1,6 @@
 # Cali-Lite 链路卡片来源
 
-外观、卡片标记结构和曲线算法移植自 trizomx 的 Cali-Lite 0.20.108（`src/assets/services.css`、`src/assets/service-links.js`）。只调整了 React 数据绑定、作用域和主题切换选择器，不复制 Halo 页面或服务订阅逻辑。
+外观、卡片标记结构和曲线算法移植自 trizomx 的 Cali-Lite 0.20.108（`src/assets/services.css`、`src/assets/service-links.js`）。只调整了 React 数据绑定、作用域和主题切换选择器，不复制 Halo 页面或服务订阅逻辑。动态图直接移植自该版本的 `src/assets/homedash-loading-collapse.js`，保留加载波形、曲线渐显、插值和平移；Fable 仅增加模块包装、可按上报频率扩展的时间窗和暂停动画的控制。
 
 原样式含对 [Nezha Dash 卡片中性边框、阴影和标题层级](https://github.com/hamster1963/nezha-dash/tree/5da4105f15077180071a2c473f00a2490c90ab47) 的参考（Apache-2.0，见主题现有 LICENSE）；本文档保留 Cali-Lite MIT 通知。
 
