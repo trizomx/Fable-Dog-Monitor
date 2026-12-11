@@ -79,7 +79,7 @@
                 <button type="button" @click="openPluginDialog(plugin, $event)">{{ trans.pluginDetails }}</button>
                 <button v-if="canSwitchPlugin(plugin)" type="button"
                   @click="openPluginDialog(plugin, $event, 'versions')">{{ versionCopy.manage }}</button>
-                <button v-if="plugin.id === KOMARI_COMPAT_PACKAGE.id" type="button"
+                <button v-if="plugin.id === KOMARI_COMPAT_PACKAGE.id || plugin.id === SERVICE_LINKS_PACKAGE.id" type="button"
                   @click="openPluginDialog(plugin, $event, 'settings')">{{ trans.settings }}</button>
                 <button v-if="canRemovePlugin(plugin)" type="button" :disabled="busy || !confirmed"
                   class="plugin-danger-action" @click="openPluginDialog(plugin, $event, 'delete')">{{ trans.pluginRemove }}</button>
@@ -190,13 +190,34 @@
       @cancel="preventCloseWhileBusy" @close="clearDetails">
       <template v-if="activePlugin">
         <div class="plugin-dialog-header">
-          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : editingKomari ? trans.settings : managingVersion ? versionCopy.title : nameOf(activePlugin) }}</h2>
+          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : (editingKomari || editingLinks) ? trans.settings : managingVersion ? versionCopy.title : nameOf(activePlugin) }}</h2>
           <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="detailDialog.close()">×</button>
         </div>
         <KomariCompatDetails v-if="editingKomari" v-model="komariDraft" v-model:allow-any-ip="komariAllowAnyIp"
           :copy="komariCopy" :disabled="busy || !confirmed" :save-label="trans.save"
           :error="detailError === 'komariInvalidAllowlist' ? komariCopy.invalid : trans[detailError]" configurable
           @save="saveKomariSettings" />
+        <div v-else-if="editingLinks">
+          <p class="plugin-subtle">{{ descriptionOf(activePlugin) }} 仅显示公开节点。</p>
+          <div v-if="linkNodesLoading" class="plugin-version-loading" role="status" :aria-label="trans.pluginLoading">
+            <span class="plugin-spinner" aria-hidden="true"></span>
+          </div>
+          <p v-else-if="linkNodesError" class="plugin-error" role="alert">{{ pluginErrorText('pluginRequestFailed') }}</p>
+          <div v-for="(card, index) in linkDraft" :key="index" class="service-link-editor">
+            <label>节点
+              <select v-model="card.nodeId" :disabled="busy || linkNodesLoading">
+                <option value="" disabled>选择节点</option>
+                <option v-if="card.nodeId && !linkNodes.some(node => node.id === card.nodeId)" :value="card.nodeId" disabled>节点已不可公开展示</option>
+                <option v-for="node in linkNodes" :key="node.id" :value="node.id"
+                  :disabled="linkDraft.some((entry, i) => i !== index && entry.nodeId === node.id)">{{ node.name }}</option>
+              </select>
+            </label>
+            <label>卡片名称<input v-model.trim="card.name" maxlength="60" placeholder="默认使用节点名称" :disabled="busy" /></label>
+            <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">{{ trans.pluginRemove }}</button>
+          </div>
+          <button type="button" class="btn" :disabled="busy || linkNodesLoading || linkDraft.length >= Math.min(24, linkNodes.length)"
+            @click="linkDraft.push({nodeId:'',name:''})">＋ 添加链路</button>
+        </div>
         <div v-else-if="managingVersion" class="plugin-version-panel">
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
           <p>{{ versionCopy.current }}：<strong>v{{ activePlugin.version }}</strong></p>
@@ -233,6 +254,9 @@
           <p v-if="activePlugin.id === HISTORY_PACKAGE.id && activePlugin.removable === true && activePlugin.version === HISTORY_PACKAGE.version">
             <a :href="HISTORY_PACKAGE_URL" :download="HISTORY_PACKAGE_FILE">{{ trans.pluginExportPackage }}</a>
           </p>
+          <p v-if="activePlugin.id === SERVICE_LINKS_PACKAGE.id">
+            <a :href="SERVICE_LINKS_PACKAGE_URL" download>{{ trans.pluginExportPackage }}</a>
+          </p>
           <p v-if="activePlugin.source === 'imported'" class="plugin-message">{{ activePlugin.config.message }}</p>
           <KomariCompatDetails v-if="activePlugin.id === KOMARI_COMPAT_PACKAGE.id" :copy="komariCopy" />
         </div>
@@ -248,6 +272,9 @@
           <button v-if="!confirmed" type="button" class="btn" :disabled="busy" @click="load">{{ trans.refresh }}</button>
           <button v-else-if="managingVersion" type="button" class="btn" :disabled="catalogBusy || busy"
             @click="loadCatalog">{{ trans.refresh }}</button>
+          <button v-if="editingLinks" type="button" class="btn btn-primary"
+            :disabled="busy || !confirmed || linkNodesLoading || linkNodesError || linkDraft.some(card => !linkNodes.some(node => node.id === card.nodeId))"
+            @click="saveLinkSettings">{{ trans.save }}</button>
           <button v-if="confirmRemove" type="button" class="btn btn-red" :disabled="busy || !confirmed"
             @click="deletePlugin(activePlugin)">{{ trans.pluginRemove }}</button>
         </div>
@@ -267,6 +294,7 @@ import KomariCompatDetails from './KomariCompatDetails.vue'
 import { komariCompatCopy } from './komariCompatCopy.js'
 import { pluginVersionCopy } from './pluginVersionCopy.js'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
+import { SERVICE_LINKS_PACKAGE, SERVICE_LINKS_PACKAGE_URL } from '../../../../plugins/serviceLinks/package.js'
 import { KOMARI_COMPAT_PACKAGE } from '../../../../plugins/komariCompat/package.js'
 import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
 import { canRemovePlugin, comparePluginVersions, filterAndSortPlugins, groupPluginReleases } from './pluginList.js'
@@ -311,6 +339,26 @@ const detailError = ref('')
 const komariDraft = ref('')
 const komariAllowAnyIp = ref(false)
 const editingKomari = ref(false)
+const editingLinks = ref(false)
+const linkDraft = ref([])
+const linkNodes = ref([])
+const linkNodesLoading = ref(false)
+const linkNodesError = ref(false)
+let linkNodesRequest = 0
+async function loadLinkNodes() {
+  const request = ++linkNodesRequest
+  linkNodesLoading.value = true
+  linkNodesError.value = false
+  try {
+    const result = await adminApi({ action: 'get_service_link_nodes' }, props.selectedApiIndex)
+    if (result.error || !Array.isArray(result.data?.nodes)) throw new Error('Node list unavailable')
+    if (request === linkNodesRequest) linkNodes.value = result.data.nodes
+  } catch {
+    if (request === linkNodesRequest) linkNodesError.value = true
+  } finally {
+    if (request === linkNodesRequest) linkNodesLoading.value = false
+  }
+}
 const managingVersion = ref(false)
 const versionChoice = ref('')
 const komariCopy = computed(() => komariCompatCopy(getLanguage()))
@@ -442,7 +490,12 @@ async function openPluginDialog(plugin, event, action = 'details') {
   activePlugin.value = plugin
   komariDraft.value = Array.isArray(plugin.allowlist) ? plugin.allowlist.join('\n') : ''
   komariAllowAnyIp.value = plugin.allowAnyIp === true
-  editingKomari.value = action === 'settings'
+  editingKomari.value = action === 'settings' && plugin.id === KOMARI_COMPAT_PACKAGE.id
+  editingLinks.value = action === 'settings' && plugin.id === SERVICE_LINKS_PACKAGE.id
+  if (editingLinks.value) {
+    linkDraft.value = (plugin.cards ?? []).map(card => ({ ...card }))
+    void loadLinkNodes()
+  }
   managingVersion.value = action === 'versions'
   versionChoice.value = ''
   confirmRemove.value = removing
@@ -464,6 +517,10 @@ function clearDetails() {
   komariDraft.value = ''
   komariAllowAnyIp.value = false
   editingKomari.value = false
+  editingLinks.value = false
+  linkDraft.value = []
+  linkNodes.value = []
+  ++linkNodesRequest
   managingVersion.value = false
   versionChoice.value = ''
   if (rowMenuFocus?.isConnected) rowMenuFocus.focus()
@@ -603,12 +660,16 @@ function switchVersion(release) {
   })
 }
 const toggle = plugin => mutate(plugin.source === 'built_in'
-  ? { action: plugin.id === KOMARI_COMPAT_PACKAGE.id ? 'set_komari_compat' : 'set_advanced_history', enabled: !plugin.enabled }
+  ? { action: plugin.id === KOMARI_COMPAT_PACKAGE.id ? 'set_komari_compat' : plugin.id === SERVICE_LINKS_PACKAGE.id ? 'set_service_links' : 'set_advanced_history', enabled: !plugin.enabled }
   : { action: 'set_imported_plugin', id: plugin.id, enabled: !plugin.enabled }, {
   onSuccess: () => {
     if (!visiblePlugins.value.some(row => row.id === plugin.id)) searchInput.value?.focus()
   }
 })
+const saveLinkSettings = () => mutate(
+  { action: 'set_service_links', cards: linkDraft.value },
+  { errorTarget: detailError, success: 'saveSuccess' }
+)
 const saveKomariSettings = () => mutate({
   action: 'set_komari_compat',
   allowAnyIp: komariAllowAnyIp.value,

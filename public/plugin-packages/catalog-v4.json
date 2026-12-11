@@ -20,6 +20,16 @@
       "description": "Public node metadata in the Komari 1.6.2 format on a separate, IP-allowlisted endpoint.",
       "type": "bundled_runtime",
       "config": {}
+    },
+    {
+      "manifest_version": 1,
+      "id": "service-links",
+      "name": "链路卡片",
+      "developer": "Fable Dog Monitor",
+      "version": "0.1.0",
+      "description": "在 Fable 哪吒主题的「服务」中显示所选节点的链路卡片。需要启用 Komari 兼容插件。",
+      "type": "bundled_runtime",
+      "config": {}
     }
   ],
   "previews": [

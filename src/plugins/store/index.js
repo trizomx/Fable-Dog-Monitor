@@ -1,3 +1,5 @@
+import { SERVICE_LINKS_PACKAGE } from '../serviceLinks/package.js';
+import { getServiceLinks, serviceLinksEntry, installServiceLinks, removeServiceLinks } from '../serviceLinks/index.js';
 import { hasHistoryRuntime, historyCapabilities } from '../advancedHistory/index.js';
 import { AppError, createBadRequestResponse, createErrorResponse, createNotFoundResponse, createSuccessResponse } from '../../utils/errors.js';
 import { getHistoryInstallation, reinstallHistory, setHistoryVersion, uninstallHistory } from '../advancedHistory/lifecycle.js';
@@ -39,12 +41,12 @@ function historyEntry(enabled, version = HISTORY_PACKAGE.version) {
 }
 
 export async function handleGetPlugins({ env }) {
-  const [{ installed, enabled, version }, komari, imported] = await Promise.all([
-    getHistoryInstallation(env.DB), getKomariCompat(env.DB), listImportedPlugins(env.DB)
+  const [{ installed, enabled, version }, komari, imported, links] = await Promise.all([
+    getHistoryInstallation(env.DB), getKomariCompat(env.DB), listImportedPlugins(env.DB), getServiceLinks(env.DB)
   ]);
   return createSuccessResponse({
     advanced_history: historyCapabilities(enabled, version), // Preserves the first admin panel's capability contract.
-    plugins: [...(installed ? [historyEntry(enabled, version)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...imported]
+    plugins: [...(installed ? [historyEntry(enabled, version)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...(links ? [serviceLinksEntry(links)] : []), ...imported]
   }, NO_STORE);
 }
 
@@ -65,6 +67,10 @@ async function installPlugin(env, manifest, storeManaged = false) {
     if (!plugin) return createErrorResponse(new AppError('pluginAlreadyInstalled', 409), false);
     return createSuccessResponse({ plugin }, NO_STORE);
   }
+  if (manifest.id === SERVICE_LINKS_PACKAGE.id) {
+    const plugin = await installServiceLinks(env.DB);
+    return plugin ? createSuccessResponse({ plugin }, NO_STORE) : mutationError('pluginAlreadyInstalled', 409);
+  }
   const key = STORE_KEY_PREFIX + manifest.id;
   const provenance = storeManaged ? { store_managed: true, store_developer: manifest.developer } : {};
   const result = await env.DB.prepare(
@@ -82,7 +88,9 @@ async function installPlugin(env, manifest, storeManaged = false) {
 const mutationError = (message, status) => createErrorResponse(new AppError(message, status), false);
 const validId = id => id === HISTORY_PACKAGE.id || isStorePluginId(id);
 const runtimeAvailable = manifest => manifest.id === HISTORY_PACKAGE.id ? hasHistoryRuntime(manifest.version)
-  : manifest.id === KOMARI_COMPAT_PACKAGE.id ? hasKomariRuntime(manifest.version) : manifest.type === ANNOUNCEMENT_TYPE;
+  : manifest.id === KOMARI_COMPAT_PACKAGE.id ? hasKomariRuntime(manifest.version)
+  : manifest.id === SERVICE_LINKS_PACKAGE.id ? manifest.version === SERVICE_LINKS_PACKAGE.version
+  : manifest.type === ANNOUNCEMENT_TYPE;
 
 async function selectedCatalogRelease(env, data) {
   if (!validId(data.id) || !isPluginVersion(data.version)) return { error: mutationError('pluginInvalidState', 400) };
@@ -111,6 +119,13 @@ export async function handleSetPluginVersion({ env, data }) {
   const db = env.DB;
   const { id, version } = manifest;
   const expected = data.expected_version;
+  if (id === SERVICE_LINKS_PACKAGE.id) {
+    const current = await getServiceLinks(db);
+    if (!current) return createNotFoundResponse('pluginNotInstalled');
+    return current.version === expected && version === expected
+      ? createSuccessResponse({ id, version, unchanged: true }, NO_STORE)
+      : mutationError('pluginVersionChanged', 409);
+  }
   let changed;
   if (id === HISTORY_PACKAGE.id || id === KOMARI_COMPAT_PACKAGE.id) {
     const history = id === HISTORY_PACKAGE.id;
@@ -163,6 +178,10 @@ export async function handleRemovePlugin({ env, data }) {
   if (data.id === KOMARI_COMPAT_PACKAGE.id) {
     if (!await removeKomariCompat(env.DB)) return createNotFoundResponse('pluginNotInstalled');
     return createSuccessResponse({ id: KOMARI_COMPAT_PACKAGE.id }, NO_STORE);
+  }
+  if (data.id === SERVICE_LINKS_PACKAGE.id) {
+    if (!await removeServiceLinks(env.DB)) return createNotFoundResponse('pluginNotInstalled');
+    return createSuccessResponse({ id: SERVICE_LINKS_PACKAGE.id }, NO_STORE);
   }
   if (!isStorePluginId(data.id)) return createBadRequestResponse('pluginInvalidState');
   const result = await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(STORE_KEY_PREFIX + data.id).run();

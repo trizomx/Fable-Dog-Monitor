@@ -162,6 +162,18 @@
 		"today": "今天",
 		"loading": "加载中..."
 	},
+	"serviceLinks": {
+		"reset": "距流量重置 {{days}} 天",
+		"days": "{{days}}天",
+		"offline": "离线中",
+		"remaining": "剩余流量",
+		"up": "上传",
+		"down": "下载",
+		"trend": "实时流量趋势",
+		"loading": "正在加载服务",
+		"unavailable": "暂时无法读取链路数据",
+		"empty": "没有可显示的公开链路"
+	},
 	"serverControls": {
 		"map": "地图",
 		"services": "服务状态",

@@ -2,6 +2,7 @@ import { getHistoryIdRange, getServerHistoryInfo } from '../../database/indexOpt
 import { checkAuth, hasAppPasswordAccess } from '../../middleware/auth.js';
 import { loadSiteSettings } from '../../utils/settings.js';
 import { requestIsAllowed } from './allowlist.js';
+import { getServiceLinks, projectServiceLinks } from '../serviceLinks/index.js';
 import { getKomariCompat } from './lifecycle.js';
 import { projectKomariNode } from './runtime-0.1.0.js';
 
@@ -81,6 +82,11 @@ export async function handleKomariNodes(request, env, isTurnstileVerified) {
     }
     if (sys.turnstile_enabled === 'true' && !hasAppAccess && !await isTurnstileVerified(request, env, sys)) {
       return reject(403, 'Turnstile verification required');
+    }
+    if (new URL(request.url).searchParams.get('view') === 'service-links') {
+      const links = await getServiceLinks(db);
+      if (!links?.enabled) return reject(404, 'Not found');
+      return json({ status: 'success', message: '', data: await projectServiceLinks(db, links.cards, sys, project) });
     }
     return json({ status: 'success', message: '', data: await getKomariNodes(db, sys, project) });
   } catch {

@@ -162,6 +162,18 @@
 		"today": "今天",
 		"loading": "載入中..."
 	},
+	"serviceLinks": {
+		"reset": "距流量重置 {{days}} 天",
+		"days": "{{days}}天",
+		"offline": "離線中",
+		"remaining": "剩餘流量",
+		"up": "上傳",
+		"down": "下載",
+		"trend": "即時流量趨勢",
+		"loading": "正在載入服務",
+		"unavailable": "暫時無法讀取鏈路資料",
+		"empty": "沒有可顯示的公開鏈路"
+	},
 	"serverControls": {
 		"map": "地圖",
 		"services": "服務狀態",

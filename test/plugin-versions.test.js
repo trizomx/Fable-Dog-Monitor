@@ -6,6 +6,7 @@ import worker from '../src/index.js';
 import { generateToken } from '../src/middleware/auth.js';
 import { initDatabase } from '../src/database/schema.js';
 import { HISTORY_PACKAGE } from '../src/plugins/advancedHistory/package.js';
+import { SERVICE_LINKS_PACKAGE } from '../src/plugins/serviceLinks/package.js';
 import { KOMARI_COMPAT_PACKAGE } from '../src/plugins/komariCompat/package.js';
 import { CATALOG_VERSIONED_ASSET, CATALOG_VERSIONED_URL, CATALOG_ASSET, CATALOG_URL } from '../src/plugins/store/catalog.js';
 import { parsePluginCatalog } from '../src/plugins/store/catalog-schema.js';
@@ -24,14 +25,15 @@ const raw = data => JSON.stringify(data);
 test('v4 groups and sorts supported real releases without modifying v3 or inventing versions', async () => {
   const v4 = await readFile(new URL('../public'+CATALOG_VERSIONED_ASSET,import.meta.url),'utf8');
   const v3 = await readFile(new URL('../public'+CATALOG_ASSET,import.meta.url),'utf8');
-  assert.deepEqual(parsePluginCatalog(v4), parsePluginCatalog(v3));
-  assert.deepEqual(parsePluginCatalog(v4).packages, [HISTORY_PACKAGE,KOMARI_COMPAT_PACKAGE]);
+  assert.deepEqual(parsePluginCatalog(v3).packages, [HISTORY_PACKAGE,KOMARI_COMPAT_PACKAGE]);
+  assert.deepEqual(parsePluginCatalog(v4).packages, [HISTORY_PACKAGE,KOMARI_COMPAT_PACKAGE,SERVICE_LINKS_PACKAGE]);
+  assert.deepEqual(parsePluginCatalog(v4).previews, parsePluginCatalog(v3).previews);
   const p = parsePluginCatalog(raw(catalog([v1,v2])));
   assert.deepEqual(groupPluginReleases(p.packages).get(v1.id).map(x=>x.version),[v2.version,v1.version]);
   assert.equal(parsePluginCatalog(raw({...catalog([v1,v2]),catalog_version:3})),null);
   for (const bad of [
     [v1, {...v1,version:'v'+v1.version}], [v1,{...v2,developer:'Different'}],
-    [{...KOMARI_COMPAT_PACKAGE,version:'0.0.0'}], [{...HISTORY_PACKAGE,version:'99.0.0'}]
+    [{...SERVICE_LINKS_PACKAGE,version:'0.0.0'}], [{...KOMARI_COMPAT_PACKAGE,version:'0.0.0'}], [{...HISTORY_PACKAGE,version:'99.0.0'}]
   ]) assert.equal(parsePluginCatalog(raw(catalog(bad))), null);
 });
 
@@ -75,6 +77,11 @@ test('administrator pins a store release, then explicitly upgrades and rolls bac
   const newList=await (await action('get_plugin_catalog',{catalog_version:4})).json();
   assert.equal(newList.catalog_version,4);
   assert.deepEqual(newList.packages,[...base,v1,v2]);
+
+  versioned = catalog([...base,v1,v2,SERVICE_LINKS_PACKAGE]);
+  assert.equal((await storeInstall(SERVICE_LINKS_PACKAGE)).status,200);
+  assert.equal((await listed(SERVICE_LINKS_PACKAGE.id)).enabled,false);
+  assert.equal((await change(SERVICE_LINKS_PACKAGE,SERVICE_LINKS_PACKAGE.version)).status,200);
 
   assert.equal((await storeInstall(v1)).status,200);
   assert.deepEqual((await listed(v1.id)).config,v1.config);

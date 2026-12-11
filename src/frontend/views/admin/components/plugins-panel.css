@@ -313,3 +313,30 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
 }
 @keyframes plugin-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .plugin-spinner { animation: none; } }
+
+.service-link-editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: .5rem;
+  margin-block: .75rem;
+}
+.service-link-editor label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: .25rem;
+}
+.service-link-editor input,
+.service-link-editor select {
+  width: 100%;
+  min-height: 34px;
+  padding: .35rem .5rem;
+  background: var(--nz-card);
+  color: var(--nz-fg);
+  border: 1px solid var(--nz-border);
+  border-radius: 6px;
+}
+@media (max-width: 480px) {
+  .service-link-editor { grid-template-columns: minmax(0, 1fr); }
+}

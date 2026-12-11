@@ -22,6 +22,7 @@ export type SiteConfig = {
 	/** Browser clock at the start of the config request, for ordering notice read acknowledgments. */
 	noticeRequestStartedAt?: number;
 	plugins?: {
+		service_links?: { enabled?: boolean };
 		advanced_history?: {
 			enabled?: boolean;
 			online_history_days?: number[];
@@ -122,6 +123,17 @@ async function read<T>(path: string, signal?: AbortSignal, challenge?: string, u
 // A fallback error or a change in optional usage permissions must not disrupt ordinary notifications.
 export async function fetchCachedCloudflareUsage(signal?: AbortSignal) {
 	return readCloudflareUsage(await read<unknown>("/api/cloudflare-usage", signal, undefined, false));
+}
+
+export type ServiceLink = {
+	name: string | null;
+	node: { uuid: string; name: string | null; traffic_limit: number | null; traffic_limit_type: "sum" | "max" | "up" | "down" | null };
+};
+
+export async function fetchServiceLinks(signal?: AbortSignal) {
+	const result = await read<{ status: string; data: ServiceLink[] }>("/compat/komari/api/nodes?view=service-links", signal, undefined, false);
+	if (result.status !== "success" || !Array.isArray(result.data)) throw new Error("Service links unavailable");
+	return result.data;
 }
 
 export function fetchNoticePage(page: number, signal?: AbortSignal) {

@@ -162,6 +162,18 @@
 		"today": "Today",
 		"loading": "Loading..."
 	},
+	"serviceLinks": {
+		"reset": "Resets in {{days}} d",
+		"days": "{{days}}d",
+		"offline": "Offline",
+		"remaining": "Remaining transfer",
+		"up": "Upload",
+		"down": "Download",
+		"trend": "Live traffic trend",
+		"loading": "Loading services",
+		"unavailable": "Service data unavailable",
+		"empty": "No public links to display"
+	},
 	"serverControls": {
 		"map": "Map",
 		"services": "Service status",

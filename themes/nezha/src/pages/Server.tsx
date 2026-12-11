@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo } from "react";
 import HomeSkeleton from "@/components/loading/HomeSkeleton";
 import ServerOverview from "@/components/ServerOverview";
+import { useSiteConfig } from "@/context/site-config";
 import { selectServers } from "@/features/servers/selectors";
 import { ServerControls } from "@/features/servers/server-controls";
 import { ServerList } from "@/features/servers/server-list";
@@ -11,6 +12,9 @@ import { useStatus } from "@/hooks/use-status";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { useRuntimeConfig } from "@/lib/runtime-config";
 
+const ServiceLinkCards = lazy(
+	() => import("@/features/servers/service-link-cards"),
+);
 const GlobalMap = lazy(() => import("@/components/GlobalMap"));
 
 export default function Servers({
@@ -20,17 +24,19 @@ export default function Servers({
 	backendError?: Error | null;
 	configurationLoading?: boolean;
 }) {
+	const { plugins, historySession } = useSiteConfig();
+	const hasServices = plugins?.service_links?.enabled === true;
 	const sort = useSort();
 	const { sortType, sortOrder } = sort;
 	const { lastData, loadError } = useWebSocketContext();
 	const { status } = useStatus();
 	const nezhaWsData = lastData;
 	const preferences = useServerPreferences(
-		false,
+		hasServices,
 		nezhaWsData,
 		!configurationLoading,
 	);
-	const { showMap, inline, currentGroup } = preferences;
+	const { showMap, showServices, inline, currentGroup } = preferences;
 
 	const { backgroundImage: customBackgroundImage } = useRuntimeConfig();
 
@@ -94,13 +100,21 @@ export default function Servers({
 				{...preferences}
 				{...sort}
 				hasServers={hasServers}
-				hasServices={false}
+				hasServices={hasServices}
 				groupTabs={groupTabs}
 				customBackgroundImage={customBackgroundImage}
 			/>
 			{hasServers && showMap === "1" && (
 				<Suspense fallback={null}>
 					<GlobalMap now={nezhaWsData.now} serverList={nezhaWsData.servers} />
+				</Suspense>
+			)}
+			{hasServices && showServices === "1" && (
+				<Suspense fallback={null}>
+					<ServiceLinkCards
+						key={historySession}
+						servers={nezhaWsData.servers}
+					/>
 				</Suspense>
 			)}
 			<ServerList

@@ -7,6 +7,7 @@ import { initDatabase } from '../src/database/schema.js';
 import { buildHistoryId } from '../src/database/indexOptimization.js';
 import { parseAllowlist } from '../src/plugins/komariCompat/allowlist.js';
 import { KOMARI_BASE_PATH, KOMARI_COMPAT_PACKAGE, KOMARI_NODES_PATH } from '../src/plugins/komariCompat/package.js';
+import { SERVICE_LINKS_PACKAGE } from '../src/plugins/serviceLinks/package.js';
 import { projectKomariNode } from '../src/plugins/komariCompat/nodes.js';
 
 const issued = '2026-10-07T00:00:00.000Z';
@@ -127,6 +128,52 @@ test('Worker and D1: Komari catalog installation, policy and exact public contra
     for (const privateField of ['token','ipv4','ipv6','remark','version','online','last_updated']) assert.ok(!(privateField in data));
   }
   assert.deepEqual((await (await get(addr,{path:'/api/servers'})).json()).servers.map(s=>s.id), before.servers.map(s=>s.id));
+  const linkPath = KOMARI_NODES_PATH + '?view=service-links';
+  const linkConfig = async (ip = addr, headers = {}) =>
+    (await (await get(ip, { path: '/api/config', headers })).json()).plugins?.service_links;
+  const linkRows = async (ip = addr, headers = {}) => get(ip, { path: linkPath, headers });
+  const linkSetup = (data, headers) => action('set_service_links', data, headers);
+  assert.equal((await linkRows()).status, 404, 'absent link plugin');
+  assert.equal(await linkConfig(), undefined);
+  assert.equal((await install(SERVICE_LINKS_PACKAGE)).status, 200);
+  assert.equal((await install(SERVICE_LINKS_PACKAGE)).status, 409);
+  assert.equal((await linkRows()).status, 404, 'installed but disabled');
+  assert.equal((await linkSetup({ enabled:true }, app)).status, 401, 'read-only credentials cannot manage links');
+  assert.equal((await linkSetup({ enabled:true })).status, 200);
+  assert.equal(await linkConfig(), undefined, 'no cards configured');
+  assert.deepEqual((await (await linkRows()).json()).data, []);
+  assert.equal((await linkSetup({cards:[{nodeId:visible},{nodeId:visible}]})).status, 400);
+  assert.equal((await linkSetup({cards:[{nodeId:visible,name:'Tokyo relay'},{nodeId:hidden,name:'Must not leak'}]})).status, 200);
+  assert.deepEqual(await linkConfig(), { enabled:true });
+  assert.equal(await linkConfig('192.0.2.128'), undefined);
+  assert.equal((await linkRows('192.0.2.128')).status, 403, 'inherits the Komari IP allowlist');
+  const linkData = await linkRows();
+  noStore(linkData);
+  assert.deepEqual((await linkData.json()).data, [{
+    name:'Tokyo relay', node: { uuid:visible, name:'Test node', traffic_limit:1610612736, traffic_limit_type:'up' }
+  }]);
+  assert.deepEqual((await (await action('get_service_link_nodes')).json()).nodes.map(row => row.id), [visible,blank]);
+  assert.deepEqual(await (await get()).json(), response);
+  await saveSite({show_tf:'false'});
+  assert.equal((await (await linkRows()).json()).data[0].node.traffic_limit,null);
+  await saveSite({is_public:'false'});
+  assert.equal((await linkRows()).status,401);
+  assert.equal(await linkConfig(),undefined);
+  await saveSite({turnstile_enabled:'true'});
+  assert.equal((await linkRows(addr,auth)).status,403);
+  await saveSite({});
+  await DB.prepare("UPDATE servers SET is_hidden='1' WHERE id=?").bind(visible).run();
+  assert.deepEqual((await (await linkRows()).json()).data,[], 'fresh visibility check rejects a newly private node');
+  await DB.prepare("UPDATE servers SET is_hidden='0' WHERE id=?").bind(visible).run();
+  assert.equal((await setup({enabled:false})).status,200);
+  assert.equal((await linkRows()).status,404);
+  assert.equal(await linkConfig(),undefined,'disabled dependency');
+  assert.equal((await setup({enabled:true})).status,200);
+  assert.equal((await action('remove_plugin',{id:SERVICE_LINKS_PACKAGE.id})).status,200);
+  assert.equal((await linkRows()).status,404);
+  assert.equal((await linkSetup({enabled:true})).status,404,'update cannot recreate removed plugin');
+  assert.equal((await install(SERVICE_LINKS_PACKAGE)).status,200,'can reinstall without previous configuration');
+
   await saveSite({show_price:'false',show_expire:'false',show_tf:'false'});
   const masked = (await (await get()).json()).data[0];
   for (const k of ['price','currency','billing_cycle','expired_at','auto_renewal','traffic_limit','traffic_limit_type']) assert.equal(masked[k],null);
