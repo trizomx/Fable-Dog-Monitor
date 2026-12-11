@@ -1,0 +1,1 @@
+function e(e){return{getItem(t){try{return window[e].getItem(t)}catch{return null}},setItem(t,n){try{return window[e].setItem(t,n),!0}catch{return!1}},removeItem(t){try{return window[e].removeItem(t),!0}catch{return!1}}}}var t=e(`localStorage`),n=e(`sessionStorage`);export{n,t};

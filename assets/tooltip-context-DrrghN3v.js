@@ -1,0 +1,1 @@
+import{i as e}from"./utc-BgtHggI5.js";import{m as t}from"./utils-CHjncTub.js";import{n}from"./storage-BHuB3YKo.js";function r(){let e=window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;n.setItem(`fromMainPage`,`true`),n.setItem(`scrollPosition`,String(e))}var i=(0,e(t(),1).createContext)(void 0);export{r as n,i as t};
