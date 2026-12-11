@@ -205,7 +205,7 @@
             <span class="plugin-spinner" aria-hidden="true"></span>
           </div>
           <p v-else-if="linkNodesError" class="plugin-error" role="alert">{{ pluginErrorText('pluginRequestFailed') }}</p>
-          <div v-for="(card, index) in linkDraft" :key="index" class="service-link-editor">
+          <div v-for="(card, index) in linkDraft" :key="card.draftKey" class="service-link-editor">
             <label>节点
               <span class="service-link-node-select">
                 <select v-model="card.nodeId" :disabled="busy || linkNodesLoading">
@@ -217,11 +217,21 @@
               </span>
             </label>
             <label>卡片名称<input v-model.trim="card.name" maxlength="60" placeholder="默认使用节点名称" :disabled="busy" /></label>
-            <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">移除卡片</button>
+            <div class="service-link-row-actions">
+              <button type="button" class="btn service-link-order-button" :aria-label="`上移第 ${index + 1} 张链路卡片`" title="上移"
+                :disabled="busy || linkNodesLoading || index === 0" @click="moveLinkCard(index, -1)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4" /></svg>
+              </button>
+              <button type="button" class="btn service-link-order-button" :aria-label="`下移第 ${index + 1} 张链路卡片`" title="下移"
+                :disabled="busy || linkNodesLoading || index === linkDraft.length - 1" @click="moveLinkCard(index, 1)">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+              </button>
+              <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">移除卡片</button>
+            </div>
             <ServiceLinkChecks :card="card" :nodes="linkNodes" :tasks="linkTasks" :disabled="busy || linkNodesLoading" @update="value => linkDraft[index] = value" />
           </div>
           <button type="button" class="btn" :disabled="busy || linkNodesLoading || linkDraft.length >= Math.min(24, linkNodes.length)"
-            @click="linkDraft.push({nodeId:'',name:''})">＋ 添加链路</button>
+            @click="linkDraft.push(makeLinkDraft())">＋ 添加链路</button>
         </div>
         <div v-else-if="managingVersion" class="plugin-version-panel">
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
@@ -351,6 +361,16 @@ const komariAllowAnyIp = ref(false)
 const editingKomari = ref(false)
 const editingLinks = ref(false)
 const linkDraft = ref([])
+let linkDraftKey = 0
+const makeLinkDraft = (card = { nodeId: '', name: '' }) => ({ ...card, draftKey: ++linkDraftKey })
+function moveLinkCard(index, step) {
+  const target = index + step
+  if (busy.value || linkNodesLoading.value || target < 0 || target >= linkDraft.value.length) return
+  const cards = linkDraft.value.slice()
+  const [card] = cards.splice(index, 1)
+  cards.splice(target, 0, card)
+  linkDraft.value = cards
+}
 const linkNodes = ref([])
 const linkTasks = ref([])
 const linkShowChecks = ref(false)
@@ -506,7 +526,7 @@ async function openPluginDialog(plugin, event, action = 'details') {
   editingLinks.value = action === 'settings' && plugin.id === SERVICE_LINKS_PACKAGE.id
   if (editingLinks.value) {
     linkShowChecks.value = plugin.showChecks === true
-    linkDraft.value = (plugin.cards ?? []).map(card => ({ ...card }))
+    linkDraft.value = (plugin.cards ?? []).map(makeLinkDraft)
     void loadLinkNodes()
   }
   managingVersion.value = action === 'versions'
@@ -682,7 +702,7 @@ const toggle = plugin => mutate(plugin.source === 'built_in'
   }
 })
 const saveLinkSettings = () => mutate(
-  { action: 'set_service_links', cards: linkDraft.value, showChecks: linkShowChecks.value },
+  { action: 'set_service_links', cards: linkDraft.value.map(({ draftKey, ...card }) => card), showChecks: linkShowChecks.value },
   { errorTarget: detailError, success: 'saveSuccess' }
 )
 const saveKomariSettings = () => mutate({

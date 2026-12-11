@@ -111,3 +111,20 @@ test('the last live sample retains the confirmed traffic reset observation only 
   assert.equal(toBroadcastSamples('node',inputs,'','1.1.5m')[0].payload.traffic_next_reset_at_ms,undefined);
   assert.equal(toBroadcastSamples('node',inputs,'','1.1.5n')[0].payload.traffic_next_reset_at_ms,metrics.traffic_next_reset_at_ms);
 });
+
+
+test('traffic billing defaults to UTC+8 without migrating an implicit legacy schedule', async () => {
+  const { trafficBillingZone, isUnchangedLegacyTrafficReset } = await import('../src/frontend/utils/traffic-reset-form.js');
+  assert.equal(trafficBillingZone(), 'Asia/Shanghai');
+  assert.equal(trafficBillingZone(undefined, 'America/Los_Angeles'), 'America/Los_Angeles');
+  assert.equal(trafficBillingZone('Asia/Tokyo','UTC'), 'Asia/Tokyo');
+  const form={traffic_recurrence_legacy:{day:15,clock:'00:00:00',zone:''},
+    traffic_recurrence_mode:'months',traffic_recurrence_interval:1,
+    traffic_recurrence_date:'',traffic_recurrence_clock:'00:00',traffic_recurrence_zone:trafficBillingZone()};
+  assert.equal(isUnchangedLegacyTrafficReset(form),true);
+  assert.equal(isUnchangedLegacyTrafficReset({...form,traffic_recurrence_date:'2027-03-15'}),false);
+  assert.equal(isUnchangedLegacyTrafficReset({...form,traffic_recurrence_zone:'America/Los_Angeles'}),false);
+  const oldExplicit={...form,traffic_recurrence_legacy:{...form.traffic_recurrence_legacy,zone:'UTC'},traffic_recurrence_zone:'UTC'};
+  assert.equal(isUnchangedLegacyTrafficReset(oldExplicit),true);
+  assert.equal(isUnchangedLegacyTrafficReset({...oldExplicit,traffic_recurrence_zone:trafficBillingZone()}),false);
+});

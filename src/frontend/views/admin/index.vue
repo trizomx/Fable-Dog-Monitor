@@ -631,6 +631,7 @@ import { applyMikusThemeOptions } from '../../utils/themeOptions.js'
 import { FRONTEND_WS_TIMEOUT_MINUTES_MAX, HISTORY, STORAGE } from '../../utils/constants.js'
 import { usePasswordVisibility } from '../../composables/usePasswordVisibility'
 import { useTurnstile } from './composables/useTurnstile'
+import { DEFAULT_TRAFFIC_BILLING_ZONE, isUnchangedLegacyTrafficReset, trafficBillingZone } from '../../utils/traffic-reset-form.js'
 import { normalizeTrafficRecurrence } from '../../../shared/traffic-reset-schedule.js'
 import { expiryWallTime, expiryWallDisambiguation, parseExpiryWallTime } from '../../../shared/expiry-schedule.js'
 import { parseRenewalSchedule } from '../../../features/renewal/schedule.js'
@@ -2140,7 +2141,7 @@ function trafficRecurrenceFormFields(server) {
     traffic_recurrence_mode:r?.mode || (legacyDay ? 'months' : 'never'), traffic_recurrence_interval:r?.every || 1,
     traffic_recurrence_date:wall.slice(0,10), traffic_recurrence_clock:wall ? wall.slice(11) : legacyClock,
     traffic_follow_zone:server.traffic_expiry_zone || currentExpiryZone(),
-    traffic_recurrence_zone:r?.zone || legacyZone,
+    traffic_recurrence_zone:trafficBillingZone(r?.zone, legacyZone),
     traffic_recurrence_choice:wall ? expiryWallDisambiguation(r.first * 1000,r.zone) : '',
     traffic_recurrence_legacy:r ? null : { day:legacyDay, clock:legacyClock, zone:legacyZone }
   }
@@ -2240,10 +2241,7 @@ const buildTrafficResetPayload = (form) => {
   if (mode === 'never') return {reset_day:0,traffic_reset_recurrence:null,traffic_reset_time:null,traffic_reset_timezone:null}
   const legacy = form.traffic_recurrence_legacy
   const clock = String(form.traffic_recurrence_clock || '')
-  const normalizedClock = clock.length === 5 ? clock + ':00' : clock
-  if (legacy && legacy.day > 0 && mode === 'months' && Number(form.traffic_recurrence_interval) === 1 &&
-      !form.traffic_recurrence_date && normalizedClock === legacy.clock &&
-      (form.traffic_recurrence_zone || '') === legacy.zone) {
+  if (isUnchangedLegacyTrafficReset(form, mode)) {
     return {reset_day:legacy.day}
   }
   const at = parseExpiryWallTime(`${form.traffic_recurrence_date}T${clock}`,form.traffic_recurrence_zone,form.traffic_recurrence_choice)
@@ -2533,7 +2531,7 @@ const openBatchEditModal = () => {
     traffic_recurrence_interval: getCommonBatchValue(forms, 'traffic_recurrence_interval', 1),
     traffic_recurrence_date: getCommonBatchValue(forms, 'traffic_recurrence_date', ''),
     traffic_recurrence_clock: getCommonBatchValue(forms, 'traffic_recurrence_clock', '00:00:00'),
-    traffic_recurrence_zone: getCommonBatchValue(forms, 'traffic_recurrence_zone', '') || currentExpiryZone(),
+    traffic_recurrence_zone: getCommonBatchValue(forms, 'traffic_recurrence_zone', DEFAULT_TRAFFIC_BILLING_ZONE) || DEFAULT_TRAFFIC_BILLING_ZONE,
     traffic_recurrence_choice: getCommonBatchValue(forms, 'traffic_recurrence_choice', '')
   })
   batchEditEnabled.value = Object.fromEntries(Object.keys(defaults).map(field => [field, false]))

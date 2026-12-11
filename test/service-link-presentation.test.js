@@ -57,4 +57,11 @@ test('Cali link view keeps the standard API and prior link view intact, gates de
   assert.equal(curveSeverity(3,null,null),'bad');
   assert.equal(curveSeverity(null,50,{enabled:true,referenceMs:50,redOffsetMs:20}),null);
   assert.equal(recentPacketLoss({checked_at:now,link_observations:JSON.stringify([[now-610000,1,10,10],[now-60000,1,2,1],[now,1,98,0]])},now),1);
+  await DB.prepare("UPDATE servers SET is_hidden='0' WHERE id=?").bind(blank).run();
+  for (const orderedCards of [[{nodeId:blank,name:'Second'},cards[0]], [cards[0],{nodeId:blank,name:'Second'}]]) {
+    assert.equal((await admin('set_service_links',{cards:orderedCards})).status,200);
+    const links=await (await req(path+'&checks=2&pools=1')).json();
+    assert.deepEqual(links.data.map(link=>link.node.uuid),orderedCards.map(card=>card.nodeId),'front-end API honors edited card order');
+  }
+
 });

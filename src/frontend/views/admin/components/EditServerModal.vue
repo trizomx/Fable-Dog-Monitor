@@ -234,7 +234,7 @@
         </label>
         <div class="form-group flex-1">
           <label for="fable-traffic-recurrence-zone" class="form-label">{{ trans.trafficResetTimezone }}</label>
-          <NotificationTimezoneInput id="fable-traffic-recurrence-zone" v-model.trim="editForm.traffic_recurrence_zone" :zones="expiryZones" :label="trans.trafficResetTimezone" :placeholder="unmodifiedTrafficRecurrence && !editForm.traffic_recurrence_zone ? trans.trafficLegacyServerTime : 'Asia/Shanghai'" />
+          <NotificationTimezoneInput id="fable-traffic-recurrence-zone" v-model.trim="editForm.traffic_recurrence_zone" :zones="expiryZones" :label="trans.trafficResetTimezone" :placeholder="DEFAULT_TRAFFIC_BILLING_ZONE" />
         </div>
         <label v-if="ambiguousTrafficFirst" class="form-group flex-1">
           <span class="form-label">{{ trans.expireRepeatedTime }}</span>
@@ -366,6 +366,7 @@ import NotificationTimezoneInput from './NotificationTimezoneInput.vue'
 import SuggestionInput from './SuggestionInput.vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { currentLang } from '../../../utils/i18n.js'
+import { DEFAULT_TRAFFIC_BILLING_ZONE, isUnchangedLegacyTrafficReset } from '../../../utils/traffic-reset-form.js'
 import { manualRenewalPreset } from '../../../utils/manual-renewal.js'
 import { expiryWallTime, formatServerExpiry, normalizeExpiryZone, parseExpiryWallTime, resolveExpiryWallTime } from '../../../../shared/expiry-schedule.js'
 import { makeRenewalSchedule, nextRenewal, parseRenewalSchedule } from '../../../../features/renewal/schedule.js'
@@ -415,13 +416,7 @@ function emitManualRenewal() {
 }
 const expiryZones = [...new Set(['UTC','Asia/Shanghai','Asia/Taipei','Asia/Tokyo','America/Los_Angeles',...(Intl.supportedValuesOf?.('timeZone') || [])])]
 const usingTrafficRecurrence = computed(() => ['once','days','months'].includes(editForm.value.traffic_recurrence_mode))
-const unmodifiedTrafficRecurrence = computed(() => {
-  const f = editForm.value, old = f.traffic_recurrence_legacy
-  const clock = f.traffic_recurrence_clock || ''
-  return old?.day > 0 && f.traffic_recurrence_mode === 'months' && Number(f.traffic_recurrence_interval) === 1 &&
-    !f.traffic_recurrence_date && (clock.length === 5 ? clock + ':00' : clock) === old.clock &&
-    (f.traffic_recurrence_zone || '') === old.zone
-})
+const unmodifiedTrafficRecurrence = computed(() => isUnchangedLegacyTrafficReset(editForm.value))
 const ambiguousTrafficFirst = computed(() => {
   const f = editForm.value
   const wall = `${f.traffic_recurrence_date}T${f.traffic_recurrence_clock}`
@@ -432,7 +427,7 @@ const ambiguousTrafficFirst = computed(() => {
 function changeTrafficRecurrenceMode() {
   editForm.value.traffic_recurrence_interval = editForm.value.traffic_recurrence_mode === 'days' ? 30 : 1
   if (usingTrafficRecurrence.value && !editForm.value.traffic_recurrence_clock) editForm.value.traffic_recurrence_clock = '00:00:00'
-  if (usingTrafficRecurrence.value && !editForm.value.traffic_recurrence_zone && !editForm.value.traffic_recurrence_legacy?.day) editForm.value.traffic_recurrence_zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  if (usingTrafficRecurrence.value && !editForm.value.traffic_recurrence_zone) editForm.value.traffic_recurrence_zone = DEFAULT_TRAFFIC_BILLING_ZONE
 }
 const ambiguousExpiry = computed(() => {
   const f = editForm.value

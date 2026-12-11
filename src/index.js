@@ -1,3 +1,4 @@
+import { refreshDueLinkSubscriptions } from './plugins/serviceLinks/subscriptions.js';
 import { collectExpiryOnlineNotices } from './features/manualRenewal/overdueNotice.js';
 import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, parseCloudflareUsageDisplayTimezone } from './shared/cloudflare-usage.js';
 import { canViewCloudflareUsage, readCloudflareUsage, checkCloudflareUsage } from './features/cloudflareUsage/store.js';
@@ -568,6 +569,9 @@ export default {
       await checkOfflineNodes(env.DB, { siteSettings });
       await checkResourceAlerts(env, { siteSettings });
       if (minute % 15 === 0) {
+        ctx.waitUntil(refreshDueLinkSubscriptions(env,now.getTime()).catch(() => {
+          console.warn('[ServiceLinks] Could not refresh scheduled subscription usage');
+        }));
         try { await checkCloudflareUsage(env.DB, siteSettings, now.getTime()); }
         catch { console.warn('[CloudflareUsage] Could not refresh account analytics'); }
       }
