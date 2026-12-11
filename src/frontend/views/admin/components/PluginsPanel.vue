@@ -207,12 +207,14 @@
           <p v-else-if="linkNodesError" class="plugin-error" role="alert">{{ pluginErrorText('pluginRequestFailed') }}</p>
           <div v-for="(card, index) in linkDraft" :key="index" class="service-link-editor">
             <label>节点
-              <select v-model="card.nodeId" :disabled="busy || linkNodesLoading">
-                <option value="" disabled>选择节点</option>
-                <option v-if="card.nodeId && !linkNodes.some(node => node.id === card.nodeId)" :value="card.nodeId" disabled>节点已不可公开展示</option>
-                <option v-for="node in linkNodes" :key="node.id" :value="node.id"
-                  :disabled="linkDraft.some((entry, i) => i !== index && entry.nodeId === node.id)">{{ node.name }}</option>
-              </select>
+              <span class="service-link-node-select">
+                <select v-model="card.nodeId" :disabled="busy || linkNodesLoading">
+                  <option value="" disabled>选择节点</option>
+                  <option v-if="card.nodeId && !linkNodes.some(node => node.id === card.nodeId)" :value="card.nodeId" disabled>节点已不可公开展示</option>
+                  <option v-for="node in linkNodes" :key="node.id" :value="node.id"
+                    :disabled="linkDraft.some((entry, i) => i !== index && entry.nodeId === node.id)">{{ node.name }}</option>
+                </select>
+              </span>
             </label>
             <label>卡片名称<input v-model.trim="card.name" maxlength="60" placeholder="默认使用节点名称" :disabled="busy" /></label>
             <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">移除卡片</button>

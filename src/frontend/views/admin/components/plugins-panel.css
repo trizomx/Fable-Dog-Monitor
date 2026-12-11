@@ -337,6 +337,33 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
   border: 1px solid var(--nz-border);
   border-radius: 6px;
 }
+.service-link-node-select {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.service-link-node-select select {
+  appearance: none;
+  display: block;
+  padding-inline-end: 36px;
+  text-overflow: ellipsis;
+}
+.service-link-node-select::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 14px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--nz-fg);
+  border-bottom: 1px solid var(--nz-fg);
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .service-link-node-select select { appearance: auto; }
+  .service-link-node-select::after { display: none; }
+}
 @media (max-width: 480px) {
   .service-link-editor { grid-template-columns: minmax(0, 1fr); }
 }
