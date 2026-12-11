@@ -42,7 +42,8 @@
     "cloudflare-smtp": "^0.1.2",
     "vue": "^3.4.0",
     "vue-router": "^4.4.0",
-    "qrcode-generator": "2.0.4"
+    "qrcode-generator": "2.0.4",
+    "tunnelfetch": "1.14.0"
   },
   "engines": {
     "node": ">=20.0.0"
