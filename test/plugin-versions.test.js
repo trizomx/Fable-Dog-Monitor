@@ -9,7 +9,7 @@ import { HISTORY_PACKAGE } from '../src/plugins/advancedHistory/package.js';
 import { SERVICE_LINKS_PACKAGE } from '../src/plugins/serviceLinks/package.js';
 import { KOMARI_COMPAT_PACKAGE } from '../src/plugins/komariCompat/package.js';
 import { CATALOG_VERSIONED_ASSET, CATALOG_VERSIONED_URL, CATALOG_ASSET, CATALOG_URL } from '../src/plugins/store/catalog.js';
-import { parsePluginCatalog } from '../src/plugins/store/catalog-schema.js';
+import { parsePluginCatalog, previewImagePath } from '../src/plugins/store/catalog-schema.js';
 import { groupPluginReleases } from '../src/frontend/views/admin/components/pluginList.js';
 
 const sec = 'test-plugin-versions-only';
@@ -27,7 +27,17 @@ test('v4 groups and sorts supported real releases without modifying v3 or invent
   const v3 = await readFile(new URL('../public'+CATALOG_ASSET,import.meta.url),'utf8');
   assert.deepEqual(parsePluginCatalog(v3).packages, [HISTORY_PACKAGE,KOMARI_COMPAT_PACKAGE]);
   assert.deepEqual(parsePluginCatalog(v4).packages, [HISTORY_PACKAGE,KOMARI_COMPAT_PACKAGE,SERVICE_LINKS_PACKAGE]);
-  assert.deepEqual(parsePluginCatalog(v4).previews, parsePluginCatalog(v3).previews);
+  const previews = parsePluginCatalog(v4).previews;
+  assert.deepEqual(previews.filter(({ id }) => id !== SERVICE_LINKS_PACKAGE.id), parsePluginCatalog(v3).previews);
+  const linkPreview = previews.find(({ id }) => id === SERVICE_LINKS_PACKAGE.id);
+  assert.deepEqual(linkPreview?.images.map(({ file }) => file), ['preview-desktop.webp', 'preview-mobile.webp']);
+  for (const { file } of linkPreview.images) {
+    const path = previewImagePath(linkPreview.id, file);
+    assert.equal(path, '/plugin-packages/service-links/' + file);
+    const image = await readFile(new URL('../public' + path, import.meta.url));
+    assert.equal(image.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(image.toString('ascii', 8, 12), 'WEBP');
+  }
   const p = parsePluginCatalog(raw(catalog([v1,v2])));
   assert.deepEqual(groupPluginReleases(p.packages).get(v1.id).map(x=>x.version),[v2.version,v1.version]);
   assert.equal(parsePluginCatalog(raw({...catalog([v1,v2]),catalog_version:3})),null);

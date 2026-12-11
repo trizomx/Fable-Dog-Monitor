@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
+import type { TrafficSample } from "@/lib/link-traffic-feed";
 import {
 	HomeDashCollapse,
 	type TrafficChartRow,
 } from "./cali-homedash-collapse.js";
 
-export type TrafficSample = { at: string; speed: number };
+export type { TrafficSample } from "@/lib/link-traffic-feed";
 
 export const TRAFFIC_HISTORY_MS = 600_000;
 

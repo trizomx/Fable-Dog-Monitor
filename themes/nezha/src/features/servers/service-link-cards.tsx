@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type CSSProperties,
+	useCallback,
+	useContext,
 	useEffect,
 	useMemo,
 	useRef,
@@ -8,6 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
+import { WebSocketContext } from "@/context/websocket-context";
 import {
 	fetchLinkTrafficHistory,
 	fetchServiceLinks,
@@ -75,6 +78,33 @@ function LinkCard({
 	const [samples, setSamples] = useState<TrafficSample[]>(
 		() => queryClient.getQueryData<TrafficSample[]>(key) ?? [],
 	);
+	const { subscribeLinkTraffic } = useContext(WebSocketContext);
+	const receivedRawTraffic = useRef(false);
+	const saveSamples = useCallback(
+		(history: TrafficSample[], live: TrafficSample[]) => {
+			const cached = queryClient.getQueryData<TrafficSample[]>(key) ?? [];
+			const next = mergeTrafficSamples(history, [...cached, ...live]);
+			if (
+				cached.length === next.length &&
+				cached.every(
+					(point, index) =>
+						point.at === next[index].at && point.speed === next[index].speed,
+				)
+			)
+				return;
+			queryClient.setQueryData(key, next);
+			setSamples(next);
+		},
+		[key, queryClient],
+	);
+	useEffect(
+		() =>
+			subscribeLinkTraffic(server.id, (batch) => {
+				saveSamples([], batch);
+				receivedRawTraffic.current = true;
+			}),
+		[saveSamples, server.id, subscribeLinkTraffic],
+	);
 	const [inView, setInView] = useState(!("IntersectionObserver" in window));
 	const card = useRef<HTMLElement>(null);
 	useEffect(() => {
@@ -130,14 +160,13 @@ function LinkCard({
 				})
 			: [];
 		// A delayed history response cannot replace already received live data.
-		const cached = queryClient.getQueryData<TrafficSample[]>(key) ?? [];
-		const next = mergeTrafficSamples(historic, [
-			...cached,
-			{ at: last_active, speed: up + down },
-		]);
-		queryClient.setQueryData(key, next);
-		setSamples(next);
-	}, [last_active, online, up, down, history.data, key, queryClient]);
+		// Once raw data is available, avoid plotting the same reading again
+		// with the snapshot's last-report timestamp.
+		const fallback = receivedRawTraffic.current
+			? []
+			: [{ at: last_active, speed: up + down }];
+		saveSamples([...historic, ...fallback], []);
+	}, [last_active, online, up, down, history.data, saveSamples]);
 	const limit = link.node.traffic_limit;
 	const quota = server.trafficQuota;
 	const mode =

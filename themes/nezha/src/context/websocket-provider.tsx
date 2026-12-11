@@ -1,8 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useMatch } from "react-router-dom";
 import { useSiteConfig } from "@/context/site-config";
 import { ApiError } from "@/lib/http";
+import {
+	dispatchLinkTraffic,
+	type TrafficListener,
+} from "@/lib/link-traffic-feed";
 import {
 	adminUrl,
 	type DashboardDisplay,
@@ -43,8 +54,33 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const home = !!useMatch("/");
 	const scope = detailId ?? (home ? "all" : null);
 	const config = useSiteConfig();
+	// Isolate subscribers by route and session; detail pages keep their original feed.
+	const trafficScope = useMemo(
+		() => ({
+			home,
+			authorization: config.authorization,
+			historySession: config.historySession,
+			listeners: new Map<string, Set<TrafficListener>>(),
+		}),
+		[home, config.authorization, config.historySession],
+	);
+	const trafficListeners = trafficScope.listeners;
+	const subscribeLinkTraffic = useCallback(
+		(id: string, listener: TrafficListener) => {
+			if (!trafficScope.home) return () => {};
+			const listeners = trafficListeners.get(id) ?? new Set<TrafficListener>();
+			listeners.add(listener);
+			trafficListeners.set(id, listeners);
+			return () => {
+				listeners.delete(listener);
+				if (!listeners.size) trafficListeners.delete(id);
+			};
+		},
+		[trafficScope, trafficListeners],
+	);
 	const snapshots = useRef({
-		authorization: config.authorization,
+		authorization: trafficScope.authorization,
+		historySession: trafficScope.historySession,
 		scopes: new Map<string, CachedSnapshot>(),
 	});
 	const [frame, setFrame] = useState<NezhaWebsocketResponse | null>(null);
@@ -81,9 +117,13 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		setLoadError(null);
 		setFrame(null);
 		setFrames([]);
-		if (snapshots.current.authorization !== config.authorization) {
+		if (
+			snapshots.current.authorization !== trafficScope.authorization ||
+			snapshots.current.historySession !== trafficScope.historySession
+		) {
 			snapshots.current = {
-				authorization: config.authorization,
+				authorization: trafficScope.authorization,
+				historySession: trafficScope.historySession,
 				scopes: new Map(),
 			};
 		}
@@ -316,6 +356,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					return;
 				unanswered = 0;
 				socketAttempts = 0;
+				dispatchLinkTraffic(message.updates, cached.nodes, trafficListeners);
 				updateNodes(cached.nodes, message.updates);
 				received = true;
 				publishTimer ??= window.setTimeout(publish, 1000);
@@ -331,7 +372,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				const result = await fetchNodes(detailId, request.signal);
 				if (!canRun() || request.signal.aborted) return;
 				const nodes = new Map(result.servers.map((node) => [node.id, node]));
-				updateNodes(nodes, result.latestReportUpdates ?? []);
+				const updates = result.latestReportUpdates ?? [];
+				dispatchLinkTraffic(updates, nodes, trafficListeners);
+				updateNodes(nodes, updates);
 				keepNewerMeasurements(nodes, cached?.nodes);
 				cached = { nodes, display: result.sysConfig };
 				snapshots.current.scopes.set(scope!, cached);
@@ -416,10 +459,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			window.removeEventListener("offline", onOffline);
 		};
 	}, [
-		config.authorization,
 		config.frontend_ws_timeout_minutes,
 		detailId,
 		scope,
+		trafficScope,
+		trafficListeners,
 	]);
 
 	return (
@@ -434,6 +478,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 						: frames,
 				reconnect: () => resume.current(),
 				loadError,
+				subscribeLinkTraffic,
 			}}
 		>
 			{children}
