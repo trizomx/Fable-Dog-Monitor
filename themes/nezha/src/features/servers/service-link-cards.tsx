@@ -371,6 +371,11 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	// in-app can reuse either cached history or cached live points.
 	const restoreCurve = useRef(chartSamples.length >= 2);
 	const rates = aggregateSubscriptionRates(link, nodes);
+	const showTrend = rates !== null && (!awaitingHistory || chartSamples.length >= 2);
+	const [trendStarted, setTrendStarted] = useState(false);
+	useEffect(() => {
+		if (showTrend) setTrendStarted(true);
+	}, [showTrend]);
 	const speed = rates ? rates.up + rates.down : null;
 	const at = rates?.at;
 	useEffect(() => {
@@ -406,8 +411,14 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				<Metric label={t("serviceLinks.up")} value={rates?.up ?? null} />
 				<Metric label={t("serviceLinks.down")} value={rates?.down ?? null} />
 			</div>
-			<div className="link-chart">{rates && (!awaitingHistory || samples.length >= 2) && <CaliLinkTrafficChart points={chartSamples}
-				restoreCurve={restoreCurve.current} label={t("serviceLinks.trend")} />}</div>
+			<div className="link-chart">
+				{/* No live reading is not a fresh mount: hide the chart during
+				    the gap, but keep its reveal state for the next report. */}
+				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
+					<CaliLinkTrafficChart points={chartSamples}
+						restoreCurve={restoreCurve.current} label={t("serviceLinks.trend")} />
+				</div>}
+			</div>
 			{offline && <span className="link-offline-empty">—</span>}
 		</div>}
 	</article>;

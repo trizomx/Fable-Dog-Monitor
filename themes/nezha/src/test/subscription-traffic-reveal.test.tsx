@@ -3,19 +3,19 @@ import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import ServiceLinkCards from "@/features/servers/service-link-cards";
+import type { StandaloneSubscriptionLink } from "@/lib/monitor-api";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
 import type { NezhaServer } from "@/types/nezha-api";
 
 const fixture = vi.hoisted(() => ({
 	node:"10000000-0000-4000-8000-000000000001", id:"p_"+"a".repeat(32),
-	origin:"https://fable.fixture.test", history:vi.fn(),
+	origin:"https://fable.fixture.test", history:vi.fn(), links:vi.fn(),
 }));
 vi.mock("@/context/site-config",()=>({useSiteConfig:()=>({authorization:false,historySession:1})}));
 vi.mock("react-i18next",()=>({useTranslation:()=>({t:(x:string)=>x})}));
 vi.mock("@/lib/monitor-api",()=>({
 	monitorOrigin:fixture.origin, fetchLinkTrafficHistory:fixture.history,
-	fetchServiceLinks:async()=>[{kind:"subscription",id:fixture.id,name:"Subscription",
-		subscription:{available:false},serviceNodeIds:[fixture.node],allowPartialOnline:false}],
+	fetchServiceLinks:fixture.links,
 }));
 vi.mock("@/features/servers/cali-link-traffic-chart",async importOriginal=>{
 	const actual=await importOriginal<typeof import("@/features/servers/cali-link-traffic-chart")>();
@@ -28,7 +28,14 @@ afterEach(() => {
 	focusManager.setFocused(undefined);
 	vi.restoreAllMocks();
 	fixture.history.mockReset();
+	fixture.links.mockReset();
 });
+function subscription(incomplete = false): StandaloneSubscriptionLink {
+	return {
+		kind:"subscription",id:fixture.id,name:"Subscription",serviceNodeIds:[fixture.node],allowPartialOnline:false,
+		subscription:{available:true,incomplete,approximate:true,quota:100,remaining:80},
+	};
+}
 function mount(cacheLive:boolean, cacheHistory = false) {
 	const now=Date.now();
 	const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -37,13 +44,16 @@ function mount(cacheLive:boolean, cacheHistory = false) {
 		{timestamp:now-4000,net_in_speed:6,net_out_speed:5},
 	];
 	fixture.history.mockResolvedValue(history);
+	fixture.links.mockResolvedValue([subscription()]);
 	if(cacheHistory) client.setQueryData(["link-traffic-history",fixture.origin,false,1,fixture.node],history);
 	if(cacheLive)client.setQueryData(["subscription-traffic",fixture.origin,false,1,fixture.id,false,fixture.node],[
 		{at:new Date(now-3000).toISOString(),speed:9},{at:new Date(now-2000).toISOString(),speed:7},
 	]);
 	const servers=[{id:fixture.node,name:"Test",online:true,last_active:new Date(now-1000).toISOString(),
 		state:{net_out_speed:4,net_in_speed:6}} as NezhaServer];
-	render(<QueryClientProvider client={client}><ServiceLinkCards servers={servers}/></QueryClientProvider>);
+	const page = (nodes: NezhaServer[]) => <QueryClientProvider client={client}><ServiceLinkCards servers={nodes}/></QueryClientProvider>;
+	const {rerender}=render(page(servers));
+	return {client, server:servers[0], rerenderNodes:(nodes:NezhaServer[])=>rerender(page(nodes))};
 }
 test("fresh load replays the original collapse with prefetched traffic points",async()=>{
 	mount(false);
@@ -82,4 +92,25 @@ test.each([
 	await waitFor(()=>expect(screen.getByTestId("subscription-chart").getAttribute("data-speeds")).toBe(expected));
 	expect(screen.getByTestId("subscription-chart")).toBe(chart);
 	expect(fixture.history).toHaveBeenCalledTimes(2);
+});
+
+test("a temporary foreground reporting gap does not remount an established curve", async()=>{
+	const {server,rerenderNodes}=mount(false);
+	await waitFor(()=>expect(screen.getByTestId("subscription-chart").getAttribute("data-speeds")).toBe("8,11,10"));
+	const chart=screen.getByTestId("subscription-chart");
+	rerenderNodes([{...server,online:false}]);
+	expect(chart.closest("[hidden]")).not.toBeNull();
+	rerenderNodes([server]);
+	expect(screen.getByTestId("subscription-chart")).toBe(chart);
+	expect(chart.closest("[hidden]")).toBeNull();
+	expect(chart.getAttribute("data-speeds")).toBe("8,11,10");
+});
+
+test("a refreshed quota warning is independent of the established chart", async()=>{
+	const {client}=mount(false);
+	const chart=await screen.findByTestId("subscription-chart");
+	fixture.links.mockResolvedValue([subscription(true)]);
+	await act(async()=>{ await client.invalidateQueries({queryKey:["service-links"]}); });
+	await waitFor(()=>expect(screen.getByTitle("serviceLinks.subscription.incomplete")).toBeTruthy());
+	expect(screen.getByTestId("subscription-chart")).toBe(chart);
 });
