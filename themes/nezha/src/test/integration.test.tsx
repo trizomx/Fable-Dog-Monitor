@@ -315,7 +315,7 @@ test("a public theme reuses the Turnstile verification on a new load", async () 
 	]);
 });
 
-test.each([true, false])("a bound subscription owns the card quota even when unavailable (%s)", async (available) => {
+test.each([true, false])("standalone subscription renders without a monitored node or trend even when quota is unavailable (%s)", async (available) => {
 	const transport = createTransport(true, false, false);
 	window.localStorage.setItem("showServices", "1");
 	vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -326,12 +326,13 @@ test.each([true, false])("a bound subscription owns the card quota even when una
 	} : { available: false };
 	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
-		if (url.pathname === "/compat/komari/api/nodes")
+		if (url.pathname === "/compat/komari/api/nodes") {
+			expect(url.searchParams.get("subscriptions")).toBe("1");
 			return Response.json({ status: "success", data: [{
-				name: "Subscription card", subscription,
+				kind: "subscription", id: "p_" + "7".repeat(32), name: "Subscription card", subscription,
 				pool: { available: true, remaining: 50 * 1024 ** 3, billingRatio: 0.6, monthlyRatio: 0.5 },
-				node: { uuid: node.id, name: node.name, traffic_limit: null, traffic_limit_type: null },
 			}] });
+		}
 		if (url.pathname === "/api/history/all") return Response.json([]);
 		const response = await transport(input, init);
 		if (url.pathname !== "/api/config") return response;
@@ -342,6 +343,8 @@ test.each([true, false])("a bound subscription owns the card quota even when una
 	mount(<SortProvider><Servers /></SortProvider>);
 	await screen.findByRole("heading", { name: "Subscription card" });
 	expect(screen.queryByText("50.0")).toBeNull();
+	expect(screen.queryByRole("img", {name:"serviceLinks.trend"})).toBeNull();
+	expect(screen.queryByText("serviceLinks.up")).toBeNull();
 	if (available) {
 		expect(screen.getByText("≈9.0")).toBeTruthy();
 		const details = screen.getByLabelText("serviceLinks.subscription.details");

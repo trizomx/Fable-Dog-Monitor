@@ -8,7 +8,7 @@ import { generateToken } from '../src/middleware/auth.js';
 import { clearSiteSettingsCache } from '../src/utils/settings.js';
 import { SERVICE_LINKS_PACKAGE } from '../src/plugins/serviceLinks/package.js';
 import { KOMARI_COMPAT_PACKAGE } from '../src/plugins/komariCompat/package.js';
-import { advanceSubscriptionQuotas,parseSubscriptionCard } from '../src/plugins/serviceLinks/subscriptionQuota.js';
+import { advanceSubscriptionQuotas,parseSubscriptionCard,subscriptionOptions } from '../src/plugins/serviceLinks/subscriptionQuota.js';
 
 test('subscription binding rejects duplicate nodes, non-subscription IDs and invalid multipliers',()=>{
  const id='p_'+'a'.repeat(32),node='10000000-0000-4000-8000-000000000001';
@@ -18,6 +18,15 @@ test('subscription binding rejects duplicate nodes, non-subscription IDs and inv
  assert.equal(parseSubscriptionCard({subscriptionId:id,estimateMultiplier:0}),null);
  assert.equal(parseSubscriptionCard({subscriptionId:id,estimateMultiplier:Infinity}),null);
  assert.equal(parseSubscriptionCard({subscriptionId:id,estimateDirection:'none'}),null);
+ const source={urlSubscriptions:{[id]:{name:'private-source-name'}}};
+ assert.equal(subscriptionOptions(source,id),null);
+ const old={nodeId:node,subscriptionId:id,estimateNodes:[node]};
+ assert.deepEqual(subscriptionOptions({...source,cards:[old]},id),{
+  subscriptionId:id,name:'订阅',published:true,estimateNodes:[node],estimateEnabled:true,estimateDirection:'both',
+  estimateMultiplier:1,allowPartialOnline:false,showSubscriptionDetails:false,legacyNodeId:node
+ });
+ assert.equal(subscriptionOptions({...source,cards:[old,{...old,nodeId:'10000000-0000-4000-8000-000000000002'}]},id),null);
+
 });
 
 test('card quota calibrates with provider headers, tracks linked deltas and never publishes private counters',async t=>{
@@ -41,18 +50,29 @@ test('card quota calibrates with provider headers, tracks linked deltas and neve
  const saved=await admin('set_link_subscription',{name:'Admin source',url:'https://quota.example.net/clash?token=fixture-private-token'});
  assert.equal(saved.status,200);
  const id=(await saved.json()).items[0].id;
- const binding={nodeId:one,subscriptionId:id,estimateNodes:[one,two],estimateDirection:'up',estimateMultiplier:2,showSubscriptionDetails:true};
- const configure=card=>admin('set_service_links',{enabled:true,cards:[card]});
+ const binding={published:true,name:'Standalone fixture',estimateNodes:[one,two],estimateDirection:'up',estimateMultiplier:2,
+  showSubscriptionDetails:true,estimateEnabled:true,allowPartialOnline:false};
+ assert.equal((await admin('set_service_links',{enabled:true,cards:[{nodeId:one}]})).status,200);
+ const configure=card=>admin('set_link_subscription',{id,card});
  let peek;
- const publicCard=async(query='&pools=1')=>{
+ const entries=async(query='&pools=1&subscriptions=1')=>{
   const r=await call('/compat/komari/api/nodes?view=service-links'+query);
   assert.equal(r.status,200);
   peek=await r.text();
-  return JSON.parse(peek).data[0];
+  return JSON.parse(peek).data;
  };
- assert.equal((await configure(binding)).status,200);
+ const publicCard=async()=> (await entries()).find(e=>e.kind==='subscription');
+ assert.equal(await publicCard(),undefined,'private saved subscription stays private');
+ assert.equal((await configure({...binding,estimateNodes:[],estimateEnabled:false})).status,200);
+ assert.deepEqual((await publicCard()).serviceNodeIds,[]);
  assert.deepEqual((await publicCard()).subscription,{available:false});
- assert.equal((await publicCard('')).subscription,undefined);
+ assert.equal((await entries('&pools=1')).length,1,'old theme receives only usual service entries');
+ assert.equal((await entries())[0].subscription,undefined,'ordinary service quota is independent');
+ assert.equal((await admin('set_service_links',{cards:[]})).status,200);
+ const cfgView=await (await call('/api/config')).json();
+ assert.equal(cfgView.features?.service_links?.enabled??cfgView.plugins?.service_links?.enabled,true,'subscription-only sites advertise the Services entry');
+ assert.equal((await entries()).length,1);
+ assert.equal((await configure(binding)).status,200);
  const fetchNative=globalThis.fetch;
  let head='upload=20; download=30; total=1000; expire='+Math.floor((now+864e5)/1000);
  t.mock.method(globalThis,'fetch',(input,options)=>{
@@ -106,6 +126,18 @@ test('card quota calibrates with provider headers, tracks linked deltas and neve
  const hideDetail={...binding,showSubscriptionDetails:false};
  assert.equal((await configure(hideDetail)).status,200);
  assert.equal((await publicCard()).subscription.details,undefined);
+ now+=60000;await samples(one,21,22);await samples(two,433,543);
+ await advanceSubscriptionQuotas(env,now);
+ assert.equal((await publicCard()).subscription.remaining,814);
+ assert.equal((await configure({...hideDetail,estimateDirection:'down',estimateMultiplier:1})).status,200);
+ assert.equal((await publicCard()).subscription.remaining,814,'config edit leaves acknowledged usage and accrued estimate intact');
+ now+=60000;await samples(one,23,32);await samples(two,438,553);
+ await advanceSubscriptionQuotas(env,now);
+ assert.equal((await publicCard()).subscription.remaining,807,'new direction starts only at new baseline');
+ assert.equal((await configure({...hideDetail,estimateNodes:[],estimateEnabled:false})).status,200);
+ assert.deepEqual((await publicCard()).serviceNodeIds,[]);
+ assert.equal((await publicCard()).subscription.remaining,840,'no-linked-service card still displays the provider quota');
+
  await DB.prepare("UPDATE settings SET value=json_set(value,'$.show_tf','false') WHERE key='site_options'").run();clearSiteSettingsCache();
- assert.equal((await publicCard()).subscription,undefined);
+ assert.deepEqual((await publicCard()).subscription,{available:false});
 });

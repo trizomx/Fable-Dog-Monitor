@@ -145,24 +145,57 @@ export type ServiceLinkPool = { available: false } | {
 	};
 };
 export type ServiceLink = {
+	kind?: "link";
 	presentation?: {
 		warning: "warn" | "bad" | null;
 		sourceOffline: boolean;
 		checks?: { nodeName: string; taskName: string; latencyMs: number | null }[];
 	};
-  pool?: ServiceLinkPool;
-  subscription?: ServiceLinkSubscription;
+	pool?: ServiceLinkPool;
 	name: string | null;
 	node: { uuid: string; name: string | null; traffic_limit: number | null; traffic_limit_type: "sum" | "max" | "up" | "down" | null };
 };
 
+export type StandaloneSubscriptionLink = {
+	kind: "subscription";
+	id: string;
+	name: string;
+	subscription: ServiceLinkSubscription;
+	serviceNodeIds: string[];
+	allowPartialOnline: boolean;
+};
+
+const publicNodeId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+export function readServiceLinks(entries: unknown[]): (ServiceLink | StandaloneSubscriptionLink)[] {
+	const seen = new Set<string>();
+	return entries.flatMap((entry): (ServiceLink | StandaloneSubscriptionLink)[] => {
+		if (!entry || typeof entry !== "object") return [];
+		const item = entry as Record<string, unknown>;
+		if (item.kind === "subscription") {
+			if (typeof item.id !== "string" || !/^p_[a-f0-9]{32}$/.test(item.id) || seen.has(item.id) ||
+				typeof item.name !== "string" || !item.name.trim() || item.name.length > 60) return [];
+			seen.add(item.id);
+			const ids = Array.isArray(item.serviceNodeIds)
+				? item.serviceNodeIds.filter((id): id is string => typeof id === "string" && publicNodeId.test(id))
+				: [];
+			return [{
+				kind:"subscription", id:item.id, name:item.name,
+				subscription:readServiceLinkSubscription(item.subscription) ?? {available:false},
+				serviceNodeIds:[...new Set(ids)].slice(0,8), allowPartialOnline:item.allowPartialOnline === true,
+			}];
+		}
+		const node = item.node as ServiceLink["node"] | undefined;
+		if (!node || typeof node.uuid !== "string" || !node.uuid) return [];
+		// Ordinary cards remain independent of subscription quotas.
+		return [{name:typeof item.name === "string" ? item.name : null, node,
+			pool:item.pool as ServiceLinkPool | undefined, presentation:item.presentation as ServiceLink["presentation"]}];
+	});
+}
+
 export async function fetchServiceLinks(signal?: AbortSignal) {
-	const result = await read<{ status: string; data: ServiceLink[] }>("/compat/komari/api/nodes?view=service-links&checks=2&pools=1", signal, undefined, false);
+	const result = await read<{ status: string; data: unknown[] }>("/compat/komari/api/nodes?view=service-links&checks=2&pools=1&subscriptions=1", signal, undefined, false);
 	if (result.status !== "success" || !Array.isArray(result.data)) throw new Error("Service links unavailable");
-	return result.data.map(item => ({
-		...item,
-		subscription: readServiceLinkSubscription(item.subscription),
-	}));
+	return readServiceLinks(result.data);
 }
 
 export function fetchLinkTrafficHistory(id: string, signal?: AbortSignal) {

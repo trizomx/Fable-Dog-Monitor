@@ -228,8 +228,6 @@
               </button>
               <button type="button" class="btn" :disabled="busy" @click="linkDraft.splice(index, 1)">移除卡片</button>
             </div>
-            <ServiceLinkSubscriptionBinding :card="card" :options="linkSubscriptionOptions" :nodes="linkNodes"
-              :loaded="linkSubscriptionsLoaded" :disabled="busy || linkNodesLoading" @update="value => linkDraft[index] = value" />
             <ServiceLinkChecks :card="card" :nodes="linkNodes" :tasks="linkTasks" :disabled="busy || linkNodesLoading" @update="value => linkDraft[index] = value" />
           </div>
           <button type="button" class="btn" :disabled="busy || linkNodesLoading || linkDraft.length >= Math.min(24, linkNodes.length)"
@@ -281,7 +279,7 @@
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
           <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
         </div>
-        <ServiceLinkSubscriptions v-if="editingLinks" :selected-api-index="selectedApiIndex" :enabled="activePlugin.enabled" :sync-options="syncLinkSubscriptionOptions" @notify="emit('notify', $event)" />
+        <ServiceLinkSubscriptions v-if="editingLinks" :selected-api-index="selectedApiIndex" :enabled="activePlugin.enabled" :nodes="linkNodes" :nodes-loading="linkNodesLoading" @notify="emit('notify', $event)" />
         <ServiceLinkTrafficPools v-if="editingLinks" :selected-api-index="selectedApiIndex" :nodes="linkNodes" :cards="activePlugin.cards" />
         <p v-if="detailError && !editingKomari"
           class="plugin-error" role="alert">{{ pluginErrorText(detailError) }}</p>
@@ -306,7 +304,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import ServiceLinkTrafficPools from './ServiceLinkTrafficPools.vue'
 import ServiceLinkSubscriptions from './ServiceLinkSubscriptions.vue'
-import ServiceLinkSubscriptionBinding from './ServiceLinkSubscriptionBinding.vue'
 import { adminApi } from '../../../utils/api'
 import { getLanguage } from '../../../utils/i18n.js'
 import { CATALOG_REPO } from '../../../../plugins/store/catalog.js'
@@ -364,21 +361,7 @@ const komariAllowAnyIp = ref(false)
 const editingKomari = ref(false)
 const editingLinks = ref(false)
 const linkDraft = ref([])
-const linkSubscriptionOptions = ref([])
-const linkSubscriptionsLoaded = ref(false)
-function syncLinkSubscriptionOptions(items) {
-  if (!editingLinks.value) return
-  linkSubscriptionOptions.value = items
-  linkSubscriptionsLoaded.value = true
-}
-const validLinkDraft = computed(() => linkDraft.value.every(card => {
-  if (!linkNodes.value.some(node => node.id === card.nodeId)) return false
-  if (!card.subscriptionId) return true
-  const estimateNodes = card.estimateNodes ?? []
-  if (estimateNodes.some(id => !linkNodes.value.some(node => node.id === id))) return false
-  return !estimateNodes.length || card.estimateMultiplier === undefined ||
-    (Number.isFinite(card.estimateMultiplier) && card.estimateMultiplier > 0 && card.estimateMultiplier <= 1000)
-}))
+const validLinkDraft = computed(() => linkDraft.value.every(card => linkNodes.value.some(node => node.id === card.nodeId)))
 let linkDraftKey = 0
 const makeLinkDraft = (card = { nodeId: '', name: '' }) => ({ ...card, draftKey: ++linkDraftKey })
 function moveLinkCard(index, step) {
@@ -570,8 +553,6 @@ function clearDetails() {
   editingKomari.value = false
   editingLinks.value = false
   linkDraft.value = []
-  linkSubscriptionOptions.value = []
-  linkSubscriptionsLoaded.value = false
   linkNodes.value = []
   linkTasks.value = []
   linkShowChecks.value = false

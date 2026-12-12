@@ -1,4 +1,4 @@
-import { calibrateSubscriptionQuota, needsQuotaCalibration } from './subscriptionQuota.js';
+import { calibrateSubscriptionQuota, needsQuotaCalibration, normalizeSubscriptionOptions, reconfigureSubscriptionEstimate, subscriptionOptions } from './subscriptionQuota.js';
 import { checkSubscriptionResponse, safeSubscriptionCode, SubscriptionFailure, subscriptionFailureText, SUBSCRIPTION_USER_AGENT } from '../../shared/subscription-feedback.js';
 import { readProxiedHeader } from './subscriptionTransport.js';
 import { openSubscription, sealSubscription } from './subscriptionSecrets.js';
@@ -113,6 +113,7 @@ const view=p=>({
  items:Object.entries(p.urlSubscriptions||{}).filter(([id])=>subscriptionId(id)).map(([id,v])=>({
   id,name:v.name,autoHours:intervalHours(v.autoHours),hasProxy:typeof v.proxySecret==='string',
   stats:v.stats||null,refreshedAt:v.refreshedAt||null,failed:v.failed===true,
+  ...(subscriptionOptions(p,id)?{card:Object.fromEntries(Object.entries(subscriptionOptions(p,id)).filter(([k])=>k!=='legacyNodeId'&&k!=='subscriptionId'))}:{}),
   ...(v.failed===true && v.failureCode ? {failureCode:safeSubscriptionCode(v.failureCode)} : {})
  }))
 });
@@ -120,7 +121,7 @@ async function handle({env,data}, scheduledAt=null){
  const db=env.DB.withSession?.('first-primary')||env.DB,p=await policy(db);
  if(!p)return fail(404,'未安装链路插件');
  const action=data.action;
- const allowed=action==='set_link_subscription'?['action','id','name','url','proxy','autoHours']:action==='list_link_subscriptions'?['action']:['action','id'];
+ const allowed=action==='set_link_subscription'?['action','id','name','url','proxy','autoHours','card']:action==='list_link_subscriptions'?['action']:['action','id'];
  if(Object.keys(data).some(k=>!allowed.includes(k)))return fail(400,'不支持的参数');
  if(action==='list_link_subscriptions')return response(200,view(p));
  const id=data.id===undefined&&action==='set_link_subscription'?'p_'+crypto.randomUUID().replaceAll('-',''):data.id;
@@ -140,20 +141,30 @@ async function handle({env,data}, scheduledAt=null){
   const socks=hasProxy&&data.proxy!==null?parseSocks5(data.proxy):null;
   if(hasProxy&&data.proxy!==null&&!socks)return fail(400,'请填写有效的 SOCKS5 代理地址');
   const name=requestedName||(url?.hostname.slice(0,60)??sub.name);
+  const hasCard=Object.hasOwn(data,'card');
+  const card=hasCard?normalizeSubscriptionOptions(id,data.card):null;
+  if(hasCard&&!card)return fail(400,'订阅卡片设置无效');
+  if(card?.estimateNodes.length){
+   const count=await db.prepare("SELECT count(*) AS n FROM servers WHERE is_hidden='0' AND id IN (SELECT value FROM json_each(?))")
+     .bind(JSON.stringify(card.estimateNodes)).first('n');
+   if(count!==card.estimateNodes.length)return fail(400,'请选公开且存在的关联服务');
+  }
   let secret=sub?.secret,proxySecret=sub?.proxySecret??null;
   try {
    if(url)secret=await sealSubscription(env,id,url);
    if(hasProxy)proxySecret=socks?await sealSubscription(env,id,socks.url,'proxy'):null;
   }catch{return fail(503,'无法保存订阅配置');}
-  const payload={name,secret,proxySecret,autoHours};
+  const payload={name,secret,proxySecret,autoHours,...(hasCard?{card}:sub?.card?{card:sub.card}:{})};
   if(!hasUrl&&sub?.stats){payload.stats=sub.stats;payload.refreshedAt=sub.refreshedAt;if(sub.estimateState)payload.estimateState=sub.estimateState;}
+  if(hasCard&&!hasUrl&&sub?.stats)payload.estimateState=await reconfigureSubscriptionEstimate(db,p,id,card,Date.now());
   if(!hasUrl&&!hasProxy&&sub?.failed){payload.failed=true;if(sub.failureCode)payload.failureCode=safeSubscriptionCode(sub.failureCode);}
   const r=await db.prepare(`UPDATE settings SET value=json_set(value,?,json_set(json(?),'$.attempt',coalesce(json_extract(value,?),0))) WHERE key=? AND
       ((? AND (SELECT count(*) FROM json_each(value,'$.urlSubscriptions'))<16)
       OR (json_type(value,?)='object' AND json_extract(value,?) IS ? AND json_extract(value,?) IS ?
-      AND json_extract(value,?) IS ?))`)
+      AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND json_extract(value,?) IS ?))`)
     .bind(at,JSON.stringify(payload),at+'.attempt',KEY,sub?0:1,at,at+'.secret',sub?.secret??null,
-     at+'.proxySecret',sub?.proxySecret??null,at+'.op',sub?.op??null).run();
+     at+'.proxySecret',sub?.proxySecret??null,at+'.op',sub?.op??null,at+'.refreshedAt',sub?.refreshedAt??null,
+     at+'.estimateState',sub?.estimateState?JSON.stringify(sub.estimateState):null).run();
   if(!r.meta.changes)return fail(409,'订阅配置已变更、数量已满或插件已移除');
  }else if(action==='remove_link_subscription'&&sub){
   await db.prepare('UPDATE settings SET value=json_remove(value,?) WHERE key=?').bind(at,KEY).run();

@@ -17,6 +17,7 @@ import {
 	fetchServiceLinks,
 	monitorOrigin,
 	type ServiceLink,
+	type StandaloneSubscriptionLink,
 } from "@/lib/monitor-api";
 import type { NezhaServer } from "@/types/nezha-api";
 
@@ -191,12 +192,11 @@ function LinkCard({
 	const fraction =
 		remaining !== null && limit ? Math.min(1, remaining / limit) : 0;
 	const now = new Date();
-	const subscriptionExpiry = link.subscription?.available ? link.subscription.expiresAt : undefined;
-	const reset = link.subscription ? subscriptionExpiry : link.pool ? (link.pool.available ? link.pool.nextResetAt : undefined) : quota?.nextResetAt;
+	const reset = link.pool ? (link.pool.available ? link.pool.nextResetAt : undefined) : quota?.nextResetAt;
 	const days =
 		typeof reset === "number" && reset > 0
 			? Math.max(0, Math.ceil((reset - now.getTime()) / 86_400_000))
-			: !link.subscription && !link.pool && !quota?.preciseReset
+			: !link.pool && !quota?.preciseReset
 				? resetInDays(quota?.resetDay, now)
 				: null;
 	const presentation = link.presentation;
@@ -222,7 +222,7 @@ function LinkCard({
 						{days !== null && (
 							<span
 								className="link-reset"
-								title={t(link.subscription ? "serviceLinks.subscription.expiresIn" : "serviceLinks.reset", { days })}
+								title={t("serviceLinks.reset", { days })}
 							>
 								<svg
 									className="link-reset-icon"
@@ -250,7 +250,7 @@ function LinkCard({
 						</span>
 					)}
 				</div>
-				{link.subscription ? <ServiceLinkSubscriptionQuota subscription={link.subscription} /> : link.pool ? <ServiceLinkPoolQuota pool={link.pool} /> : remaining !== null && (
+				{link.pool ? <ServiceLinkPoolQuota pool={link.pool} /> : remaining !== null && (
 					<div className="link-usage" title={t("serviceLinks.remaining")}>
 						<div className="link-usage-text">
 							<span className="link-usage-value">
@@ -315,6 +315,81 @@ function LinkCard({
 	);
 }
 
+// The subscription can exist without any monitored service. Associated nodes
+// contribute only visible/online measurements; no synthetic node or zero sample.
+export function aggregateSubscriptionRates(
+	link: Pick<StandaloneSubscriptionLink, "serviceNodeIds" | "allowPartialOnline">,
+	nodes: ReadonlyMap<string, NezhaServer>,
+) {
+	const samples = link.serviceNodeIds.flatMap(id => {
+		const server = nodes.get(id);
+		if (!server || server.online !== true) return [];
+		const at = Date.parse(server.last_active);
+		const up = server.state.net_out_speed, down = server.state.net_in_speed;
+		return Number.isFinite(at) && at > 0 && [up, down].every(n => Number.isFinite(n) && n >= 0)
+			? [{ at, up, down }] : [];
+	});
+	if (!samples.length || (!link.allowPartialOnline && samples.length !== link.serviceNodeIds.length)) return null;
+	const up = samples.reduce((total, row) => total + row.up, 0);
+	const down = samples.reduce((total, row) => total + row.down, 0);
+	return Number.isFinite(up + down) ? {
+		up, down, at: new Date(Math.max(...samples.map(row => row.at))).toISOString(),
+	} : null;
+}
+
+function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; nodes: ReadonlyMap<string, NezhaServer> }) {
+	const {t} = useTranslation();
+	const {authorization, historySession} = useSiteConfig();
+	const queryClient = useQueryClient();
+	const key = useMemo(() => ["subscription-traffic", monitorOrigin, authorization, historySession, link.id,
+		link.allowPartialOnline, link.serviceNodeIds.join(",")] as const,
+		[authorization, historySession, link.id, link.allowPartialOnline, link.serviceNodeIds]);
+	const [samples, setSamples] = useState<TrafficSample[]>(
+		() => mergeTrafficSamples([], queryClient.getQueryData<TrafficSample[]>(key) ?? []),
+	);
+	const restoreCurve = useRef(samples.length >= 2);
+	const rates = aggregateSubscriptionRates(link, nodes);
+	const speed = rates ? rates.up + rates.down : null;
+	const at = rates?.at;
+	useEffect(() => {
+		if (!at || speed === null) return;
+		const previous = queryClient.getQueryData<TrafficSample[]>(key) ?? [];
+		const next = mergeTrafficSamples([], [...previous, {at, speed}]);
+		if (previous.length === next.length && previous.every((p, i) => p.at === next[i].at && p.speed === next[i].speed)) return;
+		queryClient.setQueryData(key, next);
+		setSamples(next);
+	}, [key, queryClient, at, speed]);
+	const expiry = link.subscription.available ? link.subscription.expiresAt : undefined;
+	const days = expiry === undefined ? null : Math.max(0, Math.ceil((expiry - Date.now()) / 86_400_000));
+	const offline = !rates && link.serviceNodeIds.some(id => {
+		const node = nodes.get(id);
+		return node?.online === false && Date.parse(node.last_active) > 0;
+	});
+	return <article className={offline ? "link-card is-offline" : "link-card"} data-subscription-card="">
+		<header>
+			<div className="link-heading">
+				<h3 className="link-title">{link.name}{days !== null &&
+					<span className="link-reset" title={t("serviceLinks.subscription.expiresIn", {days})}>
+						<svg className="link-reset-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+							<rect x="2.2" y="3.2" width="11.6" height="10.6" rx="2" /><path d="M2.2 6.4h11.6M5.2 2v3M10.8 2v3M5.2 9.2h1.6M9.2 9.2h1.6M5.2 11.8h1.6M9.2 11.8h1.6" />
+						</svg>{t("serviceLinks.days", {days})}
+					</span>}
+				</h3>
+				{offline && <span className="link-status-badge" data-state="offline"><span className="link-status-dot" aria-hidden="true"/>{t("serviceLinks.status.offline")}</span>}
+			</div>
+			<ServiceLinkSubscriptionQuota subscription={link.subscription} />
+		</header>
+		{link.serviceNodeIds.length > 0 && <div className="link-body">
+			<div className="link-metrics">
+				<Metric label={t("serviceLinks.up")} value={rates?.up ?? null} />
+				<Metric label={t("serviceLinks.down")} value={rates?.down ?? null} />
+			</div>
+			<div className="link-chart">{rates && <CaliLinkTrafficChart points={samples} restoreCurve={restoreCurve.current} label={t("serviceLinks.trend")} />}</div>
+			{offline && <span className="link-offline-empty">—</span>}
+		</div>}
+	</article>;
+}
+
 export default function ServiceLinkCards({
 	servers,
 }: {
@@ -341,6 +416,9 @@ export default function ServiceLinkCards({
 	});
 	const nodes = new Map(servers.map((server) => [server.id, server]));
 	const cards = (query.data ?? []).flatMap((link) => {
+		if (link.kind === "subscription") {
+			return [<SubscriptionCard key={JSON.stringify([historySession ?? 0, authorization, link.id, link.allowPartialOnline, link.serviceNodeIds])} link={link} nodes={nodes} />];
+		}
 		const server = nodes.get(link.node.uuid);
 		return server
 			? [

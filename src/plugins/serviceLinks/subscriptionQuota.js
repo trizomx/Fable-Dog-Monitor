@@ -18,14 +18,42 @@ export function parseSubscriptionCard(card) {
   estimateMultiplier:multiplier,showSubscriptionDetails:card.showSubscriptionDetails===true};
 }
 
+export function normalizeSubscriptionOptions(id, options) {
+ if(!isSubscriptionId(id)||!options||typeof options!=='object'||Array.isArray(options)||
+  typeof options.published!=='boolean'||typeof options.estimateEnabled!=='boolean'||
+  typeof options.allowPartialOnline!=='boolean'||typeof options.name!=='string')return null;
+ const name=options.name.trim();
+ if(name.length>60||/[\x00-\x1f\x7f]/.test(name)||(options.published&&!name))return null;
+ const config=parseSubscriptionCard({...options,subscriptionId:id});
+ if(!config)return null;
+ return {...config,name,published:options.published,estimateEnabled:options.estimateEnabled,allowPartialOnline:options.allowPartialOnline};
+}
+
 const signature=card=>JSON.stringify([card.subscriptionId,card.estimateNodes,card.estimateDirection,card.estimateMultiplier]);
-const relative=card=>card.estimateNodes?.length>0;
+const relative=card=>card.estimateEnabled===true&&card.estimateNodes?.length>0;
+export function subscriptionOptions(policy,id) {
+ const sub=policy.urlSubscriptions?.[id];
+ if(!sub)return null;
+ if(Object.hasOwn(sub,'card'))return normalizeSubscriptionOptions(id,sub.card);
+ // Convert only an unambiguous legacy binding. Never expose the old private
+ // source label. Ambiguous bindings are left unpublished for administrator review.
+ const links=(Array.isArray(policy.cards)?policy.cards:[]).filter(r=>r?.subscriptionId===id);
+ if(links.length!==1)return null;
+ const old=links[0],config=parseSubscriptionCard(old);
+ if(!config)return null;
+ return {...config,name:typeof old.name==='string'&&old.name.trim()?old.name.trim():'订阅',
+  published:true,estimateEnabled:config.estimateNodes.length>0,allowPartialOnline:false,legacyNodeId:old.nodeId};
+}
 function configured(policy) {
- return (Array.isArray(policy.cards)?policy.cards:[]).slice(0,24).flatMap(raw=>{
-  if(!raw||typeof raw.nodeId!=='string'||!NODE.test(raw.nodeId))return [];
-  const c=parseSubscriptionCard(raw);
-  return c?.subscriptionId?[{nodeId:raw.nodeId,...c}]:[];
+ return Object.keys(policy.urlSubscriptions||{}).slice(0,16).flatMap(id=>{
+  if(!isSubscriptionId(id))return [];
+  const opt=subscriptionOptions(policy,id);
+  return opt?[{...opt,nodeId:id}]:[];
  });
+}
+export async function hasPublishedSubscriptionCards(db) {
+ const row=await db.prepare('SELECT value FROM settings WHERE key=?').bind(KEY).first();
+ return !!row&&configured(JSON.parse(row.value)).some(c=>c.published);
 }
 export const needsQuotaCalibration=(policy,id)=>configured(policy).some(c=>c.subscriptionId===id&&relative(c));
 const distinct=cards=>[...new Set(cards.flatMap(c=>c.estimateNodes))];
@@ -87,6 +115,23 @@ export function advanceSubscriptionEstimate(ledger,card,points) {
  return next;
 }
 
+export async function reconfigureSubscriptionEstimate(db,policy,id,options,now){
+ const source=policy.urlSubscriptions?.[id],old=subscriptionOptions(policy,id);
+ if(!source?.stats||!old||!relative(options)||!relative(old))return {};
+ const previous=source.estimateState?.[id]||source.estimateState?.[old.legacyNodeId];
+ if(previous?.signature!==signature(old))return {};
+ if(signature(old)===signature(options))return {[id]:previous};
+ const points=await samples(db,[old,options],now);
+ const settled=advanceSubscriptionEstimate(previous,old,points);
+ const next=seed(options,points);
+ // Keep already attributed bytes, then baseline the new rule. No retroactive
+ // charging for newly linked services or applying a new multiplier to old data.
+ next.up=settled.up;next.down=settled.down;
+ next.incomplete ||= settled.incomplete;
+ next.contributors=[...new Set([...(previous.contributors||[]),...old.estimateNodes])];
+ return {[id]:next};
+}
+
 export async function calibrateSubscriptionQuota(db,policy,id,stats,observedAt){
  const cards=configured(policy).filter(c=>c.subscriptionId===id&&relative(c));
  if(!cards.length)return {};
@@ -102,14 +147,14 @@ export async function advanceSubscriptionQuotas(env,now=Date.now()){
  if(policy.enabled!==true)return;
  const cards=configured(policy).filter(c=>{
   const sub=policy.urlSubscriptions?.[c.subscriptionId];
-  return relative(c)&&sub?.estimateState?.[c.nodeId]&&bytes(sub.stats?.used)&&(!sub.stats.expiresAt||sub.stats.expiresAt*1000>now);
+  return relative(c)&&(sub?.estimateState?.[c.nodeId]||sub?.estimateState?.[c.legacyNodeId])&&bytes(sub.stats?.used)&&(!sub.stats.expiresAt||sub.stats.expiresAt*1000>now);
  });
  if(!cards.length)return;
  const points=await samples(db,cards,now),updates=new Map();
  for(const c of cards){
-  const sub=policy.urlSubscriptions[c.subscriptionId],previous=sub.estimateState[c.nodeId];
+  const sub=policy.urlSubscriptions[c.subscriptionId],previous=sub.estimateState[c.nodeId]||sub.estimateState[c.legacyNodeId];
   const next=advanceSubscriptionEstimate(previous,c,points);
-  if(!next||JSON.stringify(previous)===JSON.stringify(next))continue;
+  if(!next||(sub.estimateState[c.nodeId]&&JSON.stringify(previous)===JSON.stringify(next)))continue;
   if(!updates.has(c.subscriptionId))updates.set(c.subscriptionId,{...sub.estimateState});
   updates.get(c.subscriptionId)[c.nodeId]=next;
  }
@@ -123,27 +168,33 @@ export async function advanceSubscriptionQuotas(env,now=Date.now()){
  if(writes.length)await db.batch(writes);
 }
 
-export async function publicSubscriptionQuotas(db,cards,settings,now=Date.now()){
- const linked=cards.filter(c=>c.subscriptionId);
- const out=new Map();
- if(!linked.length||settings.show_tf!=='true')return out;
+export async function publicSubscriptionCards(db,settings,now=Date.now()){
  const row=await db.prepare('SELECT value FROM settings WHERE key=?').bind(KEY).first();
  const policy=row?JSON.parse(row.value):{};
- const visibleNodes=await visible(db,distinct(linked));
- for(const c of linked){
-  const sub=policy.enabled===true?policy.urlSubscriptions?.[c.subscriptionId]:null;
-  const data=sub?.stats;
-  if(!bytes(data?.used)||!bytes(data?.total)||data.total===0){out.set(c.nodeId,{available:false});continue;}
+ if(policy.enabled!==true)return [];
+ const linked=configured(policy).filter(c=>c.published);
+ if(!linked.length)return [];
+ const historical=linked.flatMap(c=>{
+  const estimates=policy.urlSubscriptions[c.subscriptionId].estimateState;
+  return (estimates?.[c.nodeId]||estimates?.[c.legacyNodeId])?.contributors||[];
+ });
+ const eligible=await visible(db,[...new Set([...distinct(linked),...historical,...linked.map(c=>c.legacyNodeId).filter(x=>typeof x==='string'&&NODE.test(x))])]);
+ return linked.flatMap(c=>{
+  if(c.legacyNodeId&&!eligible.has(c.legacyNodeId))return [];
+  const sub=policy.urlSubscriptions[c.subscriptionId],data=sub?.stats;
+  const entry={kind:'subscription',id:c.subscriptionId,name:c.name,
+   serviceNodeIds:c.estimateNodes.every(id=>eligible.has(id))?c.estimateNodes:[],allowPartialOnline:c.allowPartialOnline};
+  if(settings.show_tf!=='true'||!bytes(data?.used)||!bytes(data?.total)||data.total===0)
+   return [{...entry,subscription:{available:false}}];
   const expiry=bytes(data.expiresAt)&&data.expiresAt>0&&data.expiresAt<=253402300799?data.expiresAt*1000:null;
-  const ledger=sub.estimateState?.[c.nodeId];
-  const canEstimate=relative(c)&&(!expiry||expiry>now)&&ledger?.signature===signature(c)&&c.estimateNodes.every(id=>visibleNodes.has(id));
+  const ledger=sub.estimateState?.[c.nodeId]||sub.estimateState?.[c.legacyNodeId];
+  const canEstimate=relative(c)&&(!expiry||expiry>now)&&ledger?.signature===signature(c)&&[...c.estimateNodes,...(ledger?.contributors||[])].every(id=>eligible.has(id));
   const increment=canEstimate?Math.max(0,Math.round(ledger.up+ledger.down)):0;
   const valid=bytes(increment)&&bytes(data.used+increment);
   const applied=valid?increment:0;
-  out.set(c.nodeId,{available:true,quota:data.total,remaining:Math.max(0,data.total-data.used-applied),
+  return [{...entry,subscription:{available:true,quota:data.total,remaining:Math.max(0,data.total-data.used-applied),
    approximate:applied>0,incomplete:relative(c)&&(!canEstimate||!valid||ledger.incomplete),
    ...(expiry&&settings.show_expire==='true'?{expiresAt:expiry}:{}),
-   ...(c.showSubscriptionDetails?{details:{officialUsed:data.used,estimatedIncrement:applied,observedAt:sub.refreshedAt}}:{})});
- }
- return out;
+   ...(c.showSubscriptionDetails?{details:{officialUsed:data.used,estimatedIncrement:applied,observedAt:sub.refreshedAt}}:{})}}];
+ });
 }
