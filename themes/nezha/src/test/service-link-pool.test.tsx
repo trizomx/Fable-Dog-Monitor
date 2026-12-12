@@ -29,8 +29,9 @@ test("draws the confirmed billing window and not an empty or synthetic month rin
 	expect(container.querySelector("[data-window=billing]")?.textContent).toContain("100.0");
 	expect(container.querySelector("[data-window=billing]")?.getAttribute("title")).toContain("100.0 GiB / 250.0 GiB");
 	expect(container.querySelector("[data-window=monthly]")).toBeNull();
-	expect(container.querySelectorAll(".link-ring-fill")).toHaveLength(1);
-	expect(container.querySelector(".link-ring-fill")?.getAttribute("r")).toBe("15");
+	expect(container.querySelectorAll(".link-ring-cycle-fill")).toHaveLength(1);
+	expect(container.querySelector(".link-ring-cycle-fill")?.getAttribute("r")).toBe("15");
+	expect(container.querySelector(".link-ring-cycles")?.hasAttribute("data-limiting")).toBe(false);
 	expect(container.querySelector("details")).toBeNull();
 });
 
@@ -43,13 +44,16 @@ test("shows independently available monthly estimate and preserves a true zero b
 	expect(container.querySelector(".link-pool-segments")).toBeNull();
 	rerender(<ServiceLinkPoolQuota pool={{available:false,monthlyWindow}} />);
 	expect(container.querySelector("[data-window=billing]")).toBeNull();
-	expect(container.querySelector(".link-ring-fill")?.getAttribute("r")).toBe("9");
+	expect(container.querySelector(".link-ring-cycle-fill")?.getAttribute("r")).toBe("9");
 });
 
 test("keeps the existing full double-ring result and optional breakdown backwards compatible", () => {
 	const result = {available:true as const,remaining:150*GiB,nextResetAt:next,approximate:true,billingRatio:.6,monthlyRatio:.8};
 	const {container,rerender}=render(<ServiceLinkPoolQuota pool={readServiceLinkPool(result)!} />);
-	expect(container.querySelectorAll(".link-ring-fill")).toHaveLength(2);
+	expect(container.querySelectorAll(".link-ring-cycle-fill")).toHaveLength(2);
+	expect(container.querySelector(".link-ring-cycles")?.getAttribute("data-limiting")).toBe("billing");
+	expect(container.querySelector("[data-cycle=billing] .link-ring-cycle-fill")?.getAttribute("style")).toContain("--ring-hue: 66");
+	expect(container.querySelector("[data-cycle=monthly] .link-ring-cycle-fill")?.getAttribute("style")).toContain("--ring-hue: 146");
 	expect(container.querySelector("strong")?.textContent).toBe("≈150.0");
 	expect(container.querySelector("details")).toBeNull();
 	rerender(<ServiceLinkPoolQuota pool={{...result,details:{
@@ -58,4 +62,12 @@ test("keeps the existing full double-ring result and optional breakdown backward
 	}}} />);
 	expect(container.querySelector("details")).not.toBeNull();
 	expect(container.querySelector("[data-limiting=true]")?.textContent).toContain("150.0 GiB");
+});
+
+
+test("equal full windows keep both rings at the same emphasis", () => {
+	const {container}=render(<ServiceLinkPoolQuota pool={{
+		available:true,remaining:150*GiB,nextResetAt:next,approximate:false,billingRatio:.6,monthlyRatio:.6,
+	}} />);
+	expect(container.querySelector(".link-ring-cycles")?.getAttribute("data-limiting")).toBe("both");
 });

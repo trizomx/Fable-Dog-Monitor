@@ -6,20 +6,25 @@ const size = (n: number) => n >= 1024 ** 4 ? [(n / 1024 ** 4).toFixed(2), "TiB"]
 
 type Cycle = "billing" | "monthly";
 
-function PoolRings({ratios}: { ratios: readonly [Cycle, number][] }) {
+function PoolRings({ratios, limiting}: {
+ ratios: readonly [Cycle, number][];
+ limiting?: Cycle | "both";
+}) {
 	return <svg className="link-ring link-pool-ring" viewBox="0 0 36 36" aria-hidden="true">
+		<g className="link-ring-cycles" data-limiting={limiting}>
 		{ratios.map(([cycle,ratio])=>{
 			const percent=100*ratio;
 			const isMonthly=cycle==="monthly";
 			const tint=isMonthly ? 58*Math.max(0,Math.min(1,(percent-45)/35)) : 0;
 			const radius=isMonthly ? 9 : 15;
-			return <g key={cycle} data-cycle={cycle}>
-				<circle className="link-ring-track" cx="18" cy="18" r={radius} pathLength={100}/>
-				<circle className="link-ring-fill" cx="18" cy="18" r={radius} pathLength={100}
-					style={{strokeDasharray:100,strokeDashoffset:100-percent,opacity:percent>0?1:0,
+			return <g key={cycle} className="link-ring-cycle" data-cycle={cycle}>
+				<circle className="link-ring-cycle-track" cx="18" cy="18" r={radius} pathLength={100}/>
+				<circle className="link-ring-cycle-fill" cx="18" cy="18" r={radius} pathLength={100}
+					style={{strokeDashoffset:100-percent,opacity:percent>0?1:0,
 						"--ring-hue":Math.round(percent*1.1+tint)} as CSSProperties}/>
 			</g>;
 		})}
+		</g>
 	</svg>;
 }
 
@@ -52,12 +57,14 @@ export function ServiceLinkPoolQuota({pool}: {pool: ServiceLinkPool}) {
 	if (!pool.available) return <PartialPool pool={pool} />;
 	const balance=size(pool.remaining);
 	const details = pool.details;
+	const limiting = pool.billingRatio === pool.monthlyRatio ? "both" :
+		pool.billingRatio < pool.monthlyRatio ? "billing" : "monthly";
 	const rings = <>
 		<span className="link-usage-value"><strong>{pool.approximate?"≈":""}{balance[0]}</strong><small>{balance[1]}</small></span>
-		<PoolRings ratios={[["billing",pool.billingRatio],["monthly",pool.monthlyRatio]]} />
+		<PoolRings ratios={[["billing",pool.billingRatio],["monthly",pool.monthlyRatio]]} limiting={limiting} />
 	</>;
 	if (!details) return <div className="link-usage">{rings}</div>;
-	const {quota,billingUsed,monthlyUsed,billingResetAt,monthlyResetAt,used,locked,limiting}=details;
+	const {quota,billingUsed,monthlyUsed,billingResetAt,monthlyResetAt,used,locked,limiting:detailLimit}=details;
 	const cycles=[
 		["billing",Math.max(0,quota-billingUsed),billingResetAt],
 		["monthly",Math.max(0,quota-monthlyUsed),monthlyResetAt],
@@ -66,10 +73,10 @@ export function ServiceLinkPoolQuota({pool}: {pool: ServiceLinkPool}) {
 	return <details className="link-pool-details">
 		<summary className="link-usage" aria-label={t("serviceLinks.pool.details")}>{rings}</summary>
 		<dl className="link-pool-breakdown">
-			{cycles.map(([key,remaining,reset])=><div key={key} data-limiting={limiting==="both"||limiting===key}>
+			{cycles.map(([key,remaining,reset])=><div key={key} data-limiting={detailLimit==="both"||detailLimit===key}>
 				<dt>{t(`serviceLinks.pool.${key}`)}</dt><dd title={new Date(reset).toLocaleString()}>{size(remaining).join(" ")}</dd>
 			</div>)}
-			<div><dt>{t("serviceLinks.pool.limit")}</dt><dd>{t(`serviceLinks.pool.${limiting}`)}</dd></div>
+			<div><dt>{t("serviceLinks.pool.limit")}</dt><dd>{t(`serviceLinks.pool.${detailLimit}`)}</dd></div>
 			<div><dt>{t("serviceLinks.pool.next")}</dt><dd>{new Date(pool.nextResetAt).toLocaleDateString()}</dd></div>
 			<div className="link-pool-segments" aria-hidden="true">{parts.map(([key,value])=><span key={key} data-part={key} style={{width:(value/quota*100)+"%"}}/>)}</div>
 			{parts.map(([key,value])=><div key={key}><dt>{t(`serviceLinks.pool.${key}`)}</dt><dd>{size(value).join(" ")}</dd></div>)}

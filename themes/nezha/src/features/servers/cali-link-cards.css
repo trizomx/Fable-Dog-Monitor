@@ -101,8 +101,23 @@
 .cali-link-pane .link-pool-details{position:relative;flex:none}
 .cali-link-pane .link-pool-details summary{cursor:pointer;list-style:none}
 .cali-link-pane .link-pool-details summary::-webkit-details-marker{display:none}
-.cali-link-pane .link-pool-ring{width:24px;height:24px}
-.cali-link-pane .link-pool-ring circle{stroke-width:3.5}
+/* Original Cali-Lite dual-ring geometry and palette. Keep the standalone
+   quota ring unchanged, and leave a partial window at full emphasis. */
+.cali-link-pane .link-pool-ring{width:22px;height:22px}
+.cali-link-pane .link-ring-cycle{--ring-saturation:100%;opacity:1;transition:opacity .22s ease}
+.cali-link-pane .link-ring-cycle>circle{stroke-width:3.6}
+.cali-link-pane .link-ring-cycle-track{stroke:#cbd5e1}
+.cali-link-pane .link-ring-cycles[data-limiting=billing]>.link-ring-cycle[data-cycle=monthly],
+.cali-link-pane .link-ring-cycles[data-limiting=monthly]>.link-ring-cycle[data-cycle=billing]{--ring-saturation:56%;opacity:.3}
+.cali-link-pane .link-ring-cycle-fill{
+  stroke:hsl(var(--ring-hue,110) var(--ring-saturation,100%) 35%);
+  stroke-linecap:round;stroke-dasharray:100;transition:stroke-dashoffset .45s ease,stroke .45s ease
+}
+.dark .cali-link-pane .link-ring-cycle-track{stroke:#475569}
+.dark .cali-link-pane .link-ring-cycle-fill{stroke:hsl(var(--ring-hue,110) var(--ring-saturation,100%) 59%)}
+@media(prefers-reduced-motion:reduce){
+  .cali-link-pane .link-ring-cycle,.cali-link-pane .link-ring-cycle>circle{transition:none}
+}
 .cali-link-pane .link-pool-breakdown{position:absolute;z-index:3;inset-inline-end:0;top:100%;min-width:145px;margin:4px 0 0;padding:6px 8px;border:1px solid #8885;border-radius:6px;background:var(--cali-link-surface);color:var(--cali-link-text);font-size:11px;box-shadow:0 3px 14px #0002}
 .cali-link-pane .link-pool-breakdown div{display:flex;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap}
 .cali-link-pane .link-pool-breakdown [data-limiting=true]{font-weight:650}
