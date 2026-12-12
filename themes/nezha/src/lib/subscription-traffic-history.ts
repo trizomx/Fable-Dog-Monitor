@@ -1,42 +1,112 @@
 import type { TrafficSample } from "./link-traffic-feed";
+import { numeric, trafficReport, TRAFFIC_HISTORY_MS } from "./monitor-metrics";
+import type { NezhaServer, TrafficReport } from "@/types/nezha-api";
 
-type Point = { at: number; speed: number };
+type TimedReport = TrafficReport & { until: number; live: boolean };
+const maxIntervalMs = 180_000; // Agent supports reports every 30 / 60 / 120 / 180 s.
+const maxAge = maxIntervalMs * 1.25;
+const freshness = (cadence: number) => Math.max(3_000, Math.min(maxAge, Math.ceil(cadence * 1.25)));
 
-function points(rows: unknown): Point[] {
-	if (!Array.isArray(rows)) return [];
-	const unique = new Map<number, number>();
-	const numeric = (value: unknown) => typeof value === "number" || typeof value === "string" && value.trim() !== ""
-		? Number(value) : NaN;
-	for (const row of rows) {
-		const at = numeric(row?.timestamp), up = numeric(row?.net_out_speed), down = numeric(row?.net_in_speed);
-		if (Number.isSafeInteger(at) && at > 0 && at <= 8.64e15 &&
-			Number.isFinite(up) && up >= 0 && Number.isFinite(down) && down >= 0 && Number.isFinite(up + down))
-			unique.set(at, up + down);
+function byTime(reports: readonly TrafficReport[], now?: number): TrafficReport[] {
+	const unique = new Map<number, TrafficReport>();
+	for (const report of reports) {
+		const { at } = report;
+		if (!Number.isSafeInteger(at) || at <= 0 || at > 8.64e15) continue;
+		if (now !== undefined && (at < now - TRAFFIC_HISTORY_MS || at > now)) continue;
+		unique.set(at, report);
 	}
-	return [...unique].sort(([a],[b]) => a-b).map(([at,speed])=>({at,speed}));
+	return [...unique.values()].sort((a, b) => a.at - b.at);
 }
 
-export function subscriptionTrafficHistory(rowsByNode: readonly unknown[], allowPartial: boolean): TrafficSample[] {
-	const series = rowsByNode.map(points);
-	const point = (at:number,speed:number):TrafficSample => ({at:new Date(at).toISOString(),speed});
-	if (series.length <= 1) return (series[0] ?? []).map(({at,speed})=>point(at,speed));
-	if (!allowPartial && series.some(rows=>!rows.length)) return [];
-	const ages = series.map(rows=>{
-		const intervals = rows.slice(1).map((p,i)=>p.at-rows[i].at).sort((a,b)=>a-b);
-		// Accept report skew near a node's normal cadence, but never carry
-		// a sample through a long gap. With only one sample allow small skew.
-		const cadence = intervals.length >= 2 ? intervals[Math.floor((intervals.length-1)/2)] : 2_000;
-		return Math.max(3_000,Math.min(75_000,Math.ceil(cadence * 1.25)));
+// Derive the cadence separately for history and live batches. D1 can sample
+// once a minute while a connected WSS node reports every couple of seconds.
+// A lone outage is not evidence of a slower cadence.
+function timed(reports: TrafficReport[], live: boolean, fallbackAge: number) {
+	const gaps = reports.slice(1).map(({ at }, i) => at - reports[i].at);
+	return reports.map((report, i): TimedReport => {
+		const recent = gaps.slice(Math.max(0, i - 5), Math.max(2, i))
+			.filter(gap => gap <= maxAge).sort((a, b) => a - b);
+		const age = recent.length >= 2
+			? freshness(recent[Math.floor((recent.length - 1) / 2)]) : fallbackAge;
+		return { ...report, until: report.at + age, live };
 	});
-	const timeline = [...new Set(series.flatMap(rows=>rows.map(p=>p.at)))].sort((a,b)=>a-b);
-	const index = series.map(()=>-1);
-	return timeline.flatMap(at=>{
-		let sum = 0, count = 0;
-		for (const [n,rows] of series.entries()) {
-			while (index[n]+1<rows.length && rows[index[n]+1].at<=at) ++index[n];
-			const last=rows[index[n]];
-			if (last && at-last.at<=ages[n]) {sum+=last.speed;count++}
+}
+
+function memberSeries(history: unknown, node?: NezhaServer, now?: number) {
+	const configured = node?.reportIntervalMs ?? 0;
+	const age = configured > 0 && configured <= maxIntervalMs ? freshness(configured) : undefined;
+	const rows = Array.isArray(history) ? history.map(row =>
+		trafficReport(numeric(row?.timestamp) ?? 0, row)) : [];
+	const live = node ? node.trafficReports ??
+		[trafficReport(Date.parse(node.last_active), node.state)] : [];
+	const past = timed(byTime(rows, now), false, age ?? 3_000);
+	const current = timed(byTime(live, now), true, age ?? 3_000);
+	// A live observation (including an explicit missing pair) beats a
+	// delayed history response for the same member and instant.
+	const merged = new Map<number, TimedReport>();
+	for (const report of [...past, ...current]) merged.set(report.at, report);
+	return [...merged.values()].sort((a, b) => a.at - b.at);
+}
+
+function sumAt(latest: (TimedReport | undefined)[], at: number, partial: boolean) {
+	let up = 0, down = 0, last = 0, until = Infinity;
+	for (const report of latest) {
+		if (!report?.rates || report.at > at || report.until < at) {
+			if (!partial) return null;
+			continue;
 		}
-		return count && (allowPartial || count===series.length) && Number.isFinite(sum) ? [point(at,sum)] : [];
-	});
+		up += report.rates.up;
+		down += report.rates.down;
+		last = Math.max(last, report.at);
+		until = Math.min(until, report.until);
+	}
+	if (!last || !Number.isFinite(up + down)) return null;
+	return { rates: { at: new Date(last).toISOString(), up, down }, until };
+}
+
+// The same as-of join feeds the chart and the current metrics. Only an
+// actual rate report can add a timestamp; a missing pair ends that member's
+// contribution without stamping the old total again or plotting a zero.
+export function subscriptionTraffic(
+	histories: readonly unknown[],
+	allowPartial: boolean,
+	nodes: readonly (NezhaServer | undefined)[] = [],
+	now?: number,
+) {
+	const series = histories.map((rows, i) => memberSeries(rows, nodes[i], now));
+	const timeline = [...new Set(series.flatMap(rows => rows.map(row => row.at)))].sort((a, b) => a - b);
+	const indices = series.map(() => -1);
+	const latest: (TimedReport | undefined)[] = series.map(() => undefined);
+	// History can contain a later peak bucket, not the node's current speed.
+	// A missing live pair must also remain missing after history refetches.
+	const latestLive: (TimedReport | undefined)[] = series.map(() => undefined);
+	const samples: TrafficSample[] = [];
+	const live: TrafficSample[] = [];
+	for (const at of timeline) {
+		let actual = false, raw = false;
+		for (const [i, rows] of series.entries()) {
+			const report = rows[indices[i] + 1];
+			if (report?.at !== at) continue;
+			++indices[i];
+			latest[i] = report;
+			if (report.live && nodes[i]?.online === true) latestLive[i] = report;
+			if (report.rates) {
+				actual = true;
+				raw ||= report.live;
+			}
+		}
+		if (!actual) continue;
+		const result = sumAt(latest, at, allowPartial);
+		if (!result) continue;
+		const { rates } = result;
+		const point = { at: rates.at, speed: rates.up + rates.down };
+		samples.push(point);
+		if (raw) live.push(point);
+	}
+	const current = now === undefined ? null : sumAt(latestLive, now, allowPartial);
+	return { samples, live, rates: current?.rates ?? null, expiresAt: current?.until };
+}
+
+export function subscriptionTrafficHistory(histories: readonly unknown[], allowPartial: boolean) {
+	return subscriptionTraffic(histories, allowPartial).samples;
 }

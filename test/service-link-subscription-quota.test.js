@@ -43,8 +43,8 @@ test('card quota calibrates with provider headers, tracks linked deltas and neve
  const admin=(action,extra={},token=auth)=>call('/admin/api',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({action,...extra})});
  const [one,two]=[1,2].map(i=>'10000000-0000-4000-8000-00000000000'+i);
  for(const [id,i] of [[one,1],[two,2]])await DB.prepare("INSERT INTO servers(id,name,is_hidden,history_partition_id,report_interval) VALUES(?,?,'0',?,60)").bind(id,'Node '+i,i).run();
- const samples=(id,rx,tx)=>DB.prepare('INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx) VALUES(?,?,?,?,?)')
-  .bind(buildHistoryId(id===one?1:2,now),id,now,rx,tx).run();
+ const samples=(id,rx,tx,at=now)=>DB.prepare('INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx) VALUES(?,?,?,?,?)')
+  .bind(buildHistoryId(id===one?1:2,at),id,at,rx,tx).run();
  for(const manifest of [SERVICE_LINKS_PACKAGE,KOMARI_COMPAT_PACKAGE])assert.equal((await admin('install_plugin',{manifest:JSON.stringify(manifest)})).status,200);
  assert.equal((await admin('set_komari_compat',{enabled:true,allowAnyIp:true})).status,200);
  const saved=await admin('set_link_subscription',{name:'Admin source',url:'https://quota.example.net/clash?token=fixture-private-token'});
@@ -137,6 +137,43 @@ test('card quota calibrates with provider headers, tracks linked deltas and neve
  assert.equal((await configure({...hideDetail,estimateNodes:[],estimateEnabled:false})).status,200);
  assert.deepEqual((await publicCard()).serviceNodeIds,[]);
  assert.equal((await publicCard()).subscription.remaining,840,'no-linked-service card still displays the provider quota');
+
+ await t.test('D1 picks the latest valid counters at the cutoff, even with a newer same-second report',async()=>{
+  now+=60000;
+  assert.equal((await configure({...binding,estimateNodes:[one],estimateDirection:'both',estimateMultiplier:1})).status,200);
+  const expectEstimate=async(increment,incomplete)=>{
+   const q=(await publicCard()).subscription;
+   assert.equal(q.incomplete,incomplete);
+   assert.equal(q.details.estimatedIncrement,increment);
+   assert.equal(q.remaining,840-increment);
+  };
+  await samples(one,100,200,now-2000);
+  await samples(one,101,202,now+500);
+  assert.equal((await refresh()).status,200);
+  await expectEstimate(0,false);
+
+  now+=60000;
+  await samples(one,110,230,now-6000);
+  await samples(one,0,0,now-5000);
+  await samples(one,null,240,now-4000);
+  await samples(one,-1,240,now-3000);
+  await samples(one,111,240.5,now-2000);
+  await samples(one,112,Number.MAX_SAFE_INTEGER+1,now-1000);
+  await samples(one,120,250,now+500);
+  await advanceSubscriptionQuotas(env,now);
+  await expectEstimate(40,false);
+  now+=500;
+  await advanceSubscriptionQuotas(env,now);
+  await advanceSubscriptionQuotas(env,now);
+  await expectEstimate(70,false);
+
+  now+=150001; // A 60 s reporting interval allows a 150 s gap, not an unlimited fallback.
+  await advanceSubscriptionQuotas(env,now);
+  await expectEstimate(70,true);
+  now+=60000;await samples(one,200,300);
+  await advanceSubscriptionQuotas(env,now);
+  await expectEstimate(70,true);
+ });
 
  await DB.prepare("UPDATE settings SET value=json_set(value,'$.show_tf','false') WHERE key='site_options'").run();clearSiteSettingsCache();
  assert.deepEqual((await publicCard()).subscription,{available:false});

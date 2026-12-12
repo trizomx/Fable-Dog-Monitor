@@ -10,6 +10,7 @@ import type {
 	NezhaWebsocketResponse,
 	NodeBilling,
 	TrafficQuota,
+	TrafficReport,
 } from "@/types/nezha-api";
 
 const MiB = 1024 * 1024;
@@ -31,6 +32,37 @@ function time(value: unknown) {
 		return number > 0 && number < 10_000_000_000 ? number * 1000 : number;
 	const date = Date.parse(string(value));
 	return Number.isFinite(date) ? date : 0;
+}
+
+export function trafficReport(at: number, row?: MonitorRow | NezhaServer["state"]): TrafficReport {
+	const up = numeric(row?.net_out_speed);
+	const down = numeric(row?.net_in_speed);
+	const rates = up !== undefined && down !== undefined &&
+		up >= 0 && down >= 0 && Number.isFinite(up + down) ? { up, down } : null;
+	return { at, rates };
+}
+
+// Keep the original pairs on the scoped node, not on the merged dashboard
+// state. This also covers REST replay and batches before a card is mounted.
+const reports = Symbol("traffic reports");
+type LiveNode = MonitorNode & { [reports]?: TrafficReport[] };
+
+function readings(node: LiveNode) {
+	return node[reports] ?? [trafficReport(time(node.last_updated) || time(node.timestamp), node)];
+}
+
+export const TRAFFIC_HISTORY_MS = 600_000;
+export const TRAFFIC_MAX_POINTS = 60;
+
+function bufferReports(previous: TrafficReport[], batch: TrafficReport[]) {
+	const byTime = new Map<number, TrafficReport>();
+	const now = Date.now();
+	for (const report of [...previous, ...batch]) {
+		if (Number.isSafeInteger(report.at) && report.at > 0 &&
+			report.at >= now - TRAFFIC_HISTORY_MS && report.at <= now + 3_000)
+			byTime.set(report.at, report);
+	}
+	return [...byTime.values()].sort((a, b) => a.at - b.at).slice(-TRAFFIC_MAX_POINTS);
 }
 
 function gpuEntries(value: unknown): MonitorRow[] {
@@ -145,6 +177,8 @@ export function projectNode(
 			display.show_tf === true ? projectTrafficQuota(row) : undefined,
 		billing: projectBilling(row, display),
 		last_active: new Date(updated).toISOString(),
+		trafficReports: readings(row),
+		reportIntervalMs: n(row.report_interval) * 1000,
 		online: updated > 0 && now - updated < onlineWindow,
 		country_code: /^[A-Za-z]{2}$/.test(string(row.region))
 			? string(row.region)
@@ -191,10 +225,13 @@ export function updateNodes(
 	updates: MonitorUpdate[],
 ) {
 	for (const { serverId, samples } of updates) {
-		const node = nodes.get(serverId);
+		const node: LiveNode | undefined = nodes.get(serverId);
 		if (!node || !Array.isArray(samples)) continue;
+		node[reports] = bufferReports(readings(node), samples.map(sample =>
+			trafficReport(time(sample?.ts), sample?.data ?? sample?.payload ?? sample?.metrics),
+		));
 		for (const sample of samples) {
-			const data = sample.data ?? sample.payload ?? sample.metrics;
+			const data = sample?.data ?? sample?.payload ?? sample?.metrics;
 			if (!data) continue;
 			// Cached REST playback may include earlier high-frequency samples. Merge
 			// their fields, but keep the actual last report time monotonic.
@@ -252,11 +289,13 @@ const realtimeFields = [
 ] as const;
 
 export function keepNewerMeasurements(
-	nodes: Map<string, MonitorNode>,
-	previous: Map<string, MonitorNode> | undefined,
+	nodes: Map<string, LiveNode>,
+	previous: Map<string, LiveNode> | undefined,
 ) {
 	for (const [id, node] of nodes) {
 		const old = previous?.get(id);
+		// Never replace already observed raw samples with a delayed snapshot.
+		if (old) node[reports] = bufferReports(readings(node), readings(old));
 		if (
 			!old ||
 			(time(old.last_updated) || time(old.timestamp)) <=

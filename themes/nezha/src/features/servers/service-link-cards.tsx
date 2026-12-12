@@ -19,7 +19,7 @@ import {
 	type ServiceLink,
 	type StandaloneSubscriptionLink,
 } from "@/lib/monitor-api";
-import { subscriptionTrafficHistory } from "@/lib/subscription-traffic-history";
+import { subscriptionTraffic, subscriptionTrafficHistory } from "@/lib/subscription-traffic-history";
 import type { NezhaServer } from "@/types/nezha-api";
 
 import "./cali-link-cards.css";
@@ -324,20 +324,8 @@ export function aggregateSubscriptionRates(
 	link: Pick<StandaloneSubscriptionLink, "serviceNodeIds" | "allowPartialOnline">,
 	nodes: ReadonlyMap<string, NezhaServer>,
 ) {
-	const samples = link.serviceNodeIds.flatMap(id => {
-		const server = nodes.get(id);
-		if (!server || server.online !== true) return [];
-		const at = Date.parse(server.last_active);
-		const up = server.state.net_out_speed, down = server.state.net_in_speed;
-		return Number.isFinite(at) && at > 0 && [up, down].every(n => Number.isFinite(n) && n >= 0)
-			? [{ at, up, down }] : [];
-	});
-	if (!samples.length || (!link.allowPartialOnline && samples.length !== link.serviceNodeIds.length)) return null;
-	const up = samples.reduce((total, row) => total + row.up, 0);
-	const down = samples.reduce((total, row) => total + row.down, 0);
-	return Number.isFinite(up + down) ? {
-		up, down, at: new Date(Math.max(...samples.map(row => row.at))).toISOString(),
-	} : null;
+	const members = link.serviceNodeIds.map(id => nodes.get(id));
+	return subscriptionTraffic(members.map(() => undefined), link.allowPartialOnline, members, Date.now()).rates;
 }
 
 function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; nodes: ReadonlyMap<string, NezhaServer> }) {
@@ -347,9 +335,6 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	const key = useMemo(() => ["subscription-traffic", monitorOrigin, authorization, historySession, link.id,
 		link.allowPartialOnline, link.serviceNodeIds.join(",")] as const,
 		[authorization, historySession, link.id, link.allowPartialOnline, link.serviceNodeIds]);
-	const [samples, setSamples] = useState<TrafficSample[]>(
-		() => mergeTrafficSamples([], queryClient.getQueryData<TrafficSample[]>(key) ?? []),
-	);
 	const histories = useQueries({queries:link.serviceNodeIds.map(id=>({
 		queryKey:["link-traffic-history",monitorOrigin,authorization,historySession,id] as const,
 		queryFn:({signal}:{signal:AbortSignal})=>fetchLinkTrafficHistory(id,signal),
@@ -361,31 +346,50 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		refetchOnReconnect:true,
 	}))});
 	const awaitingHistory = histories.some(query=>query.isLoading);
-	const historyRows = histories.map((query,index)=>nodes.has(link.serviceNodeIds[index]) &&
-		!(query.error instanceof ApiError && [401,403,404].includes(query.error.status)) ? query.data : undefined);
-	const history = subscriptionTrafficHistory(historyRows, link.allowPartialOnline);
-	// Refetched history can fill gaps after the first cached live sample.
-	// The live reading still wins if both sources have the same timestamp.
-	const chartSamples = mergeTrafficSamples(history,samples);
-	// A real page refresh still uses the original collapse once; returning
-	// in-app can reuse either cached history or cached live points.
-	const restoreCurve = useRef(chartSamples.length >= 2);
-	const rates = aggregateSubscriptionRates(link, nodes);
-	const showTrend = rates !== null && (!awaitingHistory || chartSamples.length >= 2);
+	const members = link.serviceNodeIds.map(id => nodes.get(id));
+	// History access and the current authorized node feed are independent.
+	const denied = histories.map(({ error }) =>
+		error instanceof ApiError && [401, 403, 404].includes(error.status));
+	const historyRows = histories.map((query, i) => members[i] && !denied[i] ? query.data : undefined);
+	const now = Date.now();
+	const { samples, live, rates, expiresAt } = subscriptionTraffic(
+		historyRows, link.allowPartialOnline, members, now,
+	);
+	// An aggregate cache cannot be decomposed if one member loses access.
+	const canReuse = members.every(Boolean) && !denied.some(Boolean);
+	const cached = canReuse ? queryClient.getQueryData<TrafficSample[]>(key) ?? [] : [];
+	const chartSamples = mergeTrafficSamples(samples, [...cached, ...live], now);
+	// Only an in-app return with a previously buffered curve skips the intro.
+	// Multiple raw reports in the first REST response are not a prior reveal.
+	const [restoreCurve] = useState(() => mergeTrafficSamples(
+		subscriptionTrafficHistory(historyRows, link.allowPartialOnline), cached, now,
+	).length >= 2);
+	const [, refresh] = useState(0);
+	useEffect(() => {
+		if (expiresAt === undefined) return;
+		const timer = window.setTimeout(() => refresh(n => n + 1), Math.max(1, expiresAt - Date.now() + 1));
+		return () => window.clearTimeout(timer);
+	}, [expiresAt]);
+	useEffect(() => {
+		if (!canReuse) {
+			queryClient.removeQueries({ queryKey: key, exact: true });
+			return;
+		}
+		// Never store a wall-clock projection: e.g. when B ages out, the
+		// partial readout changes, but A's last timestamp still belongs to A+B.
+		const next = mergeTrafficSamples(cached, live, now);
+		if (cached.length === next.length && cached.every((p, i) =>
+			p.at === next[i].at && p.speed === next[i].speed)) return;
+		queryClient.setQueryData(key, next);
+	}, [canReuse, cached, key, live, now, queryClient]);
 	const [trendStarted, setTrendStarted] = useState(false);
+	const [hadCurve, setHadCurve] = useState(restoreCurve);
+	const ready = chartSamples.length >= 2;
+	const showTrend = rates !== null && (ready || (!hadCurve && !awaitingHistory));
 	useEffect(() => {
 		if (showTrend) setTrendStarted(true);
-	}, [showTrend]);
-	const speed = rates ? rates.up + rates.down : null;
-	const at = rates?.at;
-	useEffect(() => {
-		if (!at || speed === null) return;
-		const previous = queryClient.getQueryData<TrafficSample[]>(key) ?? [];
-		const next = mergeTrafficSamples([], [...previous, {at, speed}]);
-		if (previous.length === next.length && previous.every((p, i) => p.at === next[i].at && p.speed === next[i].speed)) return;
-		queryClient.setQueryData(key, next);
-		setSamples(next);
-	}, [key, queryClient, at, speed]);
+		if (showTrend && ready) setHadCurve(true);
+	}, [ready, showTrend]);
 	const expiry = link.subscription.available ? link.subscription.expiresAt : undefined;
 	const days = expiry === undefined ? null : Math.max(0, Math.ceil((expiry - Date.now()) / 86_400_000));
 	const offline = !rates && link.serviceNodeIds.some(id => {
@@ -416,7 +420,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				    the gap, but keep its reveal state for the next report. */}
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
 					<CaliLinkTrafficChart points={chartSamples}
-						restoreCurve={restoreCurve.current} label={t("serviceLinks.trend")} />
+						resumeAfterGap restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>
 			{offline && <span className="link-offline-empty">—</span>}

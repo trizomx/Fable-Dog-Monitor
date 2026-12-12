@@ -69,16 +69,23 @@ async function samples(db,cards,now) {
  for(const [id,node] of nodes){
   if(!Number.isSafeInteger(node.history_partition_id)||node.history_partition_id<=0)continue;
   const gap=Math.max(2*MINUTE,Math.min(15*MINUTE,(Number(node.report_interval)||60)*2500));
-  const {startId,endId}=getHistoryIdRange(node.history_partition_id,now-gap,now+1000);
+  const {startId,endId}=getHistoryIdRange(node.history_partition_id,now-gap,now);
   requested.push([id,startId,endId,gap]);
  }
  if(!requested.length)return result;
- // ID ranges keep lookups bounded; read at most the latest row per configured node.
+ // History IDs have second precision. Filter the actual millisecond cutoff and
+ // counter validity before LIMIT so a newer unusable row cannot hide a valid one.
  const {results}=await db.prepare(`SELECT json_extract(j.value,'$[0]') AS id,json_extract(j.value,'$[3]') AS gap,
-  (SELECT json_object('at',h.timestamp,'rx',h.net_rx,'tx',h.net_tx) FROM metrics_history h
+  (SELECT json_object('at',h.timestamp,'rx',CAST(h.net_rx AS INTEGER),'tx',CAST(h.net_tx AS INTEGER))
+    FROM metrics_history h
     WHERE h.id BETWEEN json_extract(j.value,'$[1]') AND json_extract(j.value,'$[2]')
-      AND h.server_id=json_extract(j.value,'$[0]') ORDER BY h.id DESC LIMIT 1) AS sample
-  FROM json_each(?) j`).bind(JSON.stringify(requested)).all();
+      AND h.server_id=json_extract(j.value,'$[0]')
+      AND typeof(h.timestamp)='integer' AND h.timestamp BETWEEN ?-json_extract(j.value,'$[3]') AND ?
+      AND h.net_rx BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER} AND h.net_rx=CAST(h.net_rx AS INTEGER)
+      AND h.net_tx BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER} AND h.net_tx=CAST(h.net_tx AS INTEGER)
+      AND (h.net_rx>0 OR h.net_tx>0)
+    ORDER BY h.id DESC LIMIT 1) AS sample
+  FROM json_each(?) j`).bind(now,now,JSON.stringify(requested)).all();
  for(const row of results){
   if(!row.sample)continue;
   const p=JSON.parse(row.sample);

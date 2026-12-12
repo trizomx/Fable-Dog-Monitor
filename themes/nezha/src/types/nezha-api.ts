@@ -4,6 +4,12 @@ export interface NezhaWebsocketResponse {
 	servers: NezhaServer[];
 }
 
+// A missing direction invalidates the pair; it is not measured zero traffic.
+export type TrafficReport = {
+	at: number;
+	rates: { up: number; down: number } | null;
+};
+
 export interface NezhaServer {
 	id: string;
 	group?: string;
@@ -13,6 +19,8 @@ export interface NezhaServer {
 	online?: boolean;
 	country_code: string;
 	trafficQuota?: TrafficQuota;
+	trafficReports?: readonly TrafficReport[];
+	reportIntervalMs?: number;
 	billing?: NodeBilling;
 	host: NezhaServerHost;
 	state: NezhaServerStatus;

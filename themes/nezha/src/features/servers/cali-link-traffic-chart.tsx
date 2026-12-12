@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
+import { TRAFFIC_HISTORY_MS, TRAFFIC_MAX_POINTS } from "@/lib/monitor-metrics";
 import {
 	HomeDashCollapse,
 	type TrafficChartRow,
@@ -7,7 +8,7 @@ import {
 
 export type { TrafficSample } from "@/lib/link-traffic-feed";
 
-export const TRAFFIC_HISTORY_MS = 600_000;
+export { TRAFFIC_HISTORY_MS };
 
 export function mergeTrafficSamples(
 	current: TrafficSample[],
@@ -29,7 +30,7 @@ export function mergeTrafficSamples(
 	}
 	return [...series.entries()]
 		.sort(([a], [b]) => a - b)
-		.slice(-60)
+		.slice(-TRAFFIC_MAX_POINTS)
 		.map(([, point]) => point);
 }
 
@@ -60,11 +61,13 @@ function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
 export function CaliLinkTrafficChart({
 	points,
 	restoreCurve = false,
+	resumeAfterGap = false,
 	label,
 	warning,
 }: {
 	points: TrafficSample[];
 	restoreCurve?: boolean;
+	resumeAfterGap?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
@@ -167,13 +170,16 @@ export function CaliLinkTrafficChart({
 				? [{ time, download: (speed * 8) / 1_000_000 }]
 				: [];
 		});
+		// setData([]) lets the engine unwind to reveal=0 while hidden. After
+		// an established curve loses its window, resume it, not the intro.
+		const resuming = resumeAfterGap && hasRevealed.current && input.current.length < 2;
 		input.current = rows;
 		const inst = chart.current;
 		if (!inst) return;
 		inst.setData(rows);
 		inst.setOptions({ windowSecs: trafficWindowSecs(rows) });
 		if (
-			(restoreOnMount.current && !hasRevealed.current && rows.length >= 2) ||
+			(rows.length >= 2 && (resuming || (restoreOnMount.current && !hasRevealed.current))) ||
 			window.matchMedia("(prefers-reduced-motion: reduce)").matches
 		) {
 			hasRevealed.current ||= rows.length >= 2;
@@ -194,7 +200,7 @@ export function CaliLinkTrafficChart({
 				inst.setOptions({ loading: false });
 			}, 500);
 		}
-	}, [points]);
+	}, [points, resumeAfterGap]);
 
 	// The animated loading wave is not a traffic sample and has no chart label.
 	return (

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { subscriptionTrafficHistory } from "@/lib/subscription-traffic-history";
+import { subscriptionTraffic, subscriptionTrafficHistory } from "@/lib/subscription-traffic-history";
+import { projectNode } from "@/lib/monitor-metrics";
 const t = 1797033600000;
 const row=(s:number,rate:number)=>({timestamp:t+s*1000,net_in_speed:rate,net_out_speed:0});
 const pts=(s:number,speed:number)=>({at:new Date(t+s*1000).toISOString(),speed});
@@ -19,5 +20,67 @@ describe("subscription chart prefetch",()=>{
 		expect(subscriptionTrafficHistory([[row(0,10)],undefined],false)).toEqual([]);
 		expect(subscriptionTrafficHistory([[row(0,10)],undefined],true)).toEqual([pts(0,10)]);
 		expect(subscriptionTrafficHistory([],true)).toEqual([]);
+	});
+});
+
+describe("subscription report freshness", () => {
+	const current = (s: number, rate: number, interval = 180) => projectNode({
+		id: String(rate), name: "Test", report_interval: interval, ...row(s, rate),
+	}, t);
+
+	test.each([120, 180])("accepts %i s member cadence without stretching across an outage", seconds => {
+		const history = [
+			[row(-2 * seconds, 2), row(-seconds, 2), row(0, 2)],
+			[row(-2 * seconds + 10, 3), row(-seconds + 10, 3), row(10, 3)],
+		];
+		expect(subscriptionTrafficHistory(history, false)).toEqual([
+			pts(-2 * seconds + 10, 5), pts(-seconds, 5), pts(-seconds + 10, 5), pts(0, 5), pts(10, 5),
+		]);
+		const joined = subscriptionTraffic([[], []], false, [
+			current(-seconds + 10, 2, seconds), current(0, 3, seconds),
+		], t);
+		expect(joined.rates?.down).toBe(5);
+		expect(joined.samples).toEqual([pts(0, 5)]);
+	});
+
+	test("fresh A cannot drag 240 s old B forward, even within the dashboard's online window", () => {
+		const members = [current(0, 4), current(-240, 80)];
+		expect(members.every(node => node.online)).toBe(true);
+		const strict = subscriptionTraffic([[], []], false, members, t);
+		expect(strict.rates).toBeNull();
+		expect(strict.samples).toEqual([]);
+		const partial = subscriptionTraffic([[], []], true, members, t);
+		expect(partial.rates?.down).toBe(4);
+		expect(partial.samples).toEqual([pts(-240, 80), pts(0, 4)]);
+	});
+
+	test("an unmeasured direction interrupts a member until the next real pair", () => {
+		const history = [
+			[row(0, 4), row(1, 4), row(2, 4), row(3, 4)],
+			[row(0, 3), { timestamp: t + 1000, net_in_speed: 12 }, row(3, 0)],
+		];
+		expect(subscriptionTrafficHistory(history, false)).toEqual([pts(0, 7), pts(3, 4)]);
+		expect(subscriptionTrafficHistory(history, true)).toEqual([pts(0, 7), pts(1, 4), pts(2, 4), pts(3, 4)]);
+		const empty = projectNode({ id: "a", name: "Test", last_updated: t }, t);
+		expect(subscriptionTraffic([[]], true, [empty], t).rates).toBeNull();
+	});
+
+	test("a newer D1 peak seeds the graph but never replaces a live pair or fills a missing pair", () => {
+		const history = [[row(0, 999)]];
+		const live = subscriptionTraffic(history, false, [current(-1, 7)], t);
+		expect(live.samples).toEqual([pts(-1, 7), pts(0, 999)]);
+		expect(live.rates).toEqual({ at: pts(-1, 7).at, up: 0, down: 7 });
+		const missing = projectNode({ id: "a", name: "Test", last_updated: t - 1000 }, t);
+		expect(subscriptionTraffic(history, true, [missing], t).rates).toBeNull();
+		const mixed = subscriptionTraffic([history[0], []], true, [missing, current(-1, 4)], t);
+		expect(mixed.rates?.down).toBe(4);
+		expect(subscriptionTraffic([history[0], []], false, [missing, current(-1, 4)], t).rates).toBeNull();
+	});
+
+	test("an out-of-window or future report never supplies the current speed", () => {
+		const result = subscriptionTraffic([[row(-601, 100), row(-1, 2), row(1, 200)]], false,
+			[current(-1, 7)], t);
+		expect(result.samples).toEqual([pts(-1, 7)]);
+		expect(result.rates?.down).toBe(7);
 	});
 });

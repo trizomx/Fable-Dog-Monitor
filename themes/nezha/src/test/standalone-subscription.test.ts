@@ -23,7 +23,7 @@ describe("standalone subscription service cards", () => {
 		expect(readServiceLinks([config])[0]).not.toHaveProperty("node");
 	});
 	test("does not invent rates for absent linked services; optionally sums only online members", () => {
-		const at = "2026-12-12T03:32:00.000Z";
+		const at = new Date().toISOString();
 		const nodes = new Map<string, NezhaServer>([
 			[nodeA,{online:true,last_active:at,state:{net_out_speed:4,net_in_speed:6}} as NezhaServer],
 			[nodeB,{online:false,last_active:at,state:{net_out_speed:50,net_in_speed:60}} as NezhaServer],
