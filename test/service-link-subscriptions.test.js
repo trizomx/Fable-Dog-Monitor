@@ -92,7 +92,7 @@ test('admin saves an original URL and optional SOCKS5 without Worker settings',a
    assert.equal(input,url);
    assert.equal(options.method,'GET');
    assert.equal(options.redirect,'manual');
-   assert.equal(options.headers,undefined);
+   assert.equal(options.headers['User-Agent'],'Clash Verge');
    calls++;
    return Promise.resolve(success?new Response(null,{headers:{'subscription-userinfo':'upload=3;download=7;total=100'}}):
     new Response(null,{status:302,headers:{Location:'https://elsewhere.example.com/'}}));
@@ -106,7 +106,14 @@ test('admin saves an original URL and optional SOCKS5 without Worker settings',a
  assert.equal((await refresh()).status,429);
  await DB.prepare("UPDATE settings SET value=json_set(value,?,0) WHERE key='plugin:service-links:policy'").bind('$.urlSubscriptions.'+id+'.attempt').run();
  success=false;
- assert.equal((await refresh()).status,502);
+ const failed=await refresh();
+ assert.equal(failed.status,502);
+ const failure=await failed.json();
+ assert.equal(failure.code,'subscription_redirect');
+ assert.doesNotMatch(JSON.stringify(failure),/synthetic-private-token-only|elsewhere|quota\.fixture/);
+ const {items:[failedRow]}=await (await admin('list_link_subscriptions')).json();
+ assert.equal(failedRow.failureCode,'subscription_redirect');
+ assert.equal(failedRow.stats.used,10);
  assert.equal((await row()).urlSubscriptions[id].stats.used,10);
  const attempted=(await row()).urlSubscriptions[id].attempt;
  const {refreshDueLinkSubscriptions}=await import('../src/plugins/serviceLinks/subscriptions.js');
@@ -115,8 +122,62 @@ test('admin saves an original URL and optional SOCKS5 without Worker settings',a
  success=true;
  await Promise.all([refreshDueLinkSubscriptions(env,attempted+2*3600000),refreshDueLinkSubscriptions(env,attempted+2*3600000)]);
  assert.equal(calls,3);
+ assert.equal((await row()).urlSubscriptions[id].failed,false);
+ assert.equal((await row()).urlSubscriptions[id].failureCode,undefined);
  assert.equal((await admin('set_link_subscription',{id,url:url+'-new'})).status,200);
  assert.equal((await row()).urlSubscriptions[id].stats,undefined);
  assert.equal((await admin('remove_link_subscription',{id})).status,200);
  assert.equal((await row()).urlSubscriptions[id],undefined);
+});
+
+test('proxy failures are classified without reflecting server or credential text',async()=>{
+ const {readProxiedHeader}=await import('../src/plugins/serviceLinks/subscriptionTransport.js');
+ const {parseSocks5,loadUsage}=await import('../src/plugins/serviceLinks/subscriptions.js');
+ const parsed=parseSocks5(proxy);
+ const options={url:new URL(url),targetIp:'93.184.215.14',
+  proxy:{protocol:'socks5',hostname:'93.184.215.15',port:1080,username:parsed.username,password:parsed.password}};
+ const matches=code=>e=>e.code===code&&!e.message.includes(parsed.password)&&!e.message.includes('private');
+ await assert.rejects(readProxiedHeader({...options,dial:()=>{throw Error('private relay socket detail')}}),matches('socks5_connect'));
+ for(const [replies,code] of [
+  [[[5,2],[1,1]],'socks5_auth'],
+  [[[5,0],[5,4,0,1]],'socks5_target'],
+  [[[4,0]],'socks5_protocol'],
+ ]){
+  let output,idx=0;
+  const socket={
+   opened:Promise.resolve(),
+   readable:new ReadableStream({start(controller){output=controller}}),
+   writable:new WritableStream({write(){output.enqueue(Uint8Array.from(replies[idx++]));}}),
+   close:async()=>{}
+  };
+  await assert.rejects(readProxiedHeader({...options,dial:()=>socket}),matches(code));
+ }
+ const dns=async input=>{
+  const u=new URL(input);
+  assert.equal(u.hostname,'cloudflare-dns.com');
+  return Response.json({Status:0,Answer:u.searchParams.get('type')==='A'?[{type:1,data:'93.184.215.14'}]:[]});
+ };
+ await assert.rejects(loadUsage(new URL(url),dns,parsed,async()=>null),matches('subscription_no_header'));
+ await assert.rejects(loadUsage(new URL(url),dns,parsed,async()=> 'upload=private-text'),matches('subscription_bad_header'));
+});
+
+test('manual failure immediately flags the correct row and emits the admin error toast',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {safeSubscriptionCode,subscriptionFailureText}=await import('../src/shared/subscription-feedback.js');
+ const source=await readFile(new URL('../src/frontend/views/admin/components/ServiceLinkSubscriptions.vue',import.meta.url),'utf8');
+ const script=source.split('<script setup>')[1].split('</script>')[0].replace(/^import .*\n/gm,'');
+ const sent=[], item={id:'fixture',stats:{used:10},refreshedAt:123,failed:false};
+ const results=[{status:200,data:{items:[item]}},{status:502,code:'socks5_auth',error:'secret raw response'},
+  {status:200,data:{items:[{...item,failed:false,failureCode:undefined,refreshedAt:234}]}}];
+ const run=new Function('ref','onMounted','adminApi','defineProps','defineEmits','safeSubscriptionCode','subscriptionFailureText',
+  script+'\nreturn {run,items};')(value=>({value}),()=>{},async()=>results.shift(),()=>({selectedApiIndex:0}),
+  ()=> (...args)=>sent.push(args),safeSubscriptionCode,subscriptionFailureText);
+ await run.run('list_link_subscriptions');
+ assert.equal(await run.run('refresh_link_subscription',{id:item.id}),false);
+ assert.equal(run.items.value[0].failed,true);
+ assert.equal(run.items.value[0].refreshedAt,123);
+ assert.deepEqual(run.items.value[0].stats,{used:10});
+ assert.deepEqual(sent,[['notify',{type:'error',message:'SOCKS5 认证失败，请核对代理用户名和密码。已保留上次成功结果。'}]]);
+ assert.equal(await run.run('refresh_link_subscription',{id:item.id}),true);
+ assert.equal(run.items.value[0].failed,false);
 });

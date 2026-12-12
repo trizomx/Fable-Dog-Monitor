@@ -1,3 +1,4 @@
+import { checkSubscriptionResponse, safeSubscriptionCode, SubscriptionFailure, subscriptionFailureText, SUBSCRIPTION_USER_AGENT } from '../../shared/subscription-feedback.js';
 import { readProxiedHeader } from './subscriptionTransport.js';
 import { openSubscription, sealSubscription } from './subscriptionSecrets.js';
 const KEY='plugin:service-links:policy';
@@ -78,24 +79,31 @@ export async function loadUsage(u,io=fetch,proxy=null,proxyRequest=readProxiedHe
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
  try{
   const signal=ctrl.signal;
-  const targetIp=await publicAddress(u.hostname,io,signal);
+  const resolve = async (hostname, code) => {
+   try { return await publicAddress(hostname,io,signal); }
+   catch { throw new SubscriptionFailure(signal.aborted ? 'subscription_timeout' : code); }
+  };
+  const targetIp=await resolve(u.hostname,'subscription_dns');
   let header;
   if(proxy){
-   const hostname=await publicAddress(proxy.hostname,io,signal);
+   const hostname=await resolve(proxy.hostname,'socks5_dns');
    header=await proxyRequest({url:u,targetIp,proxy:{
     protocol:'socks5',hostname,port:proxy.port,username:proxy.username||undefined,password:proxy.password||undefined
    },signal});
   }else{
-   const r=await io(u.href,{method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal});
+   const r=await io(u.href,{method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal,headers:{'User-Agent':SUBSCRIPTION_USER_AGENT}});
    if(r.body)void r.body.cancel().catch(()=>{});
-   if(!r.ok)throw unavailable();
+   checkSubscriptionResponse(r);
    header=r.headers.get('subscription-userinfo');
   }
+  if(!header)throw new SubscriptionFailure('subscription_no_header');
   const stats=parseUserinfo(header);
-  if(!stats)throw unavailable();
+  if(!stats)throw new SubscriptionFailure('subscription_bad_header');
   return stats;
- }catch{throw unavailable()}finally{clearTimeout(timer)}
+ }catch(err){throw signalSafeError(err,ctrl.signal)}finally{clearTimeout(timer)}
 }
+const signalSafeError = (error,signal) => error instanceof SubscriptionFailure ? error :
+ new SubscriptionFailure(signal.aborted ? 'subscription_timeout' : 'subscription_unavailable');
 const response=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const fail=(s,message)=>response(s,{error:message,message});
 const policy=async db=>{const row=await db.prepare('SELECT value FROM settings WHERE key=?').bind(KEY).first();return row?JSON.parse(row.value):null};
@@ -103,7 +111,8 @@ const intervalHours=value=>Number.isInteger(value)&&value>=1&&value<=720?value:0
 const view=p=>({
  items:Object.entries(p.urlSubscriptions||{}).filter(([id])=>subscriptionId(id)).map(([id,v])=>({
   id,name:v.name,autoHours:intervalHours(v.autoHours),hasProxy:typeof v.proxySecret==='string',
-  stats:v.stats||null,refreshedAt:v.refreshedAt||null,failed:v.failed===true
+  stats:v.stats||null,refreshedAt:v.refreshedAt||null,failed:v.failed===true,
+  ...(v.failed===true && v.failureCode ? {failureCode:safeSubscriptionCode(v.failureCode)} : {})
  }))
 });
 async function handle({env,data}, scheduledAt=null){
@@ -136,7 +145,8 @@ async function handle({env,data}, scheduledAt=null){
    if(hasProxy)proxySecret=socks?await sealSubscription(env,id,socks.url,'proxy'):null;
   }catch{return fail(503,'无法保存订阅配置');}
   const payload={name,secret,proxySecret,autoHours};
-  if(!hasUrl&&sub?.stats){payload.stats=sub.stats;payload.refreshedAt=sub.refreshedAt;payload.failed=sub.failed;}
+  if(!hasUrl&&sub?.stats){payload.stats=sub.stats;payload.refreshedAt=sub.refreshedAt;}
+  if(!hasUrl&&!hasProxy&&sub?.failed){payload.failed=true;if(sub.failureCode)payload.failureCode=safeSubscriptionCode(sub.failureCode);}
   const r=await db.prepare(`UPDATE settings SET value=json_set(value,?,json_set(json(?),'$.attempt',coalesce(json_extract(value,?),0))) WHERE key=? AND
       ((? AND (SELECT count(*) FROM json_each(value,'$.urlSubscriptions'))<16)
       OR (json_type(value,?)='object' AND json_extract(value,?) IS ? AND json_extract(value,?) IS ?
@@ -159,18 +169,23 @@ async function handle({env,data}, scheduledAt=null){
   if(!held.meta.changes)return fail(429,'请稍后再刷新');
   let stats;
   try{
-   const url=publicHttps(await openSubscription(env,id,sub.secret));
-   const proxy=sub.proxySecret?parseSocks5(await openSubscription(env,id,sub.proxySecret,'proxy')):null;
-   if(!url||(sub.proxySecret&&!proxy))throw unavailable();
+   let url,proxy;
+   try {
+    url=publicHttps(await openSubscription(env,id,sub.secret));
+    proxy=sub.proxySecret?parseSocks5(await openSubscription(env,id,sub.proxySecret,'proxy')):null;
+    if(!url||(sub.proxySecret&&!proxy))throw unavailable();
+   }catch{throw new SubscriptionFailure('subscription_config');}
    stats=await loadUsage(url,fetch,proxy);
-  }catch{
-   await db.prepare("UPDATE settings SET value=json_set(value,?,json('true')) WHERE key=? AND json_extract(value,?)=?")
-    .bind(at+'.failed',KEY,at+'.op',op).run();
-   return fail(502,'未取得用量，保留上次成功结果');
+  }catch(err){
+   const code=err instanceof SubscriptionFailure ? err.code : 'subscription_unavailable';
+   const changed=await db.prepare("UPDATE settings SET value=json_set(value,?,json('true'),?,?) WHERE key=? AND json_extract(value,?)=?")
+    .bind(at+'.failed',at+'.failureCode',code,KEY,at+'.op',op).run();
+   if(!changed.meta.changes)return fail(409,'插件或配置已更改，未写入旧结果');
+   return response(502,{code,error:subscriptionFailureText(code)});
   }
-  const saved=await db.prepare(`UPDATE settings SET value=json_set(value,?,json(?),?,?,?,json('false')) WHERE key=?
+  const saved=await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?),?,?,?,json('false')),?) WHERE key=?
    AND json_extract(value,'$.enabled')=1 AND json_extract(value,?)=?`)
-   .bind(at+'.stats',JSON.stringify(stats),at+'.refreshedAt',Date.now(),at+'.failed',KEY,at+'.op',op).run();
+   .bind(at+'.stats',JSON.stringify(stats),at+'.refreshedAt',Date.now(),at+'.failed',at+'.failureCode',KEY,at+'.op',op).run();
   if(!saved.meta.changes)return fail(409,'插件或配置已更改，未写入旧结果');
  }else return fail(404,'订阅不存在');
  const next=await policy(db);

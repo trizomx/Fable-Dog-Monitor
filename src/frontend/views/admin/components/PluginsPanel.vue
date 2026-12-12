@@ -279,7 +279,7 @@
           <p><strong>{{ nameOf(activePlugin) }}</strong></p>
           <p>{{ activePlugin.id === HISTORY_PACKAGE.id ? trans.pluginHistoryRemoveConfirm : trans.pluginRemoveConfirm }}</p>
         </div>
-        <ServiceLinkSubscriptions v-if="editingLinks" :selected-api-index="selectedApiIndex" :enabled="activePlugin.enabled" />
+        <ServiceLinkSubscriptions v-if="editingLinks" :selected-api-index="selectedApiIndex" :enabled="activePlugin.enabled" @notify="emit('notify', $event)" />
         <ServiceLinkTrafficPools v-if="editingLinks" :selected-api-index="selectedApiIndex" :nodes="linkNodes" :cards="activePlugin.cards" />
         <p v-if="detailError && !editingKomari"
           class="plugin-error" role="alert">{{ pluginErrorText(detailError) }}</p>

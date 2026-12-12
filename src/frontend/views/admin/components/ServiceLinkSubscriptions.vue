@@ -29,6 +29,7 @@
       <strong>{{item.name}}</strong>
       <p v-if="item.stats">已用 {{size(item.stats.used)}} / 总额 {{size(item.stats.total)}}<br />上传 {{size(item.stats.upload)}} / 下载 {{size(item.stats.download)}}<br />到期：{{time(item.stats.expiresAt ? item.stats.expiresAt*1000 : null)}}</p>
       <p>{{ item.hasProxy ? 'SOCKS5 刷新' : '直连刷新' }} · {{ item.autoHours ? '每 '+item.autoHours+' 小时' : '仅手动' }} · {{ item.failed ? '上次刷新失败。' : '' }}{{ item.refreshedAt ? '最近更新：'+time(item.refreshedAt) : '尚未取得用量' }}</p>
+      <p v-if="item.failed && item.failureCode" class="subscription-failure">{{ subscriptionFailureText(item.failureCode) }}</p>
       <div class="subscription-actions">
         <button type="button" class="btn" :disabled="busy||!enabled" @click="run('refresh_link_subscription',{id:item.id})">手动刷新</button>
         <button type="button" class="btn" :disabled="busy" @click="edit(item)">设置</button>
@@ -41,6 +42,8 @@
 <script setup>
 import {onMounted,ref} from 'vue'
 import {adminApi} from '../../../utils/api'
+import {safeSubscriptionCode,subscriptionFailureText} from '../../../../shared/subscription-feedback.js'
+const emit=defineEmits(['notify'])
 const props=defineProps({selectedApiIndex:Number,enabled:Boolean})
 const draft=ref(null),items=ref([])
 const busy=ref(false),loaded=ref(false),error=ref('')
@@ -49,16 +52,26 @@ const time=t=>t?new Date(t).toLocaleString('zh-CN'):'未提供'
 async function run(action,opts={}){
   if(busy.value)return false
   busy.value=true;error.value=''
+  const report=message=>{
+    error.value=message
+    if(action!=='list_link_subscriptions')emit('notify',{type:'error',message})
+    return false
+  }
   try{
     const r=await adminApi({action,...opts},props.selectedApiIndex)
     if(r.error||!Array.isArray(r.data?.items)){
-      error.value=r.status===502?'未取得用量，保留上次成功结果。':r.status===429?'请稍后再刷新。':
-        r.status===400?'请核对 HTTPS 订阅链接、SOCKS5 地址或刷新间隔。':r.status===409?'请确认链路插件已启用，且订阅数量未达上限。':'操作未完成。'
-      return false
+      if(r.status===502 && action==='refresh_link_subscription'){
+        const failureCode=safeSubscriptionCode(r.code)
+        const item=items.value.find(item=>item.id===opts.id)
+        if(item){item.failed=true;item.failureCode=failureCode}
+        return report(subscriptionFailureText(failureCode)+(item?.refreshedAt?'已保留上次成功结果。':''))
+      }
+      return report(r.status===429?'请稍后再刷新。':r.status===400?'请核对 HTTPS 订阅链接、SOCKS5 地址或刷新间隔。':
+        r.status===409?'插件或订阅配置已变化，请刷新页面重试。':'操作未完成。')
     }
     items.value=r.data.items
     return true
-  }catch{error.value='操作未完成。';return false}finally{busy.value=false;loaded.value=true}
+  }catch{return report('操作未完成。')}finally{busy.value=false;loaded.value=true}
 }
 function startNew(){
   draft.value={id:null,name:'',url:'',proxy:'',useProxy:false,hadProxy:false,auto:false,hours:24}
