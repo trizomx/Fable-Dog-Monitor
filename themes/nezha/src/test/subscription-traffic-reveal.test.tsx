@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import ServiceLinkCards from "@/features/servers/service-link-cards";
+import type { TrafficSample } from "@/lib/link-traffic-feed";
 import type { NezhaServer } from "@/types/nezha-api";
 
 const fixture = vi.hoisted(() => ({
@@ -18,18 +19,25 @@ vi.mock("@/lib/monitor-api",()=>({
 }));
 vi.mock("@/features/servers/cali-link-traffic-chart",async importOriginal=>{
 	const actual=await importOriginal<typeof import("@/features/servers/cali-link-traffic-chart")>();
-	return {...actual,CaliLinkTrafficChart:({points,restoreCurve}: {points:unknown[];restoreCurve?:boolean})=>
-		<div data-testid="subscription-chart" data-count={points.length} data-restore={String(restoreCurve)} />};
+	return {...actual,CaliLinkTrafficChart:({points,restoreCurve}: {points:TrafficSample[];restoreCurve?:boolean})=>
+		<div data-testid="subscription-chart" data-count={points.length} data-speeds={points.map(p=>p.speed).join(",")} data-restore={String(restoreCurve)} />};
 });
 
-afterEach(cleanup);
-function mount(cacheLive:boolean) {
+afterEach(() => {
+	cleanup();
+	focusManager.setFocused(undefined);
+	vi.restoreAllMocks();
+	fixture.history.mockReset();
+});
+function mount(cacheLive:boolean, cacheHistory = false) {
 	const now=Date.now();
 	const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-	fixture.history.mockResolvedValue([
+	const history = [
 		{timestamp:now-8000,net_in_speed:3,net_out_speed:5},
 		{timestamp:now-4000,net_in_speed:6,net_out_speed:5},
-	]);
+	];
+	fixture.history.mockResolvedValue(history);
+	if(cacheHistory) client.setQueryData(["link-traffic-history",fixture.origin,false,1,fixture.node],history);
 	if(cacheLive)client.setQueryData(["subscription-traffic",fixture.origin,false,1,fixture.id,false,fixture.node],[
 		{at:new Date(now-3000).toISOString(),speed:9},{at:new Date(now-2000).toISOString(),speed:7},
 	]);
@@ -47,4 +55,31 @@ test("fresh load replays the original collapse with prefetched traffic points",a
 test("returning to a buffered curve does not replay the collapse",async()=>{
 	mount(true);
 	expect((await screen.findByTestId("subscription-chart")).getAttribute("data-restore")).toBe("true");
+});
+
+test("returning to cached history without live samples also restores the curve", async()=>{
+	mount(false, true);
+	expect((await screen.findByTestId("subscription-chart")).getAttribute("data-restore")).toBe("true");
+});
+test.each([
+	[240_000, "10,15,18"],
+	[720_000, "15,18"],
+])("refreshes recent history after %i ms away without remounting the chart", async(delay, expected)=>{
+	const now=Date.now();
+	const clock=vi.spyOn(Date,"now").mockReturnValue(now);
+	mount(false);
+	await waitFor(()=>expect(screen.getByTestId("subscription-chart").getAttribute("data-speeds")).toBe("8,11,10"));
+	const chart=screen.getByTestId("subscription-chart");
+	const resumed=now+delay;
+	clock.mockReturnValue(resumed);
+	fixture.history.mockResolvedValue([
+		{timestamp:now-1000,net_in_speed:90,net_out_speed:1},
+		{timestamp:resumed-8000,net_in_speed:10,net_out_speed:5},
+		{timestamp:resumed-4000,net_in_speed:12,net_out_speed:6},
+	]);
+	act(()=>focusManager.setFocused(false));
+	act(()=>focusManager.setFocused(true));
+	await waitFor(()=>expect(screen.getByTestId("subscription-chart").getAttribute("data-speeds")).toBe(expected));
+	expect(screen.getByTestId("subscription-chart")).toBe(chart);
+	expect(fixture.history).toHaveBeenCalledTimes(2);
 });

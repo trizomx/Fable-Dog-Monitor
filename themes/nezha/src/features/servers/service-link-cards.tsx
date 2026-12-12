@@ -350,23 +350,26 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	const [samples, setSamples] = useState<TrafficSample[]>(
 		() => mergeTrafficSamples([], queryClient.getQueryData<TrafficSample[]>(key) ?? []),
 	);
-	// Prefetched points on a fresh mount still use the original reveal.
-	const restoreCurve = useRef(samples.length >= 2);
 	const histories = useQueries({queries:link.serviceNodeIds.map(id=>({
 		queryKey:["link-traffic-history",monitorOrigin,authorization,historySession,id] as const,
 		queryFn:({signal}:{signal:AbortSignal})=>fetchLinkTrafficHistory(id,signal),
 		enabled:nodes.has(id),
 		staleTime:90_000,
 		retry:false,
-		refetchOnWindowFocus:false,
-		refetchOnReconnect:false,
+		// Returning after a suspended tab may have missed several live reports.
+		refetchOnWindowFocus:true,
+		refetchOnReconnect:true,
 	}))});
 	const awaitingHistory = histories.some(query=>query.isLoading);
 	const historyRows = histories.map((query,index)=>nodes.has(link.serviceNodeIds[index]) &&
 		!(query.error instanceof ApiError && [401,403,404].includes(query.error.status)) ? query.data : undefined);
 	const history = subscriptionTrafficHistory(historyRows, link.allowPartialOnline);
-	const firstLive = samples[0] ? Date.parse(samples[0].at) : Infinity;
-	const chartSamples = mergeTrafficSamples(history.filter(p=>Date.parse(p.at)<firstLive),samples);
+	// Refetched history can fill gaps after the first cached live sample.
+	// The live reading still wins if both sources have the same timestamp.
+	const chartSamples = mergeTrafficSamples(history,samples);
+	// A real page refresh still uses the original collapse once; returning
+	// in-app can reuse either cached history or cached live points.
+	const restoreCurve = useRef(chartSamples.length >= 2);
 	const rates = aggregateSubscriptionRates(link, nodes);
 	const speed = rates ? rates.up + rates.down : null;
 	const at = rates?.at;
