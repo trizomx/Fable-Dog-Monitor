@@ -84,6 +84,7 @@ async function open(updates: MonitorUpdate[], partial = false, historyStatus = 2
 	};
 	return {
 		chart, engine, restore,
+		connect: () => act(() => socket.onopen?.()),
 		speeds: () => engine.data.map(row => row.value),
 		metrics: () => [...container.querySelectorAll(".link-metric strong")].map(item => item.textContent),
 		batch: async (serverId: string, ...samples: MonitorSample[]) => {
@@ -137,7 +138,7 @@ test.each([true, false])("asynchronous reports expire individually without rewri
 		{ serverId: b, samples: [sample(t - 5000, 1), sample(t - 3000, 2), sample(t - 1000, 3)] },
 	], partial);
 	expect(page.speeds()).toEqual(partial ? [1, 11, 12, 22, 23, 33] : [11, 12, 22, 23, 33]);
-	await tick(2_000);
+	await tick(7_000);
 	expect(page.metrics()).toEqual(partial ? ["0.00", "30.00"] : ["—", "—"]);
 	expect(page.speeds().slice(-1)).toEqual([33]);
 	await page.batch(a, sample(Date.now(), 50));
@@ -158,7 +159,8 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 		expect(page.engine.reveal).toBe(1);
 		expect(page.restore).not.toHaveBeenCalled();
 		await page.suspend(delay);
-		expect(page.chart.closest("[hidden]")).not.toBeNull();
+		if (delay > 600_000) expect(page.chart.closest("[hidden]")).not.toBeNull();
+		else expect(page.chart.closest("[hidden]")).toBeNull();
 		await page.batch(a, sample(Date.now(), 6));
 		if (delay > 600_000) {
 			expect(page.speeds()).toEqual([6]);
@@ -174,3 +176,25 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 		expect(page.engine.reveal).toBe(1);
 	},
 );
+
+test("a 5 s reporting cadence plus browser batching never flashes an empty speed", async () => {
+	const page = await open(boot);
+	page.connect();
+	expect(page.metrics()).toEqual(["0.00", "4.00"]);
+	await tick(4_900); // Next agent report; prior 2 s measurements are not the delivery deadline.
+	expect(page.metrics()).toEqual(["0.00", "4.00"]);
+	let at = Date.now();
+	await page.batch(a, sample(at, 6));
+	expect(page.metrics()).toEqual(["0.00", "6.00"]);
+	for (const speed of [8, 10]) {
+		await tick(5_000 - (Date.now() - at));
+		expect(page.metrics()[1]).not.toBe("—");
+		at = Date.now();
+		await page.batch(a, sample(at, speed));
+		expect(page.metrics()[1]).toBe(speed.toFixed(2));
+	}
+	await tick(8_001);
+	expect(page.metrics()).toEqual(["—", "—"]);
+	expect(page.chart.closest("[hidden]")).not.toBeNull();
+	expect(page.speeds()).toEqual([2, 4, 6, 8, 10]);
+});

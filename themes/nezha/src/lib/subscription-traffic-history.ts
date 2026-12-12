@@ -5,6 +5,10 @@ import type { NezhaServer, TrafficReport } from "@/types/nezha-api";
 type TimedReport = TrafficReport & { until: number; live: boolean };
 const maxIntervalMs = 180_000; // Agent supports reports every 30 / 60 / 120 / 180 s.
 const maxAge = maxIntervalMs * 1.25;
+// A connected Agent can send every 5 s, and the dashboard publishes batches
+// after 1 s. Reserve 2 s for delivery jitter in the readout only; do not
+// widen the as-of join or synthesize chart points.
+const minReadoutAgeMs = 5_000 + 1_000 + 2_000;
 const freshness = (cadence: number) => Math.max(3_000, Math.min(maxAge, Math.ceil(cadence * 1.25)));
 
 function byTime(reports: readonly TrafficReport[], now?: number): TrafficReport[] {
@@ -89,7 +93,9 @@ export function subscriptionTraffic(
 			if (report?.at !== at) continue;
 			++indices[i];
 			latest[i] = report;
-			if (report.live && nodes[i]?.online === true) latestLive[i] = report;
+			if (report.live && nodes[i]?.online === true) {
+				latestLive[i] = { ...report, until: Math.max(report.until, report.at + minReadoutAgeMs) };
+			}
 			if (report.rates) {
 				actual = true;
 				raw ||= report.live;
