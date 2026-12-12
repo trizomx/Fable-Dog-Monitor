@@ -7,6 +7,7 @@ const HOUR=3600000, STEP=600000, GAP=2*STEP, OFFSET=8*HOUR, RETENTION=30*24*HOUR
 const response=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const fail=(s,message)=>response(s,{message,error:message});
 const unavailable=reason=>({available:false,reason});
+const scheduleUnavailable=issue=>({...unavailable('schedule'),scheduleIssue:issue});
 const bytes=x=>Number.isSafeInteger(x)&&x>=0;
 const numeric=x=>x==null||x===''?NaN:Number(x);
 const traffic=(r,t,mode)=>mode==='ul'?t:mode==='dl'?r:mode==='max'?Math.max(r,t):r+t;
@@ -102,15 +103,15 @@ export async function calculateTrafficPool(db,pool,rows,now){
   const limit=Math.round(numeric(n.traffic_limit)*1024**3),mode=n.traffic_calc_type;
   if(!bytes(limit)||limit<=0||!modes.has(mode))return unavailable('quota');
   const configured=rule(n);
-  if(!configured)return unavailable('schedule');
+  if(!configured)return scheduleUnavailable('notConfigured');
   const {startId,endId}=getHistoryIdRange(n.history_partition_id,now-GAP,now+1000);
   const latest=await db.prepare(`SELECT timestamp,net_rx_monthly,net_tx_monthly,agent_version,
    traffic_reset_key,traffic_period_started_at_ms,traffic_next_reset_at_ms FROM metrics_history
    WHERE id BETWEEN ? AND ? AND server_id=? ORDER BY id DESC LIMIT 1`).bind(startId,endId,id).first();
   if(!latest||latest.timestamp>now||latest.timestamp<now-STEP)return unavailable('freshness');
   const r=configured.support(latest.agent_version)?normalizeTrafficResetObservation(latest):null;
-  if(!r||r.key!==configured.key||r.start<=0||r.start>latest.timestamp||r.next<=now||
-   (bounds&&(r.start!==bounds.start||r.next!==bounds.next)))return unavailable('schedule');
+  if(!r||r.key!==configured.key||r.start<=0||r.start>latest.timestamp||r.next<=now)return scheduleUnavailable('notConfirmed');
+  if(bounds&&(r.start!==bounds.start||r.next!==bounds.next))return scheduleUnavailable('mismatch');
   bounds=r;
   const rx=numeric(latest.net_rx_monthly),tx=numeric(latest.net_tx_monthly);
   if(!bytes(rx)||!bytes(tx))return unavailable('history');
@@ -155,16 +156,19 @@ async function handle({env,data}){
   const item=p.pools.find(x=>x.id===data.id);
   if(!item)return fail(404,'流量池不存在');
   const now=Date.now(),op=crypto.randomUUID();
-  const hold=await db.prepare(`UPDATE settings SET value=json_set(value,'$.trafficPools.attempt',?,'$.trafficPools.op',?)
-   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=? AND coalesce(json_extract(value,'$.trafficPools.attempt'),0)<=?`)
-   .bind(now,op,KEY,p.state.revision,now-60000).run();
-  if(!hold.meta.changes)return fail(429,'请在 60 秒后重新刷新流量池。');
+  const opPath='$.trafficPools.ops.'+JSON.stringify(item.id);
+  // Supersede only an older refresh of this pool; no time-based cooldown.
+  const hold=await db.prepare(`UPDATE settings SET value=json_set(value,?,?)
+   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=?`)
+   .bind(opPath,op,KEY,p.state.revision).run();
+  if(!hold.meta.changes)return fail(409,'流量池设置已变化，请重新打开后刷新。');
   const rows=await inventory(db,item.members);
   let result;
   try{result=await calculateTrafficPool(db,item,rows,now)}catch{result=unavailable('history')}
   const sig=item.members.map(id=>rows.has(id)?signature(rows.get(id)):null),at='$.trafficPools.results.'+JSON.stringify(item.id);
-  await db.prepare("UPDATE settings SET value=json_set(value,?,json(?)) WHERE key=? AND json_extract(value,'$.trafficPools.op')=?")
-   .bind(at,JSON.stringify({result,signature:sig}),KEY,op).run();
+  await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?)),?)
+   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=? AND json_extract(value,?)=?`)
+   .bind(at,JSON.stringify({result,signature:sig}),opPath,KEY,p.state.revision,opPath,op).run();
  }else return fail(404,'不支持的操作');
  const current=await load(db);
  return current?response(200,adminView(current)):fail(404,'插件已卸载');
@@ -184,7 +188,7 @@ export async function publicTrafficPools(db,cards,now=Date.now()){
      (r?.available&&(!(r.nextResetAt>now)||!(r.capturedAt>=now-24*HOUR)))){
    out.set(card.nodeId,unavailable('refresh'));continue;
   }
-  if(!r?.available){out.set(card.nodeId,r||unavailable('refresh'));continue}
+  if(!r?.available){out.set(card.nodeId,unavailable(r?.reason||'refresh'));continue}
   const {quota,billingUsed,monthlyUsed,remaining,nextResetAt,approximate}=r;
   out.set(card.nodeId,{available:true,remaining,nextResetAt,approximate,
    billingRatio:Math.max(0,quota-billingUsed)/quota,monthlyRatio:Math.max(0,quota-monthlyUsed)/quota,

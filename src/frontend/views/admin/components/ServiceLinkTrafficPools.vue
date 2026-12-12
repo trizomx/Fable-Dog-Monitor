@@ -23,7 +23,7 @@
    </div>
    <p v-if="results[pool.id]?.available">订购周期已用 {{gib(results[pool.id].billingUsed)}}，自然月已用 {{gib(results[pool.id].monthlyUsed)}}，剩余 {{gib(results[pool.id].remaining)}} / {{gib(results[pool.id].quota)}}<br/>
      <span v-if="results[pool.id].approximate">自然月基于留存样本估算。</span></p>
-   <p v-else>{{reasons[results[pool.id]?.reason]||'尚未计算，请保存后刷新。'}}</p>
+   <p v-else>{{resultMessage(pool)}}</p>
    <footer><button class="btn" type="button" :disabled="busy||dirty" @click="run('refresh_link_traffic_pool',{id:pool.id})">刷新用量</button>
     <button class="btn" type="button" :disabled="busy" @click="pools=pools.filter(x=>x.id!==pool.id)">移除流量池</button></footer>
   </article>
@@ -43,7 +43,16 @@ const dirty=computed(()=>JSON.stringify(pools.value)!==baseline.value)
 const valid=computed(()=>pools.value.every(x=>x.name.trim()&&x.members.length>=1&&x.members.length<=8)&&pools.value.flatMap(x=>x.members).length<=24)
 const elsewhere=(pool,id,type)=>pools.value.some(x=>x.id!==pool.id&&x[type].includes(id))
 const gib=n=>(n/1024**3).toLocaleString('zh-CN',{maximumFractionDigits:2})+' GiB'
-const reasons={history:'历史不足或断档，不能用订购周期用量代替自然月。',schedule:'节点须确认同一个精确计费周期。',quota:'请为各节点设置流量额度和计费方向。',members:'部分成员已不可用或转为私有。',freshness:'部分成员没有近期上报。'}
+const reasons={history:'历史不足或断档，不能用订购周期用量代替自然月。',quota:'请为各节点设置流量额度和计费方向。',members:'部分成员已不可用或转为私有。',freshness:'部分成员没有近期上报。'}
+function resultMessage(pool){
+ const result=results.value[pool.id]
+ if(result?.reason==='schedule'){
+  if(result.scheduleIssue==='notConfigured')return pool.members.length===1?'请先在服务器设置中配置该节点的精确流量重置周期。':'请先为各成员配置精确流量重置周期。'
+  if(result.scheduleIssue==='mismatch')return '各成员当前的流量计费周期不一致。'
+  return pool.members.length===1?'该节点尚未上报当前计费周期。请核对流量重置设置，等 Agent 上报后再刷新。':'部分成员尚未确认当前计费周期。请核对设置，等 Agent 上报后再刷新。'
+ }
+ return reasons[result?.reason]||'尚未计算，请保存后刷新。'
+}
 async function setVisibility(event){
  const el=event.target
  const changed=await run('set_link_traffic_pool_visibility',{showPoolDetails:el.checked})
@@ -54,7 +63,7 @@ async function run(action,body={}){
  busy.value=true;error.value=''
  try{
   const r=await adminApi({action,...body},props.selectedApiIndex)
-  if(r.error||!Array.isArray(r.data?.pools)){error.value=r.status===429?'请在 60 秒后再刷新。':'操作未完成，请检查成员节点和链路卡片。';return false}
+  if(r.error||!Array.isArray(r.data?.pools)){error.value=r.status===409?'流量池设置已变化，请重新打开后刷新。':'操作未完成，请检查成员节点和链路卡片。';return false}
   showPoolDetails.value=r.data.showPoolDetails===true
   if(action!=='set_link_traffic_pool_visibility'){
    pools.value=r.data.pools;baseline.value=JSON.stringify(pools.value);results.value=r.data.results

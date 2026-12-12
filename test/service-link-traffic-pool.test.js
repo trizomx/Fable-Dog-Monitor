@@ -82,8 +82,25 @@ test('real plugin API: independent billing 350, natural month 108, quota 750 GiB
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'refresh'});
  assert.equal((await admin('refresh_link_traffic_pool',{id:single.id})).status,200);
  assert.deepEqual((await contents())[0].pool,{available:true,remaining:150*G,nextResetAt:next,approximate:true,billingRatio:0.6,monthlyRatio:0.88});
+ assert.equal((await admin('refresh_link_traffic_pool',{id:single.id})).status,200);
+ assert.equal((await admin('refresh_link_traffic_pool',{id:single.id},false)).status,401);
+ await DB.prepare("UPDATE servers SET traffic_reset_time=NULL,traffic_reset_timezone=NULL WHERE id=?").bind(ids[0]).run();
+ let refreshedSingle=await (await admin('refresh_link_traffic_pool',{id:single.id})).json();
+ assert.deepEqual(refreshedSingle.results[single.id],{available:false,reason:'schedule',scheduleIssue:'notConfigured'});
+ assert.deepEqual((await contents())[0].pool,{available:false,reason:'schedule'});
+ await DB.prepare("UPDATE servers SET traffic_reset_time='01:00:00',traffic_reset_timezone='UTC' WHERE id=?").bind(ids[0]).run();
+ refreshedSingle=await (await admin('refresh_link_traffic_pool',{id:single.id})).json();
+ assert.deepEqual(refreshedSingle.results[single.id],{available:false,reason:'schedule',scheduleIssue:'notConfirmed'});
+ await DB.prepare("UPDATE servers SET traffic_reset_time='00:00:00' WHERE id=?").bind(ids[0]).run();
  const other={...single,id:'00000000-0000-4000-8000-000000000004',cards:[]};
  assert.equal((await admin('set_link_traffic_pools',{pools:[single,other]})).status,400);
+ const separate={...other,members:[ids[1]]};
+ assert.equal((await admin('set_link_traffic_pools',{pools:[single,separate]})).status,200);
+ const parallel=await Promise.all([single,separate].map(item=>admin('refresh_link_traffic_pool',{id:item.id})));
+ assert.deepEqual(parallel.map(r=>r.status),[200,200]);
+ const refreshedPools=await (await admin('list_link_traffic_pools')).json();
+ assert.ok(refreshedPools.results[single.id]?.available);
+ assert.ok(refreshedPools.results[separate.id]?.available);
  assert.equal((await admin('set_link_traffic_pools',{pools:[{...single,members:[]}]})).status,400);
  // The same pool can be expanded later. The old one-member balance must not
  // be reused after adding another member; the two-member case below refreshes it.
@@ -105,12 +122,11 @@ test('real plugin API: independent billing 350, natural month 108, quota 750 GiB
  assert.deepEqual((await contents())[0].pool,hiddenPool);
  assert.ok(!('pool' in cards[1]));assert.ok(!JSON.stringify(s).includes(ids[1]));assert.ok(!('pool' in (await contents(path))[0]));
  assert.ok((await contents('/compat/komari/api/nodes')).every(x=>!('pool'in x)));
- assert.equal((await admin('refresh_link_traffic_pool',{id:pool.id})).status,429);
+ assert.equal((await admin('refresh_link_traffic_pool',{id:pool.id})).status,200);
  await DB.prepare("UPDATE servers SET is_hidden='1' WHERE id=?").bind(ids[1]).run();
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'members'});
  await DB.prepare("UPDATE servers SET is_hidden='0' WHERE id=?").bind(ids[1]).run();
  await DB.prepare("DELETE FROM metrics_history WHERE server_id=? AND timestamp<?").bind(ids[1],month).run();
- await DB.prepare("UPDATE settings SET value=json_set(value,'$.trafficPools.attempt',0) WHERE key='plugin:service-links:policy'").run();
  await admin('refresh_link_traffic_pool',{id:pool.id});
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'history'});
  await DB.prepare("UPDATE settings SET value=json_set(value,'$.show_tf','false') WHERE key='site_options'").run();clearSiteSettingsCache();
