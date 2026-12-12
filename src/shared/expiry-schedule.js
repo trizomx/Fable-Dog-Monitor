@@ -93,3 +93,10 @@ export function formatServerExpiry(server) {
   const wall = expiryWallTime(server?.expire_at_ms,server?.expire_timezone);
   return wall ? `${wall.replace('T',' ')} (${server.expire_timezone})` : String(server?.expire_date || '');
 }
+
+// Notification display only: preserve the provider's wall clock without its suffix.
+export function formatNoticeExpiry(date, milliseconds, timeZone) {
+  const wall = expiryWallTime(milliseconds, timeZone);
+  if (wall) return wall.replace('T', ' ');
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date} 00:00:00` : '';
+}

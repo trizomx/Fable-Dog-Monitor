@@ -3,7 +3,7 @@ import { Bell, Link, Unlink, CalendarClock, CalendarDays, CalendarCheck, Undo2, 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
-import { formatExpiryInstant } from "@/lib/expiry";
+import { formatNoticeExpiry } from "@/lib/expiry";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
 import { cloudflareUsageSeverity, formatNoticeBilling, isCloudflareNoticeMetric, isRenewalNoticeKind, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
 import { safeLocalStorage } from "@/lib/storage";
@@ -210,7 +210,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, guestDetails =
 		const key = recovered ? `publicNotice.recovery_${item.kind}` : item.kind === "billing" ? "publicNotice.billingDue" : `publicNotice.${item.kind}`;
 		const billing = item.expires_on && item.kind !== "expiry_online" ? formatNoticeBilling({...item, expires_on:item.expires_on}, locale) : null;
 		const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
-		const expiryLabel = formatExpiryInstant(item.expire_at_ms, item.expire_timezone, locale) || item.expires_on;
+		const expiryLabel = formatNoticeExpiry(item.expires_on, item.expire_at_ms, item.expire_timezone);
 		let summary: string;
 		if (item.kind === "cloudflare" && item.usage_percent !== undefined) {
 			// Avoid rounding 69.99% or 89.99% into a different color band.

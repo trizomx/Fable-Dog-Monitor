@@ -39,7 +39,7 @@
             <p class="notice-detail">
               <span :class="{ 'notice-critical-text': item.kind === 'cloudflare' && Number.isFinite(item.usage_percent) && item.usage_percent >= 90 }"><i class="notice-dot" :class="eventDot(item)" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
               <time :datetime="new Date(item.started_at).toISOString()">{{ item.kind === 'cloudflare' ? formatCloudflareQueryTime(item.started_at) : new Date(item.started_at).toLocaleString() }}</time>
-              <time v-if="item.expires_on" :datetime="item.expire_at_ms != null ? new Date(item.expire_at_ms).toISOString() : item.expires_on">{{ formatServerExpiry({ ...item, expire_date:item.expires_on }) }}</time>
+              <time v-if="item.expires_on" :datetime="item.expire_at_ms != null ? new Date(item.expire_at_ms).toISOString() : item.expires_on">{{ formatNoticeExpiry(item.expires_on, item.expire_at_ms, item.expire_timezone) }}</time>
               <span v-if="item.pinned" class="nz-notify-badge">{{ trans.publicNoticePinned || 'Pinned' }}</span>
               <span class="nz-notify-badge">{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
               <span class="nz-notify-badge">{{ item.hidden ? trans.publicNoticeHidden : trans.publicNoticeShown }}</span>
@@ -66,7 +66,7 @@
 
 <script setup>
 import { CLOUDFLARE_USAGE_LABELS, formatCloudflareQueryTime } from '../../../../shared/cloudflare-usage.js'
-import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
+import { formatNoticeExpiry } from '../../../../shared/expiry-schedule.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import { adminApi } from '../../../utils/api.js'

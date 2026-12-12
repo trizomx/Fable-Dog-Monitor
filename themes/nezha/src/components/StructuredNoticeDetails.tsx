@@ -1,7 +1,7 @@
 import { cloudflareUsageResetAt, formatCloudflareQueryTime } from "@/lib/cloudflare-usage";
 import { useTranslation } from "react-i18next";
 import type { ComponentType, ReactNode } from "react";
-import { formatExpiryInstant } from "@/lib/expiry";
+import { formatNoticeExpiry } from "@/lib/expiry";
 import { formatNoticeBilling, formatNoticeWallTime, isCloudflareNoticeMetric, isRenewalNoticeKind, type NoticeEvent } from "@/lib/public-notices";
 
 const resourceMetrics: Record<string,[string,string]> = {
@@ -32,8 +32,7 @@ export function StructuredNoticeDetails({
 	const cfReset = isCloudflare ? cloudflareUsageResetAt(at.toISOString().slice(0,10)) : null;
 	const needsManualAction = item.kind === "expiry_online";
 	const isDated = item.kind === "expiry" || item.kind === "billing" || needsManualAction;
-	const preciseExpiry = formatExpiryInstant(item.expire_at_ms,item.expire_timezone,locale);
-	const expiry = preciseExpiry || item.expires_on;
+	const expiry = formatNoticeExpiry(item.expires_on, item.expire_at_ms, item.expire_timezone);
 	const billing = isDated && !needsManualAction && item.expires_on ? formatNoticeBilling({...item,expires_on:item.expires_on},locale) : null;
 	const amount = billing?.amount === undefined ? null : [billing.amount,billing.period].filter(Boolean).join(" / ");
 	const offline = item.kind === "offline" && Number.isSafeInteger(item.offline_at) && item.offline_at! > 0 && item.offline_at! <= at.getTime()
@@ -70,10 +69,10 @@ export function StructuredNoticeDetails({
 		<dl className="mt-3 space-y-2.5 border-t border-border/70 pt-3 text-xs">
 			{isRenewal ? <>
 				<Field name={t("publicNotice.renewalPreviousExpiry")}>
-					{formatExpiryInstant(item.renewal_from_ms,item.renewal_from_timezone,locale) || item.renewal_from_date || "—"}
+					{formatNoticeExpiry(item.renewal_from_date, item.renewal_from_ms, item.renewal_from_timezone) || "—"}
 				</Field>
 				<Field name={t("publicNotice.renewalNewExpiry")}>
-					{formatExpiryInstant(item.renewal_to_ms,item.renewal_to_timezone,locale) || item.renewal_to_date || "—"}
+					{formatNoticeExpiry(item.renewal_to_date, item.renewal_to_ms, item.renewal_to_timezone) || "—"}
 				</Field>
 				{item.kind === "renewal_auto" && <Field name={t("publicNotice.renewalSource")}>{t("publicNotice.renewalAutoHint")}</Field>}
 			</> : isCloudflare && recovered ? (
@@ -97,7 +96,7 @@ export function StructuredNoticeDetails({
 				{item.kind === "billing" && <Field name={t("publicNotice.detailGeneratedDate")} hint={t("publicNotice.detailGeneratedHint")}>
 					<time dateTime={noticeTime.date}>{noticeTime.date}</time>
 				</Field>}
-				<Field name={t(preciseExpiry ? "publicNotice.detailExpiryTime" : "publicNotice.detailExpiryDate")}>
+				<Field name={t("publicNotice.detailExpiryTime")}>
 					{expiry || "—"}
 				</Field>
 				{amount !== null && <Field name={t("publicNotice.detailRenewalAmount")}>{amount}</Field>}
