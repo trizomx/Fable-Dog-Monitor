@@ -149,11 +149,16 @@ test('real plugin API: independent billing 350, cutoff-based natural month, quot
  await DB.prepare("DELETE FROM metrics_history WHERE server_id=? AND timestamp<?").bind(ids[1],month).run();
  await admin('refresh_link_traffic_pool',{id:pool.id});
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'history',billingWindow:window(750*G,350*G,next)});
- const patch=(usedBytes,authorized=true)=>admin('set_link_traffic_pool_monthly_usage',{id:pool.id,usedBytes},authorized);
+ const fix=(usageByNode,authorized=true)=>admin('set_link_traffic_pool_monthly_usage',{id:pool.id,usageByNode},authorized);
+ const directions=[{id:ids[0],rx:80*G,tx:0},{id:ids[1],rx:0,tx:0}];
+ const patch=(amount,authorized=true)=>fix(amount===null?null:[{...directions[0],rx:amount},directions[1]],authorized);
  assert.equal((await patch(80*G,false)).status,401);
  assert.equal((await patch(-1)).status,400);
+ assert.equal((await fix([directions[0]])).status,400);
+ assert.equal((await fix([directions[0],directions[0]])).status,400);
+ assert.equal((await admin('set_link_traffic_pool_monthly_usage',{id:pool.id,usedBytes:80*G})).status,400);
  const corrected=(await (await patch(80*G)).json());
- assert.equal(corrected.monthlyCorrections[pool.id],80*G);
+ assert.deepEqual(corrected.monthlyCorrections[pool.id],{directional:true});
  assert.equal(corrected.results[pool.id].monthlyUsed,80*G);
  assert.equal(corrected.results[pool.id].billingUsed,350*G);
  const later=month+26*MIN;
@@ -164,6 +169,8 @@ test('real plugin API: independent billing 350, cutoff-based natural month, quot
  const correctedLater=(await (await admin('refresh_link_traffic_pool',{id:pool.id})).json()).results[pool.id];
  assert.equal(correctedLater.monthlyUsed,83*G);
  assert.equal(correctedLater.billingUsed,353*G);
+ assert.deepEqual(correctedLater.monthlyByNode,[{id:ids[0],rx:83*G,tx:0},directions[1]]);
+ assert.ok(!JSON.stringify((await contents())[0].pool).includes('monthlyByNode'));
  Date.now=()=>monthEnd+1000;
  token=await generateToken(env,cfg);
  assert.deepEqual((await (await admin('list_link_traffic_pools')).json()).monthlyCorrections,{});
@@ -172,6 +179,30 @@ test('real plugin API: independent billing 350, cutoff-based natural month, quot
  token=await generateToken(env,cfg);
  assert.equal((await patch(null)).status,200);
  assert.deepEqual((await (await admin('list_link_traffic_pools')).json()).monthlyCorrections,{});
+ await DB.prepare("UPDATE servers SET traffic_calc_type='max' WHERE id=?").bind(ids[0]).run();
+ assert.equal((await admin('set_link_traffic_pools',{pools:[single]})).status,200);
+ const maxCorrection=(await (await fix([{id:ids[0],rx:100*G,tx:80*G}])).json()).results[pool.id];
+ assert.equal(maxCorrection.monthlyUsed,100*G);
+ const moreTx=later+MIN;
+ await DB.prepare(`INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx,net_rx_monthly,net_tx_monthly,
+   agent_version,traffic_reset_key,traffic_period_started_at_ms,traffic_next_reset_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+   .bind(buildHistoryId(1,moreTx),ids[0],moreTx,133*G,328*G,103*G,40*G,'1.1.5p','15|00:00:00|UTC',bill,next).run();
+ Date.now=()=>moreTx+1000;
+ const afterTx=(await (await admin('refresh_link_traffic_pool',{id:pool.id})).json()).results[pool.id];
+ assert.equal(afterTx.monthlyUsed,100*G); // Upload caught up to 90, max is still 100.
+ assert.deepEqual(afterTx.monthlyByNode,[{id:ids[0],rx:100*G,tx:90*G}]);
+ const key='$.trafficPools.monthlyCorrections.'+JSON.stringify(pool.id);
+ const legacyPolicyRow=await DB.prepare("SELECT value FROM settings WHERE key='plugin:service-links:policy'").first();
+ const legacy=JSON.parse(legacyPolicyRow.value).trafficPools.monthlyCorrections[pool.id];
+ delete legacy.version;
+ legacy.used=100*G;
+ await DB.prepare("UPDATE settings SET value=json_set(value,?,json(?)) WHERE key='plugin:service-links:policy'")
+   .bind(key,JSON.stringify(legacy)).run();
+ const masked=(await contents())[0].pool;
+ assert.equal(masked.available,false);
+ assert.equal(masked.billingWindow.used,103*G);
+ assert.equal(masked.monthlyWindow,undefined);
+ assert.equal((await (await admin('refresh_link_traffic_pool',{id:pool.id})).json()).results[pool.id].correctionIssue,'directionRequired');
  await DB.prepare("UPDATE settings SET value=json_set(value,'$.show_tf','false') WHERE key='site_options'").run();clearSiteSettingsCache();
  assert.ok(!('pool' in (await contents())[0]));
 });

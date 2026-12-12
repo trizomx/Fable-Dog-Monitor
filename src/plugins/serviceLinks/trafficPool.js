@@ -126,11 +126,14 @@ async function getLiveQuotaSample(db,n,now){
 }
 const monthlySignature=n=>[n.id,n.history_partition_id,n.timestamp,n.net_interface,n.traffic_calc_type];
 function activeCorrection(c,pool,rows,month){
- if(c?.monthStart!==month.start||!bytes(c.used)||!Array.isArray(c.anchors)||c.anchors.length!==pool.members.length)return null;
+ if(c?.monthStart!==month.start||!Array.isArray(c.anchors)||c.anchors.length!==pool.members.length)return null;
+ const directional=c.version===2;
+ if(!directional&&!bytes(c.used))return null;
  if(c.anchors.some((a,i)=>{
   const n=rows.get(pool.members[i]);
   return !n||JSON.stringify(a.signature)!==JSON.stringify(monthlySignature(n))||
-   ![a.timestamp,a.net_rx,a.net_tx].every(bytes)||a.timestamp<month.start||a.timestamp>=month.next;
+   ![a.timestamp,a.net_rx,a.net_tx].every(bytes)||a.timestamp<month.start||a.timestamp>=month.next||
+   (directional&&![a.usedRx,a.usedTx].every(bytes));
  }))return null;
  return c;
 }
@@ -152,8 +155,11 @@ async function naturalUsage(db,n,latest,month,archive,anchor=null){
 export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=null){
  const month=calendarMonth(now),single=pool.members.length===1;
  const correction=activeCorrection(storedCorrection,pool,rows,month);
- let quota=0,bill=0,natural=correction?.used??0,bounds=null,approximate=false,capture=now;
- let billingOK=true,monthlyOK=true,billingResetAt=null,scheduleIssue=null;
+ const legacy=!!correction&&correction.version!==2;
+ const needsDirections=legacy&&pool.members.some(id=>rows.get(id)?.traffic_calc_type==='max');
+ const monthlyByNode=[];
+ let quota=0,bill=0,natural=legacy?correction.used:0,bounds=null,approximate=false,capture=now;
+ let billingOK=true,monthlyOK=!needsDirections,billingResetAt=null,scheduleIssue=null;
  const archive=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metrics_history_old'").first();
  for(const [i,id] of pool.members.entries()){
   const n=rows.get(id);
@@ -177,23 +183,34 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
   const used=bytes(rx)&&bytes(tx)?traffic(rx,tx,mode):null;
   if(bytes(used))bill+=used;
   else billingOK=false;
-  if(!correction&&periodOK&&r.start===month.start&&bytes(used))natural+=used;
-  else{
-   const usage=await naturalUsage(db,n,latest,month,archive,correction?.anchors[i]);
+  if(monthlyOK){
+   const sameWindow=!correction&&periodOK&&r.start===month.start&&bytes(used);
+   const usage=sameWindow?{rx,tx}:await naturalUsage(db,n,latest,month,archive,correction?.anchors[i]);
    if(!usage)monthlyOK=false;
-   else { natural+=traffic(usage.rx,usage.tx,mode); approximate=true; }
+   else {
+    const currRx=(correction?.anchors[i]?.usedRx??0)+usage.rx;
+    const currTx=(correction?.anchors[i]?.usedTx??0)+usage.tx;
+    const charge=traffic(currRx,currTx,mode);
+    if(![currRx,currTx,charge].every(bytes))monthlyOK=false;
+    else {
+     natural+=charge;
+     if(!legacy)monthlyByNode.push({id,rx:currRx,tx:currTx});
+     approximate||=!sameWindow;
+    }
+   }
   }
   capture=Math.min(capture,latest.timestamp);quota+=limit;
  }
  if(!bytes(quota)||quota<=0)return unavailable('quota');
  billingOK&&=bytes(bill)&&!scheduleIssue;
  monthlyOK&&=bytes(natural);
- if(billingOK&&monthlyOK&&billingResetAt)return poolSummary(quota,bill,natural,billingResetAt,month.next,approximate,capture);
+ if(billingOK&&monthlyOK&&billingResetAt)return {...poolSummary(quota,bill,natural,billingResetAt,month.next,approximate,capture),monthlyByNode};
  return {
   ...(scheduleIssue?scheduleUnavailable(scheduleIssue):unavailable(monthlyOK&&billingOK?'schedule':'history')),
   capturedAt:capture,
+  ...(needsDirections?{correctionIssue:'directionRequired'}:{}),
   ...(billingOK?{billingWindow:quotaWindow(quota,bill,billingResetAt)}:{}),
-  ...(monthlyOK?{monthlyWindow:quotaWindow(quota,natural,month.next)}:{})
+  ...(monthlyOK?{monthlyWindow:quotaWindow(quota,natural,month.next),monthlyByNode}:{})
  };
 }
 async function load(db){
@@ -202,12 +219,35 @@ async function load(db){
  const p=JSON.parse(row.value),state=p.trafficPools||{};
  return {cards:p.cards||[],pools:normalizeTrafficPools(state.pools??[])||[],state,showPoolDetails:p.showPoolDetails===true};
 }
-const adminView=p=>({
- pools:p.pools,showPoolDetails:p.showPoolDetails,
- results:Object.fromEntries(Object.entries(p.state.results||{}).map(([id,s])=>[id,s.result])),
- monthlyCorrections:Object.fromEntries(Object.entries(p.state.monthlyCorrections||{})
-  .filter(([,v])=>v?.monthStart===calendarMonth(Date.now()).start).map(([id,v])=>[id,v.used]))
-});
+function redactAmbiguousCorrection(result,correction,month){
+ if(!result||correction?.version===2||correction?.monthStart!==month.start||
+    !correction.anchors?.some(a=>a.signature?.[4]==='max'))return result;
+ const billingWindow=result.available?quotaWindow(result.quota,result.billingUsed,result.billingResetAt):result.billingWindow;
+ return {...unavailable('history'),correctionIssue:'directionRequired',capturedAt:result.capturedAt,
+  ...(billingWindow?{billingWindow}:{})};
+}
+const adminView=p=>{
+ const now=Date.now(),month=calendarMonth(now);
+ return {
+  pools:p.pools,showPoolDetails:p.showPoolDetails,
+  results:Object.fromEntries(Object.entries(p.state.results||{}).map(([id,s])=>{
+   const {monthlyByNode,...summary}=redactAmbiguousCorrection(s.result,p.state.monthlyCorrections?.[id],month)??{};
+   const currentMonthEnd=summary.monthlyResetAt??summary.monthlyWindow?.nextResetAt;
+   return [id,{...summary,...(currentMonthEnd===month.next&&summary.capturedAt>=now-STEP&&monthlyByNode?.length?{monthlyByNode}:{})}];
+  })),
+  monthlyCorrections:Object.fromEntries(Object.entries(p.state.monthlyCorrections||{})
+   .filter(([,v])=>v?.monthStart===month.start).map(([id,v])=>[id,v.version===2?{directional:true}:{directional:false,used:v.used}]))
+ };
+};
+function correctionDirections(value,members){
+ if(!Array.isArray(value)||value.length!==members.length)return null;
+ const map=new Map();
+ for(const row of value){
+  if(!row||!members.includes(row.id)||map.has(row.id)||![row.rx,row.tx].every(bytes))return null;
+  map.set(row.id,{rx:row.rx,tx:row.tx});
+ }
+ return map;
+}
 async function handle({env,data}){
  const db=env.DB.withSession?.('first-primary')||env.DB,p=await load(db);
  if(!p)return fail(404,'链路插件未安装');
@@ -234,13 +274,17 @@ async function handle({env,data}){
  }else if(data.action==='set_link_traffic_pool_monthly_usage'){
   const item=p.pools.find(x=>x.id===data.id);
   if(!item)return fail(404,'流量池不存在');
-  if(data.usedBytes!==null&&!bytes(data.usedBytes))return fail(400,'自然月已用流量无效。');
+  // Clearing an older correction is safe; creating one now requires both
+  // directions for each actual pool member rather than an ambiguous total.
+  const clear=data.usageByNode===null||(data.usageByNode===undefined&&data.usedBytes===null);
+  const directions=clear?null:correctionDirections(data.usageByNode,item.members);
+  if(!clear&&!directions)return fail(400,'请填写每个成员的上行和下行已用流量。');
   const now=Date.now(),month=calendarMonth(now);
   const correctionPath='$.trafficPools.monthlyCorrections.'+JSON.stringify(item.id);
   const opsPath='$.trafficPools.ops.'+JSON.stringify(item.id);
   const resultPath='$.trafficPools.results.'+JSON.stringify(item.id);
   let correction=null;
-  if(data.usedBytes!==null){
+  if(directions){
    const rows=await inventory(db,item.members);
    const anchors=await Promise.all(item.members.map(async id=>{
     const n=rows.get(id);
@@ -248,10 +292,11 @@ async function handle({env,data}){
     const sample=await getLiveQuotaSample(db,n,now);
     const rx=numeric(sample?.net_rx),tx=numeric(sample?.net_tx);
     if(!sample||sample.timestamp<month.start||!bytes(rx)||!bytes(tx))return null;
-    return {signature:monthlySignature(n),timestamp:sample.timestamp,net_rx:rx,net_tx:tx,boot_time:sample.boot_time};
+    const used=directions.get(id);
+    return {signature:monthlySignature(n),timestamp:sample.timestamp,net_rx:rx,net_tx:tx,boot_time:sample.boot_time,usedRx:used.rx,usedTx:used.tx};
    }));
    if(anchors.some(x=>!x))return fail(409,'成员暂无本月的近期流量样本，等 Agent 上报后再纠正。');
-   correction={monthStart:month.start,used:data.usedBytes,anchors};
+   correction={version:2,monthStart:month.start,anchors};
   }
   const write=correction?'json_set(value,?,json(?))':'value';
   const args=correction?[correctionPath,JSON.stringify(correction),opsPath,resultPath,KEY,p.state.revision]:
@@ -291,7 +336,8 @@ export async function publicTrafficPools(db,cards,now=Date.now()){
  if(!selected.length)return out;
  const rows=await inventory(db,[...new Set(selected.flatMap(c=>bound.get(c.nodeId).members))]);
  for(const card of selected){
-  const pool=bound.get(card.nodeId), stored=p.state.results?.[pool.id],r=stored?.result;
+  const pool=bound.get(card.nodeId), stored=p.state.results?.[pool.id];
+  const r=redactAmbiguousCorrection(stored?.result,p.state.monthlyCorrections?.[pool.id],calendarMonth(now));
   if(!pool.members.every(id=>rows.has(id))){out.set(card.nodeId,unavailable('members'));continue}
   if(!stored||JSON.stringify(stored.signature)!==JSON.stringify(pool.members.map(id=>signature(rows.get(id))))){
    out.set(card.nodeId,unavailable('refresh'));continue;
