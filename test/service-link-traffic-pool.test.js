@@ -77,6 +77,16 @@ test('real plugin API: independent billing 350, natural month 108, quota 750 GiB
  ]}),headers:{Authorization:'Bearer '+env.API_SECRET,'X-Server-ID':ids[0],'Content-Type':'application/json'}});
  assert.equal((await reported.json()).accepted.length,1);
  assert.equal((await admin('list_link_traffic_pools',{},false)).status,401);
+ const single={...pool,members:[ids[0]]};
+ assert.equal((await admin('set_link_traffic_pools',{pools:[single]})).status,200);
+ assert.deepEqual((await contents())[0].pool,{available:false,reason:'refresh'});
+ assert.equal((await admin('refresh_link_traffic_pool',{id:single.id})).status,200);
+ assert.deepEqual((await contents())[0].pool,{available:true,remaining:150*G,nextResetAt:next,approximate:true,billingRatio:0.6,monthlyRatio:0.88});
+ const other={...single,id:'00000000-0000-4000-8000-000000000004',cards:[]};
+ assert.equal((await admin('set_link_traffic_pools',{pools:[single,other]})).status,400);
+ assert.equal((await admin('set_link_traffic_pools',{pools:[{...single,members:[]}]})).status,400);
+ // The same pool can be expanded later. The old one-member balance must not
+ // be reused after adding another member; the two-member case below refreshes it.
  assert.equal((await admin('set_link_traffic_pools',{pools:[pool]})).status,200);
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'refresh'});
  const refreshed=await admin('refresh_link_traffic_pool',{id:pool.id});assert.equal(refreshed.status,200);

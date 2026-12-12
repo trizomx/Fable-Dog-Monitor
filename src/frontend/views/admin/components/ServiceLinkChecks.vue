@@ -33,17 +33,21 @@ function add(){
       </div>
       <div v-for="(check,i) in card.checks" :key="i" class="check">
         <label>监控源节点
-          <select :value="check.nodeId" @change="setCheck(i,{nodeId:$event.target.value,taskId:''})">
-            <option v-if="!nodes.some(n=>n.id===check.nodeId)" :value="check.nodeId" disabled>源节点不可用</option>
-            <option v-for="node in nodes.filter(n=>available(n.id).length)" :key="node.id" :value="node.id">{{node.name}}</option>
-          </select>
+          <span class="check-select">
+            <select :value="check.nodeId" @change="setCheck(i,{nodeId:$event.target.value,taskId:''})">
+              <option v-if="!nodes.some(n=>n.id===check.nodeId)" :value="check.nodeId" disabled>源节点不可用</option>
+              <option v-for="node in nodes.filter(n=>available(n.id).length)" :key="node.id" :value="node.id">{{node.name}}</option>
+            </select>
+          </span>
         </label>
         <label>监控任务
-          <select :value="check.taskId" @change="setCheck(i,{taskId:$event.target.value})">
-            <option v-if="!available(check.nodeId).some(t=>t.taskId===check.taskId)" :value="check.taskId" disabled>请选择可用任务</option>
-            <option v-for="task in available(check.nodeId)" :key="task.taskId" :value="task.taskId"
-              :disabled="card.checks.some((c,n)=>n!==i&&c.nodeId===check.nodeId&&c.taskId===task.taskId)">{{task.name}} · {{task.kind}}</option>
-          </select>
+          <span class="check-select">
+            <select :value="check.taskId" @change="setCheck(i,{taskId:$event.target.value})">
+              <option v-if="!available(check.nodeId).some(t=>t.taskId===check.taskId)" :value="check.taskId" disabled>请选择可用任务</option>
+              <option v-for="task in available(check.nodeId)" :key="task.taskId" :value="task.taskId"
+                :disabled="card.checks.some((c,n)=>n!==i&&c.nodeId===check.nodeId&&c.taskId===task.taskId)">{{task.name}} · {{task.kind}}</option>
+            </select>
+          </span>
         </label>
         <label>延迟阈值（ms）<input type="number" min="1" max="10000" :value="check.latencyThresholdMs" @input="setCheck(i,{latencyThresholdMs:$event.target.valueAsNumber})" /></label>
         <label>实测丢包阈值（%）<input type="number" min="0" max="100" :value="check.lossThresholdPercent" @input="setCheck(i,{lossThresholdPercent:$event.target.valueAsNumber})" /></label>
@@ -59,6 +63,12 @@ function add(){
 .composition p{font-size:.85rem;margin:.15rem 0 .6rem}
 .composition label{display:flex;min-width:0;flex-direction:column;gap:.25rem}
 .composition select,.composition input:not([type=checkbox]){box-sizing:border-box;width:100%;min-height:34px;padding:.35rem .5rem;background:var(--nz-card);color:var(--nz-fg);border:1px solid var(--nz-border);border-radius:6px}
+/* Match the existing chain-card node selector without changing native select behavior. */
+.check-select{position:relative;display:block;min-width:0}
+.composition .check-select select{appearance:none;display:block;padding-inline-end:36px;text-overflow:ellipsis}
+.check-select::after{content:"";position:absolute;inset-inline-end:14px;top:50%;width:6px;height:6px;
+ border-right:1px solid var(--nz-fg);border-bottom:1px solid var(--nz-fg);transform:translateY(-65%) rotate(45deg);pointer-events:none}
+@media(forced-colors:active){.composition .check-select select{appearance:auto}.check-select::after{display:none}}
 .aggregate{max-width:14rem}
 .composition .color-toggle{flex-direction:row;align-items:center;gap:.45rem;margin:.55rem 0}
 .check{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:.55rem .65rem;margin:.65rem 0}

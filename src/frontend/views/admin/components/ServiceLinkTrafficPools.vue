@@ -11,7 +11,7 @@
    <label>流量池名称 <input v-model.trim="pool.name" maxlength="60" :disabled="busy"/></label>
    <div class="grid">
     <fieldset :disabled="busy">
-     <legend>成员节点（2–8 台）</legend>
+     <legend>成员节点（1–8 台）</legend>
      <label v-for="node in nodes" :key="node.id"><input type="checkbox" :value="node.id" v-model="pool.members"
        :disabled="elsewhere(pool,node.id,'members')||pool.members.length>=8&&!pool.members.includes(node.id)"/>{{node.name}}</label>
     </fieldset>
@@ -27,7 +27,7 @@
    <footer><button class="btn" type="button" :disabled="busy||dirty" @click="run('refresh_link_traffic_pool',{id:pool.id})">刷新用量</button>
     <button class="btn" type="button" :disabled="busy" @click="pools=pools.filter(x=>x.id!==pool.id)">移除流量池</button></footer>
   </article>
-  <footer><button class="btn" type="button" :disabled="busy||pools.length>=8||nodes.length<2"
+  <footer><button class="btn" type="button" :disabled="busy||pools.length>=8||nodes.length<1"
     @click="newPool">＋ 新建流量池</button>
    <button class="btn" type="button" :disabled="busy||!dirty||!valid" @click="run('set_link_traffic_pools',{pools})">保存流量池</button></footer>
   <p v-if="error" role="alert">{{error}}</p>
@@ -40,7 +40,7 @@ const props=defineProps({selectedApiIndex:Number,nodes:Array,cards:Array})
 const pools=ref([]),baseline=ref('[]'),results=ref({}),showPoolDetails=ref(false),error=ref(''),busy=ref(false)
 const newPool=()=>pools.value.push({id:globalThis.crypto.randomUUID(),name:'',members:[],cards:[]})
 const dirty=computed(()=>JSON.stringify(pools.value)!==baseline.value)
-const valid=computed(()=>pools.value.every(x=>x.name.trim()&&x.members.length>=2&&x.members.length<=8)&&pools.value.flatMap(x=>x.members).length<=24)
+const valid=computed(()=>pools.value.every(x=>x.name.trim()&&x.members.length>=1&&x.members.length<=8)&&pools.value.flatMap(x=>x.members).length<=24)
 const elsewhere=(pool,id,type)=>pools.value.some(x=>x.id!==pool.id&&x[type].includes(id))
 const gib=n=>(n/1024**3).toLocaleString('zh-CN',{maximumFractionDigits:2})+' GiB'
 const reasons={history:'历史不足或断档，不能用订购周期用量代替自然月。',schedule:'节点须确认同一个精确计费周期。',quota:'请为各节点设置流量额度和计费方向。',members:'部分成员已不可用或转为私有。',freshness:'部分成员没有近期上报。'}

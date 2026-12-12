@@ -28,7 +28,7 @@ export function normalizeTrafficPools(list) {
  for(const item of list){
   const id=typeof item?.id==='string'?item.id.toLowerCase():'',name=typeof item?.name==='string'?item.name.trim():'';
   if(!ID.test(id)||ids.has(id)||!name||name.length>60||/[\x00-\x1f\x7f]/.test(name))return null;
-  const m=collect(item.members,members,8,2),c=collect(item.cards??[],cards,24);
+  const m=collect(item.members,members,8,1),c=collect(item.cards??[],cards,24);
   if(!m||!c||members.size>24)return null;
   ids.add(id);result.push({id,name,members:m,cards:c});
  }
@@ -145,7 +145,7 @@ async function handle({env,data}){
    .bind(JSON.stringify(data.showPoolDetails),KEY).run();
  }else if(data.action==='set_link_traffic_pools'){
   const pools=normalizeTrafficPools(data.pools);
-  if(!pools)return fail(400,'每个池需要 2–8 台不同节点；同一节点不可重复加入。');
+  if(!pools)return fail(400,'每个池需要 1–8 台不同节点；同一节点不可重复加入。');
   const cards=new Set(p.cards.map(c=>c.nodeId)), all=[...new Set(pools.flatMap(x=>[...x.members,...x.cards]))];
   if(pools.some(x=>x.cards.some(id=>!cards.has(id))))return fail(400,'请先保存要关联的链路卡片。');
   if((await inventory(db,all)).size!==all.length)return fail(400,'只允许使用公开节点。');
