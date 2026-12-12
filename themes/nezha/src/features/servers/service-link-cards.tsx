@@ -348,6 +348,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	const [samples, setSamples] = useState<TrafficSample[]>(
 		() => mergeTrafficSamples([], queryClient.getQueryData<TrafficSample[]>(key) ?? []),
 	);
+	// Prefetched points on a fresh mount still use the original reveal.
 	const restoreCurve = useRef(samples.length >= 2);
 	const histories = useQueries({queries:link.serviceNodeIds.map(id=>({
 		queryKey:["link-traffic-history",monitorOrigin,authorization,historySession,id] as const,
@@ -401,7 +402,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				<Metric label={t("serviceLinks.down")} value={rates?.down ?? null} />
 			</div>
 			<div className="link-chart">{rates && (!awaitingHistory || samples.length >= 2) && <CaliLinkTrafficChart points={chartSamples}
-				restoreCurve={restoreCurve.current || history.length >= 2} label={t("serviceLinks.trend")} />}</div>
+				restoreCurve={restoreCurve.current} label={t("serviceLinks.trend")} />}</div>
 			{offline && <span className="link-offline-empty">—</span>}
 		</div>}
 	</article>;
