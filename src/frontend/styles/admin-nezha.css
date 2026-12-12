@@ -1181,13 +1181,6 @@ body.light #admin-content {
     white-space: nowrap;
 }
 
-#admin-content .drag-handle {
-    color: var(--nz-muted-fg);
-    cursor: grab;
-    user-select: none;
-    letter-spacing: -2px;
-}
-
 /* ---------- Feedback boxes / dialogs ---------- */
 
 #admin-content .danger-box,

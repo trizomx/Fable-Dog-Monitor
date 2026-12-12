@@ -137,6 +137,7 @@
             :selected-api-index="selectedApiIndex"
             :latest-agent-version="latestAgentVersion"
             :cache-refreshing="cacheRefreshing"
+            :order-saving="serverOrderSaving"
             :copied-server-id="copiedServerId"
             :copied-note-server-id="copiedNoteServerId"
             :copied-spec-key="copiedSpecKey"
@@ -147,8 +148,7 @@
             @toggle-select-all="toggleSelectAll"
             @refresh-cache="refreshServersCache"
             @select-all="handleSelectAll"
-            @drag-start="handleDragStart"
-            @drop="handleDrop"
+            @reorder="saveServerOrder"
             @toggle-server="toggleServer"
             @copy-note="copyServerNote"
             @copy-spec="copyServerSpec"
@@ -601,7 +601,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import { notificationDeliveryDraft, normalizeRuleChannelIds } from '../../../shared/notification-channels.js'
 import MonitoringPanel from './components/MonitoringPanel.vue'
 import MonitorSpinner from '../../components/MonitorSpinner.vue'
-import { monitorLabels } from './monitoring.js'
+import { monitorLabels, moveMonitorTask } from './monitoring.js'
 import { currentLang } from '../../utils/i18n.js'
 import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, formatCloudflareQueryTime } from '../../../shared/cloudflare-usage.js'
 import DatabasePanel from './components/DatabasePanel.vue'
@@ -2643,46 +2643,31 @@ const toggleServer = (id) => {
   }
 }
 
-let draggedRow = null
+const serverOrderSaving = ref(false)
 
-const handleDragStart = (e, serverId = null) => {
-  const row = e?.target?.closest?.('.server-row')
-  draggedRow = String(serverId || row?.dataset?.serverId || '')
-  if (e?.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move'
-  }
-}
-
-const handleDrop = async (e, targetId) => {
-  e?.preventDefault?.()
-  targetId = String(targetId || '')
-  if (!draggedRow || draggedRow === targetId) {
-    draggedRow = null
-    return
-  }
-
-  const rows = Array.from(document.querySelectorAll('#tab-servers .table-wrapper .terminal-table tbody > .server-row[data-server-id]'))
-  const draggedIndex = rows.findIndex(r => r.dataset.serverId === draggedRow)
-  const targetIndex = rows.findIndex(r => r.dataset.serverId === targetId)
-  if (draggedIndex < 0 || targetIndex < 0) {
-    draggedRow = null
-    return
-  }
-
-  const orders = rows.map(r => r.dataset.serverId)
-  const [dragged] = orders.splice(draggedIndex, 1)
-  orders.splice(targetIndex, 0, dragged)
-
+const saveServerOrder = async (from, slot) => {
+  if (serverOrderSaving.value) return
+  const site = selectedApiIndex.value
+  const previous = servers.value
+  const target = previous[slot]
+  if (!target) return
+  const reordered = moveMonitorTask(previous, from, target.id)
+  if (reordered === previous) return
+  serverOrderSaving.value = true
+  servers.value = reordered
   try {
-    const result = await adminApiForSite({ action: 'save_order', orders })
-    if (!result.error) {
-      loadServers()
+    const result = await adminApiForSite({ action: 'save_order', orders: reordered.map(server => String(server.id)) })
+    if (result?.error || result?.data?.success !== true) throw new Error(result?.error || trans.value.operationFailed)
+  } catch (error) {
+    if (site !== selectedApiIndex.value) return
+    if (servers.value === reordered || servers.value.every((server, i) => server.id === reordered[i]?.id)) {
+      servers.value = previous
     }
-  } catch (e) {
-    console.error('[ERROR] Save order failed:', e)
+    await loadServers({ refresh: true })
+    if (site === selectedApiIndex.value) notifyError(error.message)
+  } finally {
+    serverOrderSaving.value = false
   }
-
-  draggedRow = null
 }
 
 const uploadImageSetting = (e, field) => {

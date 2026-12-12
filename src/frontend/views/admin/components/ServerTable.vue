@@ -77,7 +77,7 @@
             <th>{{ trans.actions }}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody ref="serverRows">
           <tr v-if="servers.length === 0">
             <td colspan="14" class="empty-state"><span class="empty-icon">📦</span> {{ trans.noServers }}</td>
           </tr>
@@ -85,17 +85,20 @@
             v-for="server in servers"
             :key="server.id"
             class="server-row"
+            :class="{ dragging: liftedId === server.id,
+              'server-drop-before': insertion?.id === server.id && insertion.before,
+              'server-drop-after': insertion?.id === server.id && !insertion.before }"
             :data-server-id="server.id"
           >
-            <td
-              class="drag-handle table-center-cell"
-              :aria-label="trans.dragSort"
-              draggable="false"
-              @pointerdown="handlePointerDown($event, server.id)"
-              @pointermove="handlePointerMove"
-              @pointerup="handlePointerUp"
-              @pointercancel="handlePointerCancel"
-            >⋮⋮</td>
+            <td class="table-center-cell">
+              <button type="button" class="server-sort-handle" data-server-sort
+                :aria-label="`${trans.dragSort} ${server.name}`" :title="sortLabels.reorderHint"
+                :aria-disabled="!canReorder"
+                @pointerdown="startDrag($event, server.id)"
+                @contextmenu.prevent @dragstart.prevent @keydown="reorderFromKeyboard($event, server.id)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+              </button>
+            </td>
             <td class="table-center-cell"><input type="checkbox" class="server-checkbox" :value="server.id" :checked="selectedServers.includes(server.id)" @change="$emit('toggle-server', server.id)"></td>
             <td>
               <div class="server-info">
@@ -207,10 +210,11 @@
 import ManualRenewalBadge from './ManualRenewalBadge.vue'
 import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
 import { isFableAgentReleaseVersion, normalizeAgentReleaseVersion } from '../../../../shared/fableAgentRelease.js'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { getFlagRegionCode, formatBytes } from '../../../utils/api'
 import { getPublicAssetUrl } from '../../../utils/config'
 import { currentLang } from '../../../utils/i18n'
+import { monitorDropSlot, monitorLabels } from '../monitoring.js'
 import { agentUpgradeLabels } from '../agentUpgrade.js'
 import { detectBillingCycle, detectCurrencySymbol, getBillingCycleOption, getLocalizedOptionField, isEnabledFlag, isFreePrice, normalizeCurrency, normalizePrice } from '../../../utils/server.js'
 import { formatAdminOperatingSystem } from '../operatingSystemLabel.js'
@@ -225,6 +229,7 @@ const props = defineProps({
   selectedApiIndex: { type: Number, default: 0 },
   latestAgentVersion: { type: String, default: '' },
   cacheRefreshing: { type: Boolean, default: false },
+  orderSaving: { type: Boolean, default: false },
   copiedServerId: { type: [String, Number], default: null },
   copiedNoteServerId: { type: [String, Number], default: null },
   copiedSpecKey: { type: String, default: null }
@@ -241,13 +246,11 @@ const newServerGroup = defineModel('newServerGroup', { type: String, default: ''
 
 const emit = defineEmits([
   'add-server', 'auto-discovery-cmd', 'batch-edit', 'batch-delete', 'toggle-select-all', 'refresh-cache', 'select-all',
-  'drag-start', 'drop', 'toggle-server', 'copy-note',
+  'reorder', 'toggle-server', 'copy-note',
   'copy-spec', 'copy-cmd', 'edit', 'delete', 'upgrade-agent'
 ])
 
-const POINTER_DRAG_THRESHOLD = 6
 const CUSTOM_SERVER_GROUP_VALUE = '__custom__'
-let pointerDragState = null
 
 const serverGroupOptions = computed(() => {
   const defaultLabel = props.trans.default || 'Default'
@@ -297,173 +300,159 @@ watch(
   }
 )
 
-const emitDragStart = (event, serverId) => {
-  emit('drag-start', event, serverId)
-}
+const serverRows = ref(null)
+const liftedId = ref(null)
+const insertion = ref(null)
+const sortLabels = computed(() => monitorLabels(currentLang.value))
+const canReorder = computed(() => props.activeTab === 'servers' && props.servers.length > 1 && !props.orderSaving)
+let drag = null
+let pressTimer = null
+let frame = null
 
-const emitDrop = (event, serverId) => {
-  emit('drop', event, serverId)
-}
-
-const getServerRow = (target) => target?.closest?.('.server-row') || null
-const getServerRowAtPoint = (clientX, clientY) => {
-  const element = document.elementFromPoint(clientX, clientY)
-  return getServerRow(element)
-}
-
-const createDragGhost = () => {
-  if (!pointerDragState?.row || pointerDragState.ghost) return
-  const row = pointerDragState.row
-  const rect = row.getBoundingClientRect()
-  const table = row.closest('table')
-  const ghost = document.createElement('div')
-  ghost.className = 'server-row-drag-ghost'
-  ghost.style.width = `${rect.width}px`
-
-  const ghostTable = document.createElement('table')
-  ghostTable.className = table?.className || 'terminal-table'
-  const ghostBody = document.createElement('tbody')
-  const rowClone = row.cloneNode(true)
-  rowClone.classList.remove('dragging', 'drag-over')
-  rowClone.removeAttribute('data-server-id')
-  Array.from(row.children).forEach((cell, index) => {
-    const cloneCell = rowClone.children[index]
-    if (!cloneCell) return
-    const width = cell.getBoundingClientRect().width
-    cloneCell.style.width = `${width}px`
-    cloneCell.style.minWidth = `${width}px`
-  })
-  ghostBody.appendChild(rowClone)
-  ghostTable.appendChild(ghostBody)
-  ghost.appendChild(ghostTable)
-  document.body.appendChild(ghost)
-
-  pointerDragState.ghost = ghost
-  pointerDragState.ghostOffsetX = pointerDragState.startX - rect.left
-  pointerDragState.ghostOffsetY = pointerDragState.startY - rect.top
-}
-
-const updateDragGhost = (event) => {
-  if (!pointerDragState?.ghost) return
-  pointerDragState.ghost.style.left = `${event.clientX - pointerDragState.ghostOffsetX}px`
-  pointerDragState.ghost.style.top = `${event.clientY - pointerDragState.ghostOffsetY}px`
-}
-
-const clearPointerDragClasses = () => {
-  document.querySelectorAll('.server-row.dragging, .server-row.drag-over').forEach(row => {
-    row.classList.remove('dragging', 'drag-over')
-  })
-}
-
-const updatePointerDragTarget = (event) => {
-  if (!pointerDragState?.active) return null
-  const targetRow = getServerRowAtPoint(event.clientX, event.clientY)
-  const targetId = targetRow?.dataset?.serverId || ''
-
-  if (targetId !== pointerDragState.targetId) {
-    if (pointerDragState.targetRow) {
-      pointerDragState.targetRow.classList.remove('drag-over')
-    }
-    pointerDragState.targetRow = targetRow
-    pointerDragState.targetId = targetId
-    if (targetRow && targetId !== pointerDragState.serverId) {
-      targetRow.classList.add('drag-over')
-    }
-  }
-
-  return targetRow
-}
-
-const cleanupPointerDrag = () => {
-  if (pointerDragState?.handle?.releasePointerCapture && pointerDragState.pointerId !== undefined) {
-    try {
-      pointerDragState.handle.releasePointerCapture(pointerDragState.pointerId)
-    } catch (_) {}
-  }
-  clearPointerDragClasses()
-  pointerDragState?.ghost?.remove()
-  document.body.classList.remove('server-row-drag-active')
-  pointerDragState = null
-}
-
-const startPointerDrag = (event) => {
-  if (!pointerDragState || pointerDragState.active) return
-  pointerDragState.active = true
-  pointerDragState.row?.classList.add('dragging')
-  document.body.classList.add('server-row-drag-active')
-  createDragGhost()
-  updateDragGhost(event)
-  emitDragStart(event, pointerDragState.serverId)
-}
-
-const handlePointerDown = (event, serverId) => {
-  if (event.isPrimary === false) return
-  if (event.pointerType === 'mouse' && event.button !== 0) return
-  const row = getServerRow(event.target)
+function startDrag(event, id) {
+  if (!canReorder.value || drag || event.isPrimary === false || event.button !== 0) return
+  const handle = event.currentTarget
+  const row = handle.closest('.server-row')
   if (!row) return
+  try { handle.setPointerCapture(event.pointerId) } catch { /* Window listeners still track the gesture. */ }
   event.preventDefault()
-
-  pointerDragState = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    serverId: String(serverId || ''),
-    row,
-    handle: event.currentTarget,
-    active: false,
-    targetId: '',
-    targetRow: null,
-    ghost: null,
-    ghostOffsetX: 0,
-    ghostOffsetY: 0
-  }
-
-  if (event.currentTarget?.setPointerCapture) {
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch (_) {}
-  }
+  handle.focus({ preventScroll: true })
+  drag = { handle, row, pointer: event.pointerId, id, x: event.clientX, y: event.clientY,
+    startX: event.clientX, startY: event.clientY, inside: false, slot: -1 }
+  window.addEventListener('pointermove', moveDrag)
+  window.addEventListener('pointerup', endDrag)
+  window.addEventListener('pointercancel', cancelDrag)
+  window.addEventListener('blur', cancelDrag)
+  window.addEventListener('keydown', cancelFromKeyboard)
+  pressTimer = setTimeout(() => {
+    pressTimer = null
+    if (!drag || !canReorder.value || !row.isConnected) return cancelDrag()
+    const rect = row.getBoundingClientRect()
+    if (!rect.height) return cancelDrag()
+    const ghost = document.createElement('div')
+    ghost.className = 'server-row-drag-ghost'
+    ghost.setAttribute('aria-hidden', 'true')
+    ghost.inert = true
+    ghost.style.width = `${rect.width}px`
+    const table = document.createElement('table')
+    table.className = 'terminal-table'
+    const body = table.createTBody()
+    const clone = row.cloneNode(true)
+    clone.removeAttribute('data-server-id')
+    clone.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'))
+    Array.from(row.cells).forEach((cell, index) => {
+      const width = cell.getBoundingClientRect().width
+      clone.cells[index].style.width = `${width}px`
+      clone.cells[index].style.minWidth = `${width}px`
+    })
+    body.appendChild(clone)
+    ghost.appendChild(table)
+    document.body.appendChild(ghost)
+    Object.assign(drag, { ghost, offset: drag.y - rect.top })
+    liftedId.value = id
+    document.body.classList.add('server-row-drag-active')
+    updateDropSlot()
+  }, 260)
 }
 
-const handlePointerMove = (event) => {
-  if (!pointerDragState || event.pointerId !== pointerDragState.pointerId) return
-
-  const dx = Math.abs(event.clientX - pointerDragState.startX)
-  const dy = Math.abs(event.clientY - pointerDragState.startY)
-  if (!pointerDragState.active && Math.max(dx, dy) >= POINTER_DRAG_THRESHOLD) {
-    startPointerDrag(event)
+function updateDropSlot() {
+  if (!drag?.ghost || !serverRows.value) return
+  const list = serverRows.value
+  const bounds = list.getBoundingClientRect()
+  const viewport = list.closest('.table-wrapper').getBoundingClientRect()
+  drag.ghost.style.left = `${drag.row.getBoundingClientRect().left}px`
+  drag.ghost.style.top = `${drag.y - drag.offset}px`
+  drag.inside = drag.x >= Math.max(0, viewport.left - 28) && drag.x <= Math.min(window.innerWidth, viewport.right + 28) &&
+    drag.y >= bounds.top - 24 && drag.y <= bounds.bottom + 24
+  const rows = Array.from(list.rows).filter(row => row !== drag.row && row.hasAttribute('data-server-id'))
+  if (!drag.inside || !rows.length) {
+    insertion.value = null
+    return
   }
-  if (!pointerDragState.active) return
+  drag.slot = monitorDropSlot(rows.map(row => {
+    const rect = row.getBoundingClientRect()
+    return rect.top + rect.height / 2
+  }), drag.y)
+  const destination = rows[drag.slot] ?? rows.at(-1)
+  const server = props.servers.find(server => String(server.id) === destination.dataset.serverId)
+  insertion.value = server ? { id: server.id, before: drag.slot < rows.length } : null
+}
 
+function queueDragFrame() {
+  if (frame !== null) return
+  frame = requestAnimationFrame(() => {
+    frame = null
+    if (!drag?.ghost) return
+    const edge = 62
+    const velocity = drag.y < edge ? -Math.min(22, (edge - drag.y) / 3) :
+      drag.y > window.innerHeight - edge ? Math.min(22, (drag.y - window.innerHeight + edge) / 3) : 0
+    const before = window.scrollY
+    if (velocity) window.scrollBy({ top: velocity, behavior: 'instant' })
+    updateDropSlot()
+    if (before !== window.scrollY) queueDragFrame()
+  })
+}
+
+function moveDrag(event) {
+  if (drag?.pointer !== event.pointerId) return
+  drag.x = event.clientX
+  drag.y = event.clientY
+  if (!drag.ghost) {
+    if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) > 9) cancelDrag()
+    return
+  }
+  queueDragFrame()
+}
+
+function endDrag(event) {
+  if (drag?.pointer !== event.pointerId) return
+  drag.x = event.clientX
+  drag.y = event.clientY
+  updateDropSlot()
+  const { ghost, inside, id, slot } = drag
+  cancelDrag()
+  if (canReorder.value && ghost && inside && slot >= 0) emit('reorder', id, slot)
+}
+
+function cancelDrag(event) {
+  if (!drag || (event?.pointerId != null && drag.pointer !== event.pointerId)) return
+  const current = drag
+  drag = null
+  window.removeEventListener('pointermove', moveDrag)
+  window.removeEventListener('pointerup', endDrag)
+  window.removeEventListener('pointercancel', cancelDrag)
+  window.removeEventListener('blur', cancelDrag)
+  window.removeEventListener('keydown', cancelFromKeyboard)
+  clearTimeout(pressTimer)
+  if (frame !== null) cancelAnimationFrame(frame)
+  pressTimer = frame = null
+  liftedId.value = insertion.value = null
+  current.ghost?.remove()
+  document.body.classList.remove('server-row-drag-active')
+  if (current.handle.hasPointerCapture(current.pointer)) current.handle.releasePointerCapture(current.pointer)
+}
+
+function cancelFromKeyboard(event) {
+  if (event.key !== 'Escape') return
   event.preventDefault()
-  updateDragGhost(event)
-  updatePointerDragTarget(event)
+  cancelDrag()
 }
 
-const handlePointerUp = (event) => {
-  if (!pointerDragState || event.pointerId !== pointerDragState.pointerId) return
-
-  if (pointerDragState.active) {
-    event.preventDefault()
-    const targetRow = updatePointerDragTarget(event)
-    const targetId = targetRow?.dataset?.serverId || pointerDragState.targetId
-    emitDrop(event, targetId || pointerDragState.serverId)
-  }
-
-  cleanupPointerDrag()
+async function reorderFromKeyboard(event, id) {
+  if (!canReorder.value || drag || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const from = props.servers.findIndex(server => server.id === id)
+  const slot = event.key === 'Home' ? 0 : event.key === 'End' ? props.servers.length - 1 :
+    from + (event.key === 'ArrowUp' ? -1 : 1)
+  if (slot < 0 || slot >= props.servers.length || slot === from) return
+  emit('reorder', id, slot)
+  await nextTick()
+  Array.from(serverRows.value?.rows || []).find(row => row.dataset.serverId === String(id))
+    ?.querySelector('[data-server-sort]')?.focus({ preventScroll: true })
 }
 
-const handlePointerCancel = (event) => {
-  if (!pointerDragState || event.pointerId !== pointerDragState.pointerId) return
-  if (pointerDragState.active) {
-    emitDrop(event, pointerDragState.serverId)
-  }
-  cleanupPointerDrag()
-}
-
-onBeforeUnmount(() => {
-  cleanupPointerDrag()
-})
+watch([canReorder, () => props.servers], () => cancelDrag())
+onBeforeUnmount(() => cancelDrag())
 
 const getSpecCopyKey = (server, field) => `${server.id}:${field}`
 const isSpecCopied = (server, field) => props.copiedSpecKey === getSpecCopyKey(server, field)

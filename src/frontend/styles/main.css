@@ -3724,24 +3724,42 @@ body.theme-config-open .container {
     background: color-mix(in srgb, var(--icon-color) 16%, transparent) !important;
 }
 
-.server-row.drag-over {
-    border-top: 2px solid var(--accent-green);
+.server-row.server-drop-before > td {
+    box-shadow: inset 0 2px 0 var(--nz-primary, var(--icon-color));
 }
 
-.drag-handle {
-    color: var(--text-muted);
-    font-size: 12px;
-    letter-spacing: -2px;
+.server-row.server-drop-after > td {
+    box-shadow: inset 0 -2px 0 var(--nz-primary, var(--icon-color));
+}
+
+.server-sort-handle {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 32px;
+    border: 0;
+    border-radius: 5px;
+    padding: 0;
+    background: transparent;
+    color: var(--nz-muted-fg, var(--text-muted));
     cursor: grab;
     touch-action: none;
     user-select: none;
-    -webkit-user-select: none;
-    -webkit-user-drag: none;
+    -webkit-touch-callout: none;
 }
 
-.drag-handle:hover {
-    color: var(--icon-color);
+.server-sort-handle:hover, .server-sort-handle:focus-visible {
+    background: var(--nz-muted, var(--bg-hover));
+    color: var(--nz-fg, var(--icon-color));
 }
+
+.server-sort-handle:focus-visible {
+    outline: 2px solid var(--nz-primary, var(--icon-color));
+    outline-offset: 1px;
+}
+
+.server-sort-handle[aria-disabled="true"] { opacity: .45; cursor: default; }
+.server-sort-handle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; }
 
 body.server-row-drag-active,
 body.server-row-drag-active * {
@@ -3752,8 +3770,9 @@ body.server-row-drag-active * {
     position: fixed;
     z-index: 10020;
     pointer-events: none;
-    opacity: 0.96;
-    transform: translateZ(0);
+    opacity: 0.76;
+    transform: translateX(5px) scale(0.976);
+    transform-origin: left top;
     filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.35));
 }
 
