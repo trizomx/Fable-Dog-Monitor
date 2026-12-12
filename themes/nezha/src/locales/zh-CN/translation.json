@@ -166,6 +166,7 @@
 	"serviceLinks": {
 		"status": {"offline": "离线中", "warn": "降级中", "bad": "异常中"},
 		"checks": "检查详情",
+		"subscription": {"unavailable": "订阅额度暂不可用", "details": "订阅用量明细", "quota": "套餐额度", "official": "服务商已用", "increment": "校准后新增（估算）", "remaining": "订阅剩余流量", "observed": "服务商校准时间", "expiry": "订阅到期", "expiresIn": "距订阅到期 {{days}} 天", "approximate": "估算剩余订阅流量", "incomplete": "部分节点缺少基线或计数已重置，估算可能偏低。"},
 		"pool": {"unavailable": "共享流量池不可用", "details": "共享流量池详情", "billing": "订购周期", "monthly": "自然月", "both": "双周期", "used": "已用", "locked": "锁定", "available": "可用", "limit": "限制周期", "next": "下次重置"},
 		"reset": "距流量重置 {{days}} 天",
 		"days": "{{days}}天",

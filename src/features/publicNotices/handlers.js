@@ -1,4 +1,4 @@
-import { collectDateNotices, listNoticeEvents, readVisibleNoticeEvent, updateNoticeEvent } from './events.js';
+import { batchUpdateNoticeEvents, collectDateNotices, listNoticeEvents, readVisibleNoticeEvent, updateNoticeEvent } from './events.js';
 import { listActiveAlertPage, seedNoticeEvents } from './alerts.js';
 import { createBadRequestResponse, createSuccessResponse } from '../../utils/errors.js';
 import { listNoticeItems, parseNoticeStateUpdate, setNoticeState } from './store.js';
@@ -8,7 +8,7 @@ function noticePage(data) {
   return Number.isSafeInteger(page) && page >= 0 && page <= 100000 ? page : null;
 }
 
-async function getNotices({ env, sys, data }) {
+async function getNotices({ env, sys, data }, batchResult = {}) {
   const page = noticePage(data);
   if (page === null) return createBadRequestResponse('operationFailed');
   try {
@@ -16,7 +16,7 @@ async function getNotices({ env, sys, data }) {
       if (data.archive !== undefined && typeof data.archive !== 'boolean') return createBadRequestResponse('operationFailed');
       await Promise.all([collectDateNotices(env.DB, sys), seedNoticeEvents(env.DB, sys)]);
       const {events, more} = await listNoticeEvents(env.DB, data.archive ? 'archive' : 'management', page);
-      return createSuccessResponse({items:events, alert_page:page, more_alerts:more,
+      return createSuccessResponse({...batchResult, items:events, alert_page:page, more_alerts:more,
         enabled:sys.public_notice_enabled === 'true'}, {'Cache-Control':'private, no-store'});
     }
     const [alerts, expiry] = await Promise.all([listActiveAlertPage(env.DB, sys, 'management', page), page === 0 ? listNoticeItems(env.DB, sys, 'management') : []]);
@@ -31,6 +31,18 @@ async function getNotices({ env, sys, data }) {
 
 export const publicNoticeAdminActions = {
   list_public_notices: getNotices,
+  async batch_public_notice_state(context) {
+    const {env,data}=context;
+    if (noticePage(data) === null || typeof data.operation !== 'string')
+      return createBadRequestResponse('operationFailed');
+    try {
+      const updated=await batchUpdateNoticeEvents(env.DB,data.ids,data.operation,data.archive);
+      if (updated === null) return createBadRequestResponse('operationFailed');
+      return getNotices({...context,data:{...data,ledger:true}}, {processed:updated});
+    } catch {
+      return createBadRequestResponse('operationFailed');
+    }
+  },
   async read_public_notice({request, env, data}) {
     // Require the same JSON request shape as other authenticated settings actions.
     if (request.headers.get('Content-Type')?.split(';',1)[0].trim().toLowerCase() !== 'application/json')

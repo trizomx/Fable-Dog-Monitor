@@ -1,3 +1,4 @@
+import { parseSubscriptionCard, publicSubscriptionQuotas } from './subscriptionQuota.js';
 import { publicTrafficPools } from './trafficPool.js';
 import { parseComposition, parseLatencyColor, getLinkHealth } from './composition.js';
 import { serviceLinkOptions } from '../../features/monitoring/store.js';
@@ -23,8 +24,9 @@ export function parseServiceLinks(value) {
       || /[\x00-\x1f\x7f]/.test(name)) return null;
     seen.add(id.toLowerCase());
     const composition=parseComposition(card), color=parseLatencyColor(card.latencyColor);
-    if (!composition||!color) return null;
-    cards.push({nodeId:id,name,...composition,...color});
+    const subscription=parseSubscriptionCard(card);
+    if (!composition||!color||!subscription) return null;
+    cards.push({nodeId:id,name,...composition,...color,...subscription});
   }
   return cards;
 }
@@ -60,6 +62,15 @@ export async function handleSetServiceLinks({ env, data }) {
   if ((enabled === undefined && cards === undefined && showChecks === undefined) || (enabled !== undefined && typeof enabled !== 'boolean')
     || (cards !== undefined && !normalized) || (showChecks !== undefined && typeof showChecks !== 'boolean')) return createBadRequestResponse('pluginInvalidState');
   const pairs = [], values = [];
+  if(normalized){
+    const members=[...new Set(normalized.flatMap(card=>card.estimateNodes||[]))];
+    if(members.length>24)return createBadRequestResponse('pluginInvalidState');
+    if(members.length){
+      const {n}=await env.DB.prepare("SELECT count(*) AS n FROM servers WHERE is_hidden='0' AND id IN (SELECT value FROM json_each(?))")
+       .bind(JSON.stringify(members)).first();
+      if(n!==members.length)return createBadRequestResponse('pluginInvalidState');
+    }
+  }
   if (enabled !== undefined) {
     pairs.push("'$.enabled', json(?)");
     values.push(JSON.stringify(enabled));
@@ -104,15 +115,16 @@ export async function projectServiceLinks(db, cards, settings, project, options 
   `).bind(...cards.map(card => card.nodeId)).all();
   const rows = new Map(results.map(row => [row.id, row]));
   const eligibleCards = cards.filter(c => rows.has(c.nodeId));
-  const [health, pools] = await Promise.all([
+  const [health, pools, subscriptions] = await Promise.all([
     options.includeHealth ? getLinkHealth(db, eligibleCards, Date.now(), options) : new Map(),
-    options.includePools && settings.show_tf === 'true' ? publicTrafficPools(db, eligibleCards) : new Map(),
+    options.includePools && settings.show_tf === 'true' ? publicTrafficPools(db, eligibleCards.filter(c=>!c.subscriptionId)) : new Map(),
+    options.includePools ? publicSubscriptionQuotas(db,eligibleCards,settings) : new Map(),
   ]);
   return cards.flatMap(({ nodeId, name }) => {
     const row = rows.get(nodeId);
     if (!row) return [];
     const { uuid, name: nodeName, traffic_limit, traffic_limit_type } = project(row, undefined, settings);
-    return [{ name: name || nodeName, ...(health.has(nodeId) ? { [options.presentation?'presentation':'health']:health.get(nodeId) } : {}), ...(pools.has(nodeId) ? { pool:pools.get(nodeId) } : {}), node: { uuid, name: nodeName, traffic_limit, traffic_limit_type } }];
+    return [{ name: name || nodeName, ...(health.has(nodeId) ? { [options.presentation?'presentation':'health']:health.get(nodeId) } : {}), ...(pools.has(nodeId) ? { pool:pools.get(nodeId) } : {}), ...(subscriptions.has(nodeId)?{subscription:subscriptions.get(nodeId)}:{}), node: { uuid, name: nodeName, traffic_limit, traffic_limit_type } }];
   });
 }
 

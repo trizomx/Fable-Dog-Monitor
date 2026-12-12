@@ -13,9 +13,28 @@
     <template v-if="loaded">
       <p v-if="!enabled" class="notice-note">{{ trans.publicNoticeInactive }}</p>
       <p v-if="!items.length" class="nz-notify-empty">{{ archive ? trans.publicNoticeNoArchived : trans.publicNoticeNoItems }}</p>
-      <ul v-else class="notice-list">
+      <div v-if="items.length" class="notice-bulk">
+        <label class="notice-select">
+          <input type="checkbox" :checked="allSelected" :indeterminate.prop="someSelected" :disabled="busy || optionsSaving" @change="selectPage($event.target.checked)" />
+          {{ trans.publicNoticeSelectPage }}
+        </label>
+        <template v-if="selected.size">
+          <span class="notice-selection">{{ withCount(trans.publicNoticeSelected, selected.size) }}</span>
+          <div class="notice-actions" role="group" :aria-label="trans.publicNoticeSelected">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="applyBatch('read')">{{ trans.publicNoticeMarkRead }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="applyBatch('unread')">{{ trans.publicNoticeMarkUnread }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="applyBatch(archive ? 'restore' : 'archive')">{{ archive ? trans.publicNoticeRestoreItem : trans.publicNoticeArchiveItem }}</button>
+            <button type="button" class="btn btn-red btn-sm" :disabled="busy || optionsSaving" @click="applyBatch('delete')">{{ trans.delete }}</button>
+          </div>
+        </template>
+      </div>
+      <p v-if="batchStatus" class="notice-note" role="status">{{ batchStatus }}</p>
+      <ul v-if="items.length" class="notice-list">
         <li v-for="item in items" :key="item.id" class="nz-notify-card notice-row">
-          <div class="notice-info">
+          <div class="notice-row-main">
+            <input class="notice-select-item" type="checkbox" :aria-label="`${item.name} · ${eventLabel(item)}`"
+              :checked="selected.has(item.id)" :disabled="busy || optionsSaving" @change="selectItem(item.id, $event.target.checked)" />
+            <div class="notice-info">
             <strong>{{ item.name }}</strong>
             <p class="notice-detail">
               <span :class="{ 'notice-critical-text': item.kind === 'cloudflare' && Number.isFinite(item.usage_percent) && item.usage_percent >= 90 }"><i class="notice-dot" :class="eventDot(item)" aria-hidden="true"></i>{{ eventLabel(item) }}</span>
@@ -25,6 +44,7 @@
               <span class="nz-notify-badge">{{ item.read ? trans.publicNoticeRead : trans.publicNoticeUnread }}</span>
               <span class="nz-notify-badge">{{ item.hidden ? trans.publicNoticeHidden : trans.publicNoticeShown }}</span>
             </p>
+            </div>
           </div>
           <div class="notice-actions" role="group" :aria-label="item.name">
             <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || optionsSaving" @click="update(item.id, { read: !item.read })">{{ item.read ? trans.publicNoticeMarkUnread : trans.publicNoticeMarkRead }}</button>
@@ -47,7 +67,7 @@
 <script setup>
 import { CLOUDFLARE_USAGE_LABELS, formatCloudflareQueryTime } from '../../../../shared/cloudflare-usage.js'
 import { formatServerExpiry } from '../../../../shared/expiry-schedule.js'
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import MonitorSpinner from '../../../components/MonitorSpinner.vue'
 import { adminApi } from '../../../utils/api.js'
 
@@ -65,6 +85,20 @@ const loaded = ref(false)
 const enabled = ref(false)
 const busy = ref(false)
 const error = ref('')
+const selected = ref(new Set())
+const batchStatus = ref('')
+const allSelected = computed(() => items.value.length > 0 && selected.value.size === items.value.length)
+const someSelected = computed(() => selected.value.size > 0 && !allSelected.value)
+const withCount = (message, count) => message.replace('{count}', String(count))
+function selectItem(id, checked) {
+  const next = new Set(selected.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  selected.value = next
+}
+function selectPage(checked) {
+  selected.value = new Set(checked ? items.value.map(item => item.id) : [])
+}
 let queued = false
 
 async function request(body) {
@@ -81,6 +115,8 @@ async function request(body) {
     archive.value = body.archive === true
     hasMore.value = result.data.more_alerts === true
     items.value = result.data.items
+    selected.value = new Set()
+    batchStatus.value = typeof result.data.processed === 'number' ? withCount(props.trans.publicNoticeBatchProcessed, result.data.processed) : ''
     enabled.value = result.data.enabled
     loaded.value = true
     return true
@@ -110,6 +146,18 @@ function selectView(view) {
 
 function update(id, update) {
   return request({ action: 'set_public_notice_state', ledger:true, archive:archive.value, alert_page: page.value, id, ...update })
+}
+
+async function applyBatch(operation) {
+  if (busy.value || props.optionsSaving || !selected.value.size) return
+  const ids = [...selected.value]
+  if (operation === 'delete' && !window.confirm(withCount(props.trans.publicNoticeBatchDeleteConfirm, ids.length))) return
+  const saved = await request({ action:'batch_public_notice_state', ids, operation, archive:archive.value, alert_page:page.value })
+  if (saved && !items.value.length && page.value > 0) {
+    const status = batchStatus.value
+    await goToPage(page.value - 1)
+    batchStatus.value = status
+  }
 }
 
 async function toggleArchive(item) {
@@ -154,6 +202,12 @@ watch(() => props.optionsSaving, (saving, wasSaving) => {
 
 <style scoped>
 .notice-views { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.notice-bulk { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 10px; }
+.notice-select { display:inline-flex; align-items:center; gap:7px; font-size:13px; }
+.notice-selection { color:var(--nz-muted-fg); font-size:12px; }
+.notice-row-main { display:flex; align-items:flex-start; gap:10px; flex:1 1 15rem; min-width:0; }
+.notice-select-item { flex:none; margin-top:4px; }
+.notice-select input,.notice-select-item { accent-color:var(--nz-fg); }
 .notice-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 12px; }
 .notice-placeholder { display: flex; justify-content: center; padding: 20px; }
 .notice-note { color: var(--nz-muted-fg); font-size: 13px; margin: 0 0 12px; }

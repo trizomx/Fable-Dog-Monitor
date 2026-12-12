@@ -1,3 +1,4 @@
+import { calibrateSubscriptionQuota, needsQuotaCalibration } from './subscriptionQuota.js';
 import { checkSubscriptionResponse, safeSubscriptionCode, SubscriptionFailure, subscriptionFailureText, SUBSCRIPTION_USER_AGENT } from '../../shared/subscription-feedback.js';
 import { readProxiedHeader } from './subscriptionTransport.js';
 import { openSubscription, sealSubscription } from './subscriptionSecrets.js';
@@ -145,7 +146,7 @@ async function handle({env,data}, scheduledAt=null){
    if(hasProxy)proxySecret=socks?await sealSubscription(env,id,socks.url,'proxy'):null;
   }catch{return fail(503,'无法保存订阅配置');}
   const payload={name,secret,proxySecret,autoHours};
-  if(!hasUrl&&sub?.stats){payload.stats=sub.stats;payload.refreshedAt=sub.refreshedAt;}
+  if(!hasUrl&&sub?.stats){payload.stats=sub.stats;payload.refreshedAt=sub.refreshedAt;if(sub.estimateState)payload.estimateState=sub.estimateState;}
   if(!hasUrl&&!hasProxy&&sub?.failed){payload.failed=true;if(sub.failureCode)payload.failureCode=safeSubscriptionCode(sub.failureCode);}
   const r=await db.prepare(`UPDATE settings SET value=json_set(value,?,json_set(json(?),'$.attempt',coalesce(json_extract(value,?),0))) WHERE key=? AND
       ((? AND (SELECT count(*) FROM json_each(value,'$.urlSubscriptions'))<16)
@@ -176,6 +177,8 @@ async function handle({env,data}, scheduledAt=null){
     if(!url||(sub.proxySecret&&!proxy))throw unavailable();
    }catch{throw new SubscriptionFailure('subscription_config');}
    stats=await loadUsage(url,fetch,proxy);
+   if(needsQuotaCalibration(p,id)&&(!Number.isSafeInteger(stats.upload)||!Number.isSafeInteger(stats.download)))
+    throw new SubscriptionFailure('subscription_incomplete_header');
   }catch(err){
    const code=err instanceof SubscriptionFailure ? err.code : 'subscription_unavailable';
    const changed=await db.prepare("UPDATE settings SET value=json_set(value,?,json('true'),?,?) WHERE key=? AND json_extract(value,?)=?")
@@ -183,9 +186,11 @@ async function handle({env,data}, scheduledAt=null){
    if(!changed.meta.changes)return fail(409,'插件或配置已更改，未写入旧结果');
    return response(502,{code,error:subscriptionFailureText(code)});
   }
-  const saved=await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?),?,?,?,json('false')),?) WHERE key=?
+  const observedAt=Date.now();
+  const estimates=await calibrateSubscriptionQuota(db,p,id,stats,observedAt).catch(()=>({}));
+  const saved=await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?),?,?,?,json('false'),?,json(?)),?) WHERE key=?
    AND json_extract(value,'$.enabled')=1 AND json_extract(value,?)=?`)
-   .bind(at+'.stats',JSON.stringify(stats),at+'.refreshedAt',Date.now(),at+'.failed',at+'.failureCode',KEY,at+'.op',op).run();
+   .bind(at+'.stats',JSON.stringify(stats),at+'.refreshedAt',observedAt,at+'.failed',at+'.estimateState',JSON.stringify(estimates),at+'.failureCode',KEY,at+'.op',op).run();
   if(!saved.meta.changes)return fail(409,'插件或配置已更改，未写入旧结果');
  }else return fail(404,'订阅不存在');
  const next=await policy(db);

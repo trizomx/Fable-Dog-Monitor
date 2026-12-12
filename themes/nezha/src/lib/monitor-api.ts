@@ -1,3 +1,4 @@
+import { readServiceLinkSubscription, type ServiceLinkSubscription } from "./service-link-subscription";
 import { ApiError, requestJson } from "./http";
 import { readCloudflareUsage } from "./cloudflare-usage";
 import { safeLocalStorage } from "./storage";
@@ -150,6 +151,7 @@ export type ServiceLink = {
 		checks?: { nodeName: string; taskName: string; latencyMs: number | null }[];
 	};
   pool?: ServiceLinkPool;
+  subscription?: ServiceLinkSubscription;
 	name: string | null;
 	node: { uuid: string; name: string | null; traffic_limit: number | null; traffic_limit_type: "sum" | "max" | "up" | "down" | null };
 };
@@ -157,7 +159,10 @@ export type ServiceLink = {
 export async function fetchServiceLinks(signal?: AbortSignal) {
 	const result = await read<{ status: string; data: ServiceLink[] }>("/compat/komari/api/nodes?view=service-links&checks=2&pools=1", signal, undefined, false);
 	if (result.status !== "success" || !Array.isArray(result.data)) throw new Error("Service links unavailable");
-	return result.data;
+	return result.data.map(item => ({
+		...item,
+		subscription: readServiceLinkSubscription(item.subscription),
+	}));
 }
 
 export function fetchLinkTrafficHistory(id: string, signal?: AbortSignal) {

@@ -15,6 +15,7 @@ const failures = Object.freeze({
   subscription_timeout: '查询订阅用量超时。',
   subscription_no_header: '订阅响应没有 Subscription-Userinfo 用量头。',
   subscription_bad_header: '订阅响应的 Subscription-Userinfo 用量头格式无效。',
+  subscription_incomplete_header: '订阅响应缺少完整的上传和下载用量，无法重新校准估算。',
   subscription_unavailable: '未取得订阅用量。',
 });
 export const safeSubscriptionCode = code => Object.hasOwn(failures, code) ? code : 'subscription_unavailable';

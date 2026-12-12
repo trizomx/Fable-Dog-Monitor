@@ -166,6 +166,7 @@
 	"serviceLinks": {
 		"status": {"offline": "離線中", "warn": "降級中", "bad": "異常中"},
 		"checks": "檢查詳情",
+		"subscription": {"unavailable": "訂閱額度暫不可用", "details": "訂閱用量明細", "quota": "方案額度", "official": "服務商已用", "increment": "校準後新增（估算）", "remaining": "訂閱剩餘流量", "observed": "服務商校準時間", "expiry": "訂閱到期", "expiresIn": "距訂閱到期 {{days}} 天", "approximate": "估算剩餘訂閱流量", "incomplete": "部分節點缺少基準或計數已重設，估算可能偏低。"},
 		"pool": {"unavailable": "共享流量池不可用", "details": "共享流量池詳情", "billing": "訂購週期", "monthly": "自然月", "both": "雙週期", "used": "已用", "locked": "鎖定", "available": "可用", "limit": "限制週期", "next": "下次重置"},
 		"reset": "距流量重置 {{days}} 天",
 		"days": "{{days}}天",

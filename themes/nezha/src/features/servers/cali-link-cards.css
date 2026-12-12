@@ -111,3 +111,8 @@
 .cali-link-pane .link-pool-segments [data-part=used]{background:#c85d5d}
 .cali-link-pane .link-pool-segments [data-part=locked]{background:#d79644}
 .cali-link-pane .link-pool-segments [data-part=available]{background:#54a16a}
+
+.cali-link-pane .link-subscription-breakdown{max-width:min(245px,65vw)}
+.cali-link-pane .link-subscription-breakdown div{white-space:normal}
+.cali-link-pane .link-subscription-breakdown dd{text-align:end}
+.cali-link-pane .link-subscription-breakdown p{margin:.3rem 0 0;line-height:1.35;color:var(--cali-link-muted,#888)}

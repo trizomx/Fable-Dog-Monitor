@@ -1,3 +1,4 @@
+import { advanceSubscriptionQuotas } from './plugins/serviceLinks/subscriptionQuota.js';
 import { refreshDueLinkSubscriptions } from './plugins/serviceLinks/subscriptions.js';
 import { collectExpiryOnlineNotices } from './features/manualRenewal/overdueNotice.js';
 import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, parseCloudflareUsageDisplayTimezone } from './shared/cloudflare-usage.js';
@@ -569,6 +570,9 @@ export default {
       });
       await checkOfflineNodes(env.DB, { siteSettings });
       await checkResourceAlerts(env, { siteSettings });
+      ctx.waitUntil(advanceSubscriptionQuotas(env,now.getTime()).catch(() => {
+        console.warn('[ServiceLinks] Could not update subscription estimates');
+      }));
       if (minute % 15 === 0) {
         ctx.waitUntil(refreshDueLinkSubscriptions(env,now.getTime()).catch(() => {
           console.warn('[ServiceLinks] Could not refresh scheduled subscription usage');

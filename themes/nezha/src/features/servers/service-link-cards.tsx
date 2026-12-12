@@ -22,6 +22,7 @@ import type { NezhaServer } from "@/types/nezha-api";
 
 import "./cali-link-cards.css";
 import { ServiceLinkPoolQuota } from "./service-link-pool";
+import { ServiceLinkSubscriptionQuota } from "./service-link-subscription-quota";
 
 import {
 	CaliLinkTrafficChart,
@@ -190,11 +191,12 @@ function LinkCard({
 	const fraction =
 		remaining !== null && limit ? Math.min(1, remaining / limit) : 0;
 	const now = new Date();
-	const reset = link.pool ? (link.pool.available ? link.pool.nextResetAt : undefined) : quota?.nextResetAt;
+	const subscriptionExpiry = link.subscription?.available ? link.subscription.expiresAt : undefined;
+	const reset = link.subscription ? subscriptionExpiry : link.pool ? (link.pool.available ? link.pool.nextResetAt : undefined) : quota?.nextResetAt;
 	const days =
 		typeof reset === "number" && reset > 0
 			? Math.max(0, Math.ceil((reset - now.getTime()) / 86_400_000))
-			: !link.pool && !quota?.preciseReset
+			: !link.subscription && !link.pool && !quota?.preciseReset
 				? resetInDays(quota?.resetDay, now)
 				: null;
 	const presentation = link.presentation;
@@ -220,7 +222,7 @@ function LinkCard({
 						{days !== null && (
 							<span
 								className="link-reset"
-								title={t("serviceLinks.reset", { days })}
+								title={t(link.subscription ? "serviceLinks.subscription.expiresIn" : "serviceLinks.reset", { days })}
 							>
 								<svg
 									className="link-reset-icon"
@@ -248,7 +250,7 @@ function LinkCard({
 						</span>
 					)}
 				</div>
-				{link.pool ? <ServiceLinkPoolQuota pool={link.pool} /> : remaining !== null && (
+				{link.subscription ? <ServiceLinkSubscriptionQuota subscription={link.subscription} /> : link.pool ? <ServiceLinkPoolQuota pool={link.pool} /> : remaining !== null && (
 					<div className="link-usage" title={t("serviceLinks.remaining")}>
 						<div className="link-usage-text">
 							<span className="link-usage-value">

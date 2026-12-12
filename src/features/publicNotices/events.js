@@ -265,6 +265,27 @@ export async function updateNoticeEvent(db, id, data, now = Date.now()) {
   return meta.changes > 0;
 }
 
+const batchEdits = Object.freeze({
+  read: 'is_read=1, read_at=COALESCE(read_at,?)',
+  unread: 'is_read=0, read_at=NULL',
+  archive: 'is_archived=1',
+  restore: 'is_archived=0',
+  delete: 'is_deleted=1',
+});
+export async function batchUpdateNoticeEvents(db, ids, operation, archive, now = Date.now()) {
+  if (typeof archive !== 'boolean' || !Object.hasOwn(batchEdits,operation) ||
+      (operation === 'archive' && archive) || (operation === 'restore' && !archive) ||
+      !Array.isArray(ids) || !ids.length || ids.length > LIMIT ||
+      ids.some(id => typeof id !== 'string' || !id.length || id.length > 310) ||
+      new Set(ids).size !== ids.length) return null;
+  await ensureEventLog(db);
+  const timestamps=operation==='read'?[now]:[];
+  const {meta}=await db.prepare(`UPDATE fable_notice_events SET ${batchEdits[operation]}
+    WHERE is_deleted=0 AND is_archived=? AND id IN (SELECT value FROM json_each(?))`)
+    .bind(...timestamps,+archive,JSON.stringify(ids)).run();
+  return meta.changes;
+}
+
 // The dashboard disclosure can change only the read bit of a currently public event.
 export async function readVisibleNoticeEvent(db, id, administrator = false, now = Date.now()) {
   if (typeof id !== 'string' || !id.length || id.length > 310) return null;

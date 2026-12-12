@@ -44,7 +44,7 @@ import {onMounted,ref} from 'vue'
 import {adminApi} from '../../../utils/api'
 import {safeSubscriptionCode,subscriptionFailureText} from '../../../../shared/subscription-feedback.js'
 const emit=defineEmits(['notify'])
-const props=defineProps({selectedApiIndex:Number,enabled:Boolean})
+const props=defineProps({selectedApiIndex:Number,enabled:Boolean,syncOptions:Function})
 const draft=ref(null),items=ref([])
 const busy=ref(false),loaded=ref(false),error=ref('')
 const size=b=>{if(b==null)return '未提供';const units=['B','KiB','MiB','GiB','TiB','PiB'];let i=0;while(b>=1024&&i<units.length-1){b/=1024;i++}return b.toLocaleString('zh-CN',{maximumFractionDigits:2})+' '+units[i]}
@@ -70,6 +70,7 @@ async function run(action,opts={}){
         r.status===409?'插件或订阅配置已变化，请刷新页面重试。':'操作未完成。')
     }
     items.value=r.data.items
+    props.syncOptions?.(items.value)
     return true
   }catch{return report('操作未完成。')}finally{busy.value=false;loaded.value=true}
 }

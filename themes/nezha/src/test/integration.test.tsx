@@ -315,6 +315,46 @@ test("a public theme reuses the Turnstile verification on a new load", async () 
 	]);
 });
 
+test.each([true, false])("a bound subscription owns the card quota even when unavailable (%s)", async (available) => {
+	const transport = createTransport(true, false, false);
+	window.localStorage.setItem("showServices", "1");
+	vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+	const subscription = available ? {
+		available: true, quota: 20 * 1024 ** 3, remaining: 9 * 1024 ** 3, approximate: true, incomplete: true,
+		details: { officialUsed: 8 * 1024 ** 3, estimatedIncrement: 3 * 1024 ** 3, observedAt: now },
+	} : { available: false };
+	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		if (url.pathname === "/compat/komari/api/nodes")
+			return Response.json({ status: "success", data: [{
+				name: "Subscription card", subscription,
+				pool: { available: true, remaining: 50 * 1024 ** 3, billingRatio: 0.6, monthlyRatio: 0.5 },
+				node: { uuid: node.id, name: node.name, traffic_limit: null, traffic_limit_type: null },
+			}] });
+		if (url.pathname === "/api/history/all") return Response.json([]);
+		const response = await transport(input, init);
+		if (url.pathname !== "/api/config") return response;
+		const config = await response.json();
+		config.plugins.service_links = { enabled: true };
+		return Response.json(config);
+	});
+	mount(<SortProvider><Servers /></SortProvider>);
+	await screen.findByRole("heading", { name: "Subscription card" });
+	expect(screen.queryByText("50.0")).toBeNull();
+	if (available) {
+		expect(screen.getByText("≈9.0")).toBeTruthy();
+		const details = screen.getByLabelText("serviceLinks.subscription.details");
+		fireEvent.click(details);
+		expect(screen.getByText("serviceLinks.subscription.official")).toBeTruthy();
+		expect(screen.getByText("serviceLinks.subscription.increment")).toBeTruthy();
+		expect(screen.getByText("serviceLinks.subscription.incomplete")).toBeTruthy();
+	} else {
+		expect(screen.getByTitle("serviceLinks.subscription.unavailable")).toBeTruthy();
+		expect(screen.queryByLabelText("serviceLinks.subscription.details")).toBeNull();
+	}
+});
+
 test.each([200, 403, 503])("returning to the home route retains link cards during refresh (%s)", async (status) => {
 	const transport = createTransport(true, false, false);
 	const client = new QueryClient();

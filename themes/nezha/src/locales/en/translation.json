@@ -166,6 +166,7 @@
 	"serviceLinks": {
 		"status": {"offline": "Offline", "warn": "Degraded", "bad": "Abnormal"},
 		"checks": "Check details",
+		"subscription": {"unavailable": "Subscription quota unavailable", "details": "Subscription usage details", "quota": "Plan quota", "official": "Provider-reported usage", "increment": "Added since calibration (estimate)", "remaining": "Remaining subscription quota", "observed": "Last calibrated", "expiry": "Expires on", "expiresIn": "Expires in {{days}} days", "approximate": "Estimated remaining subscription quota", "incomplete": "Some counters are missing or reset. Estimated usage may be low."},
 		"pool": {"unavailable": "Shared quota unavailable", "details": "Shared quota details", "billing": "Billing cycle", "monthly": "Calendar month", "both": "Both", "used": "Used", "locked": "Locked", "available": "Available", "limit": "Limited by", "next": "Next reset"},
 		"reset": "Resets in {{days}} d",
 		"days": "{{days}}d",
