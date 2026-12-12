@@ -45,7 +45,7 @@ export default {
   publicNoticeGuestEnabled: "Mostrar avisos sin iniciar sesión",
   publicNoticeGuestShared: "Mostrar el mismo estado de lectura",
   publicNoticeAutoCleanup: "Limpiar avisos automáticamente",
-  publicNoticeAutoCleanupHint: "Sustituye las alertas cuando se recupera un nodo o se restablecen las cuotas de CF. Los avisos leídos caducan tras el plazo configurado, salvo los fijados o archivados.",
+  publicNoticeAutoCleanupHint: "Sustituye las alertas cuando se recupera un nodo o se restablecen las cuotas de CF. Los avisos leídos de recuperación, restablecimiento y renovación caducan tras el plazo configurado, salvo los fijados o archivados.",
   publicNoticeRetentionHours: "Conservar avisos leídos (horas)",
   cloudflareUsageResetNotice: "Cuotas de CF restablecidas",
   publicNoticeGuestDetails: "Permitir que los visitantes vean los detalles",

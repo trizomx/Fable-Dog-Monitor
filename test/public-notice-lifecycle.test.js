@@ -92,6 +92,30 @@ test('the opt-in setting replaces only corresponding notices and expires read re
   assert.ok((await events()).some(e=>e.id===cf[0].id));
   await maintainPublicNoticeLifecycle(DB,current,at+17*DAY+7_200_000);
   assert.ok(!(await events()).some(e=>e.id===cf[0].id));
+  const renewalAt=at+18*DAY;
+  const renewalKinds=['renewal_manual','renewal_auto','renewal_undo'];
+  for(const kind of [...renewalKinds,'expiry','billing','expiry_online']){
+    for(const state of ['read','unread','pinned','archived','old-read']){
+      const notice=kind+':'+state;
+      await DB.prepare(`INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,is_read,is_pinned,is_archived)
+        VALUES(?,'node-a',?,'notice',?,?,?,?)`).bind(notice,kind,renewalAt,+(state==='old-read'),+(state==='pinned'),+(state==='archived')).run();
+      if(['read','pinned','archived'].includes(state)) await updateNoticeEvent(DB,notice,{read:true},renewalAt);
+    }
+  }
+  await maintainPublicNoticeLifecycle(DB,current,renewalAt+7_199_999);
+  let active=new Set((await events()).map(e=>e.id));
+  assert.ok(renewalKinds.every(kind=>active.has(kind+':read')));
+  await maintainPublicNoticeLifecycle(DB,current,renewalAt+7_200_000);
+  active=new Set((await events()).map(e=>e.id));
+  const archived=new Set((await listNoticeEvents(DB,'archive')).events.map(e=>e.id));
+  for(const kind of renewalKinds){
+    assert.ok(!active.has(kind+':read'));
+    assert.ok(active.has(kind+':unread'));
+    assert.ok(active.has(kind+':pinned'));
+    assert.ok(active.has(kind+':old-read')); // no read timestamp means no guessed deadline
+    assert.ok(archived.has(kind+':archived'));
+  }
+  for(const kind of ['expiry','billing','expiry_online']) assert.ok(active.has(kind+':read'));
   assert.equal((await set(false)).status,200);
   await updateNoticeEvent(DB,pinned.id,{pinned:false});
   await maintainPublicNoticeLifecycle(DB,current,at+16*DAY); // stale caller settings cannot override saved off

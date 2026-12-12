@@ -45,7 +45,7 @@ export default {
   publicNoticeGuestEnabled: "Afficher les notifications aux visiteurs non connectés",
   publicNoticeGuestShared: "Même état de lecture pour les visiteurs",
   publicNoticeAutoCleanup: "Nettoyer automatiquement les notifications",
-  publicNoticeAutoCleanupHint: "Remplace les alertes lors du rétablissement ou de la réinitialisation des quotas CF. Les notifications lues expirent après le délai configuré, sauf si elles sont épinglées ou archivées.",
+  publicNoticeAutoCleanupHint: "Remplace les alertes lors du rétablissement ou de la réinitialisation des quotas CF. Les notifications lues de rétablissement, de réinitialisation et de renouvellement expirent après le délai configuré, sauf si elles sont épinglées ou archivées.",
   publicNoticeRetentionHours: "Conservation des notifications lues (heures)",
   cloudflareUsageResetNotice: "Quotas CF réinitialisés",
   publicNoticeGuestDetails: "Autoriser les visiteurs à consulter les détails",

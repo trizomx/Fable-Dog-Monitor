@@ -8,6 +8,9 @@ const ready = new WeakMap();
 const LIMIT = 100;
 const DAY = 86400000;
 
+export const timedCleanupEvents = `((phase='recovery' AND kind IN ('offline','cloudflare'))
+  OR (phase='notice' AND kind IN ('renewal_manual','renewal_auto','renewal_undo')))`;
+
 export function ensureEventLog(db) {
   if (!ready.has(db)) ready.set(db, db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS fable_notice_events (
@@ -32,9 +35,12 @@ export function ensureEventLog(db) {
       try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
       catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
     }
-    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_fable_notice_read_cleanup
-      ON fable_notice_events(read_at) WHERE is_deleted=0 AND is_archived=0 AND is_pinned=0 AND phase='recovery'
-        AND kind IN ('offline','cloudflare') AND is_read=1 AND read_at IS NOT NULL`).run();
+    await db.batch([
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_fable_notice_read_retention
+        ON fable_notice_events(read_at) WHERE is_deleted=0 AND is_archived=0 AND is_pinned=0
+          AND ${timedCleanupEvents} AND is_read=1 AND read_at IS NOT NULL`),
+      db.prepare('DROP INDEX IF EXISTS idx_fable_notice_read_cleanup')
+    ]);
   }).catch(error => { ready.delete(db); throw error; }));
   return ready.get(db);
 }

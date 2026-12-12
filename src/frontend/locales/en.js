@@ -45,7 +45,7 @@ export default {
   publicNoticeGuestEnabled: "Show notices to signed-out visitors",
   publicNoticeGuestShared: "Show the same unread state to visitors",
   publicNoticeAutoCleanup: "Automatically clean up notices",
-  publicNoticeAutoCleanupHint: "Replace alerts when a node recovers or CF quotas reset. Read recovery and reset notices expire after the configured retention period unless pinned or archived.",
+  publicNoticeAutoCleanupHint: "Replace alerts when a node recovers or CF quotas reset. Read recovery, reset, and renewal notices expire after the configured retention period unless pinned or archived.",
   publicNoticeRetentionHours: "Read notice retention (hours)",
   cloudflareUsageResetNotice: "CF quotas reset",
   publicNoticeGuestDetails: "Allow visitors to view details",

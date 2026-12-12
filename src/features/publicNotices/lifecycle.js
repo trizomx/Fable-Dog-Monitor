@@ -1,4 +1,4 @@
-import { ensureEventLog } from './events.js';
+import { ensureEventLog, timedCleanupEvents } from './events.js';
 
 const DAY = 86_400_000;
 const retentionMs = `COALESCE((SELECT CASE
@@ -36,7 +36,7 @@ export async function maintainPublicNoticeLifecycle(db, settings, now = Date.now
       AND ${policy} AND ${cfPolicy} AND EXISTS (SELECT 1 FROM fable_notice_events WHERE id=?)`).bind(prior,reset),
     // Match the existing delete semantics: tombstones prevent scheduled writes resurrecting a notice.
     db.prepare(`UPDATE fable_notice_events SET is_deleted=1 WHERE is_deleted=0 AND is_archived=0 AND is_pinned=0
-      AND phase='recovery' AND kind IN ('offline','cloudflare') AND is_read=1
+      AND ${timedCleanupEvents} AND is_read=1
       AND read_at IS NOT NULL AND read_at <= ? - ${retentionMs} AND ${policy}`).bind(now)
   ]);
 }

@@ -45,7 +45,7 @@ export default {
   publicNoticeGuestEnabled: "Tampilkan pemberitahuan untuk pengunjung",
   publicNoticeGuestShared: "Tampilkan status baca yang sama",
   publicNoticeAutoCleanup: "Bersihkan notifikasi secara otomatis",
-  publicNoticeAutoCleanupHint: "Ganti peringatan saat node pulih atau kuota CF direset. Notifikasi pemulihan dan reset yang dibaca kedaluwarsa setelah durasi yang ditentukan, kecuali disematkan atau diarsipkan.",
+  publicNoticeAutoCleanupHint: "Ganti peringatan saat node pulih atau kuota CF direset. Notifikasi pemulihan, reset, dan perpanjangan yang dibaca kedaluwarsa setelah durasi yang ditentukan, kecuali disematkan atau diarsipkan.",
   publicNoticeRetentionHours: "Retensi notifikasi yang dibaca (jam)",
   cloudflareUsageResetNotice: "Kuota CF direset",
   publicNoticeGuestDetails: "Izinkan pengunjung melihat detail",

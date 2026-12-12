@@ -45,7 +45,7 @@ export default {
   publicNoticeGuestEnabled: "未ログインの訪問者にも通知を表示",
   publicNoticeGuestShared: "訪問者にも既読状態を表示",
   publicNoticeAutoCleanup: "通知を自動で整理",
-  publicNoticeAutoCleanupHint: "ノードの復旧時や CF 使用枠のリセット時に警告を置き換えます。既読の復旧・リセット通知は、固定またはアーカイブされていない場合、設定した期間の経過後に削除されます。",
+  publicNoticeAutoCleanupHint: "ノードの復旧時や CF 使用枠のリセット時に警告を置き換えます。既読の復旧・リセット・更新関連の通知は、固定またはアーカイブされていない場合、設定した期間の経過後に削除されます。",
   publicNoticeRetentionHours: "既読通知の保持時間（時間）",
   cloudflareUsageResetNotice: "CF 使用枠をリセットしました",
   publicNoticeGuestDetails: "ゲストに詳細の表示を許可",

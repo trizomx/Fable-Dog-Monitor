@@ -45,7 +45,7 @@ export default {
   publicNoticeGuestEnabled: "未登入時顯示通知",
   publicNoticeGuestShared: "訪客使用登入使用者的顯示方式",
   publicNoticeAutoCleanup: "自動清理通知",
-  publicNoticeAutoCleanupHint: "節點恢復或 CF 額度重置時移除對應警報並發送新通知。恢復和重置通知已讀後依設定時間保留，已置頂或封存的通知不參與定時清理。",
+  publicNoticeAutoCleanupHint: "節點恢復或 CF 額度重置時移除對應警報並發送新通知。恢復、重置及續費類通知已讀後依設定時間保留，已置頂或封存的通知不參與定時清理。",
   publicNoticeRetentionHours: "已讀保留時間（小時）",
   cloudflareUsageResetNotice: "CF 額度已重置",
   publicNoticeGuestDetails: "允許訪客查看詳情",

@@ -1,3 +1,4 @@
+import { maintainPublicNoticeLifecycle } from '../src/features/publicNotices/lifecycle.js';
 import { manualRenewalPreset } from "../src/frontend/utils/manual-renewal.js";
 import { parseExpiryWallTime } from "../src/shared/expiry-schedule.js";
 import test from 'node:test';
@@ -107,6 +108,14 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
     traffic_period_started_at_ms:edge,traffic_next_reset_at_ms:newTime},'',now-1000,'1.1.5p');
   assert.equal((await getLatestMetrics(DB,id,await read())).traffic_period_started_at_ms,edge);
 
+  await saveSiteOptions(DB,{public_notice_auto_cleanup:'true'});
+  const manualNotice=(await listNoticeEvents(DB,'management')).events.find(e=>e.kind==='renewal_manual');
+  await updateNoticeEvent(DB,manualNotice.id,{read:true},now);
+  await maintainPublicNoticeLifecycle(DB,await settings(),now+day);
+  assert.ok(!(await listNoticeEvents(DB,'management')).events.some(e=>e.id===manualNotice.id));
+  assert.equal(JSON.parse((await read()).manual_renewal_record).id,renewalId);
+  await saveSiteOptions(DB,{public_notice_auto_cleanup:'false'});
+
   const undo=await admin('undo_manual_renewal',{id,renewal_id:renewalId});
   assert.equal(undo.status,200,await undo.clone().text());
   assert.equal((await undo.json()).server.expire_at_ms,edge);
@@ -145,7 +154,7 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   await checkExpiringServers(DB,{now});
   const ledger=await listNoticeEvents(DB,'signed-in');
   const byKind=kind=>ledger.events.filter(e=>e.kind===kind);
-  assert.equal(byKind('renewal_manual').length,3);
+  assert.equal(byKind('renewal_manual').length,2);
   assert.equal(byKind('renewal_undo').length,1);
   assert.equal(byKind('renewal_auto').length,2);
   const undoEvent=byKind('renewal_undo')[0];
@@ -162,7 +171,7 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.match(signed.headers.get('Cache-Control'),/no-store/);
   const signedFeed=(await signed.json()).features.fable_notice_events;
   assert.ok(signedFeed.events.some(e=>e.id===undoEvent.id));
-  assert.equal(signedFeed.unread,6);
+  assert.equal(signedFeed.unread,5);
   for (const shared of ['true','false']) {
     await saveSiteOptions(DB,{public_notice_guest_enabled:'true',public_notice_guest_shared:shared});
     const guestFeed=(await (await config(false)).json()).features.fable_notice_events;
