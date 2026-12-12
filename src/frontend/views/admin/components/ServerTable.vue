@@ -316,7 +316,8 @@ function startDrag(event, id) {
   if (!row) return
   try { handle.setPointerCapture(event.pointerId) } catch { /* Window listeners still track the gesture. */ }
   event.preventDefault()
-  handle.focus({ preventScroll: true })
+  // Pointer interaction must not leave a selected-looking focus ring.
+  if (document.activeElement === handle) handle.blur()
   drag = { handle, row, pointer: event.pointerId, id, x: event.clientX, y: event.clientY,
     startX: event.clientX, startY: event.clientY, inside: false, slot: -1 }
   window.addEventListener('pointermove', moveDrag)
