@@ -59,7 +59,7 @@ test("fresh load replays the original collapse with prefetched traffic points",a
 	mount(false);
 	const chart=await screen.findByTestId("subscription-chart");
 	expect(fixture.history).toHaveBeenCalledWith(fixture.node,expect.any(AbortSignal));
-	expect(Number(chart.getAttribute("data-count"))).toBeGreaterThanOrEqual(2);
+	await waitFor(()=>expect(Number(chart.getAttribute("data-count"))).toBeGreaterThanOrEqual(2));
 	expect(chart.getAttribute("data-restore")).toBe("false");
 });
 test("returning to a buffered curve does not replay the collapse",async()=>{

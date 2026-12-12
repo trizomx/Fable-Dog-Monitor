@@ -328,6 +328,23 @@ export function aggregateSubscriptionRates(
 	return subscriptionTraffic(members.map(() => undefined), link.allowPartialOnline, members, Date.now()).rates;
 }
 
+const subscriptionHistoryTimeoutMs = 5_000;
+const noTrendSamples: TrafficSample[] = [];
+
+async function fetchSubscriptionHistory(id: string, signal: AbortSignal) {
+	const request = new AbortController();
+	const abort = () => request.abort(signal.reason);
+	if (signal.aborted) abort();
+	else signal.addEventListener("abort", abort, { once: true });
+	const timer = window.setTimeout(() => request.abort(), subscriptionHistoryTimeoutMs);
+	try {
+		return await fetchLinkTrafficHistory(id, request.signal);
+	} finally {
+		window.clearTimeout(timer);
+		signal.removeEventListener("abort", abort);
+	}
+}
+
 function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; nodes: ReadonlyMap<string, NezhaServer> }) {
 	const {t} = useTranslation();
 	const {authorization, historySession} = useSiteConfig();
@@ -337,7 +354,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		[authorization, historySession, link.id, link.allowPartialOnline, link.serviceNodeIds]);
 	const histories = useQueries({queries:link.serviceNodeIds.map(id=>({
 		queryKey:["link-traffic-history",monitorOrigin,authorization,historySession,id] as const,
-		queryFn:({signal}:{signal:AbortSignal})=>fetchLinkTrafficHistory(id,signal),
+		queryFn:({signal}:{signal:AbortSignal})=>fetchSubscriptionHistory(id,signal),
 		enabled:nodes.has(id),
 		staleTime:90_000,
 		retry:false,
@@ -384,8 +401,11 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	}, [canReuse, cached, key, live, now, queryClient]);
 	const [trendStarted, setTrendStarted] = useState(false);
 	const [hadCurve, setHadCurve] = useState(restoreCurve);
-	const ready = chartSamples.length >= 2;
-	const showTrend = rates !== null && (ready || (!hadCurve && !awaitingHistory));
+	// On a cold start, show the original loading wave, not a live-only
+	// curve that would suddenly expand when the older points arrive.
+	const curvePoints = !hadCurve && awaitingHistory ? noTrendSamples : chartSamples;
+	const ready = curvePoints.length >= 2;
+	const showTrend = rates !== null && (ready || !hadCurve);
 	useEffect(() => {
 		if (showTrend) setTrendStarted(true);
 		if (showTrend && ready) setHadCurve(true);
@@ -419,7 +439,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				{/* No live reading is not a fresh mount: hide the chart during
 				    the gap, but keep its reveal state for the next report. */}
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
-					<CaliLinkTrafficChart points={chartSamples}
+					<CaliLinkTrafficChart points={curvePoints}
 						resumeAfterGap restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>

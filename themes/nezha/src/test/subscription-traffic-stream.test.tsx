@@ -28,7 +28,10 @@ function Dashboard() {
 	return lastData && <ServiceLinkCards servers={lastData.servers} />;
 }
 
-async function open(updates: MonitorUpdate[], partial = false, historyStatus = 200) {
+async function open(
+	updates: MonitorUpdate[], partial = false, historyStatus = 200,
+	historyResponse?: (signal?: AbortSignal | null) => Promise<Response>,
+) {
 	vi.useFakeTimers({ now: t });
 	const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
 	let socket: Socket;
@@ -53,7 +56,7 @@ async function open(updates: MonitorUpdate[], partial = false, historyStatus = 2
 	const paint = vi.spyOn(HomeDashCollapse.prototype, "setData");
 	const restore = vi.spyOn(HomeDashCollapse.prototype, "switchData");
 	const ids = updates.map(update => update.serverId);
-	vi.stubGlobal("fetch", async (input: string) => {
+	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
 		if (url.pathname === "/api/servers") return Response.json({
 			servers: ids.map(id => ({ id, name: id })),
@@ -65,7 +68,8 @@ async function open(updates: MonitorUpdate[], partial = false, historyStatus = 2
 				serviceNodeIds: ids, allowPartialOnline: partial, subscription: { available: false },
 			}],
 		});
-		if (url.pathname === "/api/history/all") return Response.json([], { status: historyStatus });
+		if (url.pathname === "/api/history/all")
+			return historyResponse ? historyResponse(init?.signal) : Response.json([], { status: historyStatus });
 		throw Error(url.pathname);
 	});
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -197,4 +201,47 @@ test("a 5 s reporting cadence plus browser batching never flashes an empty speed
 	expect(page.metrics()).toEqual(["—", "—"]);
 	expect(page.chart.closest("[hidden]")).not.toBeNull();
 	expect(page.speeds()).toEqual([2, 4, 6, 8, 10]);
+});
+
+test("cold start reveals one seeded curve when a late history response follows live reports", async () => {
+	let finishHistory!: (response: Response) => void;
+	const pending = new Promise<Response>(resolve => { finishHistory = resolve; });
+	const page = await open(boot, false, 200, () => pending);
+	page.connect();
+	await page.batch(a, sample(Date.now(), 6));
+	expect(page.metrics()).toEqual(["0.00", "6.00"]);
+	expect(page.engine.loading).toBe(true);
+	expect(page.speeds()).toEqual([]);
+
+	await act(async () => finishHistory(Response.json([
+		{ timestamp: t - 6_000, net_in_speed: 125_000_000, net_out_speed: 0 },
+		{ timestamp: t - 4_000, net_in_speed: 125_000, net_out_speed: 0 },
+	])));
+	await tick(100);
+	expect(page.metrics()).toEqual(["0.00", "6.00"]);
+	expect(page.engine.loading).toBe(true);
+	expect(page.speeds()).toEqual([1000, 1, 2, 4, 6]);
+	await tick(510);
+	expect(page.engine.loading).toBe(false);
+	expect(page.restore).not.toHaveBeenCalled();
+	expect(document.querySelector("canvas")).toBe(page.chart);
+});
+
+test("a stalled startup history request times out and falls back to live reports", async () => {
+	let aborted = false;
+	const page = await open(boot, false, 200, signal => new Promise<Response>((_resolve, reject) => {
+		signal?.addEventListener("abort", () => {
+			aborted = true;
+			reject(new DOMException("Timed out", "AbortError"));
+		}, { once: true });
+	}));
+	page.connect();
+	await tick(4_700);
+	expect(page.speeds()).toEqual([]);
+	expect(aborted).toBe(false);
+	await tick(850);
+	expect(aborted).toBe(true);
+	expect(page.speeds()).toEqual([2, 4]);
+	await tick(100);
+	expect(page.engine.loading).toBe(false);
 });
