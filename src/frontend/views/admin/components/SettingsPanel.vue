@@ -316,6 +316,15 @@
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeGuestDetails" :aria-checked="settings.public_notice_guest_details" :disabled="!settings.public_notice_enabled || !settings.public_notice_guest_enabled" @click="settings.public_notice_guest_details = !settings.public_notice_guest_details"><span aria-hidden="true"></span></button>
           </div>
           <div class="nz-basic-switch-row">
+            <div class="nz-basic-switch-label"><span>{{ trans.publicNoticeAutoCleanup }}</span><HelpTooltip :text="trans.publicNoticeAutoCleanupHint" /></div>
+            <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.publicNoticeAutoCleanup" :aria-checked="settings.public_notice_auto_cleanup" :disabled="!settings.public_notice_enabled" @click="settings.public_notice_auto_cleanup = !settings.public_notice_auto_cleanup"><span aria-hidden="true"></span></button>
+          </div>
+          <div v-if="settings.public_notice_auto_cleanup && settings.public_notice_enabled" class="form-group mb-0">
+            <label for="notice-retention-hours" class="form-label">{{ trans.publicNoticeRetentionHours }}</label>
+            <input id="notice-retention-hours" v-model.number="settings.public_notice_retention_hours" type="number"
+              min="1" max="8760" step="1" required class="form-input">
+          </div>
+          <div class="nz-basic-switch-row">
             <div class="nz-basic-switch-label"><span>{{ trans.cloudflareUsageFront || 'CF usage in notification bell' }}</span></div>
             <button type="button" class="nz-basic-switch" role="switch" :aria-label="trans.cloudflareUsageFront || 'CF usage in notification bell'" :aria-checked="!!settings.cloudflare_usage_front_enabled" @click="settings.cloudflare_usage_front_enabled = !settings.cloudflare_usage_front_enabled"><span aria-hidden="true"></span></button>
           </div>

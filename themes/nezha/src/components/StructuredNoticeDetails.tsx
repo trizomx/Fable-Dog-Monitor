@@ -55,7 +55,7 @@ export function StructuredNoticeDetails({
 	] : []).join(" ");
 	const status = item.kind === "offline" ? t(recovered ? "publicNotice.detailOnline" : "publicNotice.detailOffline")
 		: t(recovered ? "publicNotice.detailRecovered" : "publicNotice.detailAlerting");
-	const summary = isCloudflare ? t("publicNotice.cfAlertTitle") : needsManualAction ? t("publicNotice.detailExpiryOnlineTitle") : item.kind === "expiry" ? t("publicNotice.detailExpiryTitle")
+	const summary = isCloudflare ? t(recovered ? "publicNotice.recovery_cloudflare" : "publicNotice.cfAlertTitle") : needsManualAction ? t("publicNotice.detailExpiryOnlineTitle") : item.kind === "expiry" ? t("publicNotice.detailExpiryTitle")
 		: item.kind === "billing" ? t("publicNotice.detailBillingTitle")
 		: t(`publicNotice.${recovered ? "recovery_" : ""}${item.kind}`);
 	return <section data-notice-time-details="" data-structured-notice={item.kind}
@@ -76,7 +76,11 @@ export function StructuredNoticeDetails({
 					{formatExpiryInstant(item.renewal_to_ms,item.renewal_to_timezone,locale) || item.renewal_to_date || "—"}
 				</Field>
 				{item.kind === "renewal_auto" && <Field name={t("publicNotice.renewalSource")}>{t("publicNotice.renewalAutoHint")}</Field>}
-			</> : isCloudflare ? <>
+			</> : isCloudflare && recovered ? (
+				<Field name={t("publicNotice.cfUsageResetLabel")}>
+					<time dateTime={at.toISOString()}>{formatCloudflareQueryTime(at,locale,{zone:usageZone,exact:true,showOffset:true})}</time>
+				</Field>
+			) : isCloudflare ? <>
 				<Field name={t("publicNotice.detailMetric")}>
 					{isCloudflareNoticeMetric(item.metric) ? t(`publicNotice.cloudflare_short_${item.metric}`) : "—"}
 				</Field>
@@ -127,11 +131,11 @@ export function StructuredNoticeDetails({
 			</>}
 		</dl>
 		{measured.length > 0 && <p className="mt-1.5 text-end text-[10px] leading-4 text-muted-foreground">{t("publicNotice.detailMeasuredAndThreshold")}</p>}
-		<dl className="mt-3 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+		{!(isCloudflare && recovered) && <dl className="mt-3 border-t border-border/70 pt-3 text-xs text-muted-foreground">
 			<Field name={t(isCloudflare ? "publicNotice.cfUsagePreviousQuery" : "publicNotice.eventTime")}>
 				<time className="text-[11px]" dateTime={at.toISOString()}>{isCloudflare ? formatCloudflareQueryTime(at,locale,{zone:usageZone,exact:true,showOffset:true}) : noticeTime.withZone}</time>
 			</Field>
-		</dl>
+		</dl>}
 		{openUsage && <button type="button" className="mt-3 text-xs font-medium text-foreground underline underline-offset-2" onClick={openUsage}>{t("publicNotice.cfUsageOpenAlert")}</button>}
 		{readRetry && <button type="button" className="mt-3 text-xs text-muted-foreground underline" onClick={readRetry}>{t("publicNotice.readRetry")}</button>}
 	</section>;

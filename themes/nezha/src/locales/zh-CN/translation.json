@@ -52,6 +52,7 @@
 		"cloudflare_workersRequests": "Workers 请求量达到告警阈值",
 		"cloudflare_doRequests": "Durable Objects 请求量达到告警阈值（估算）",
 		"cloudflare_doDuration": "Durable Objects 运行时长达到告警阈值",
+		"recovery_cloudflare": "CF 额度已重置",
 		"cloudflare_summary": "CF 用量告警 · 最高一项已用 {{percent}}%",
 		"cloudflare_metricSummary": "{{metric}}已用 {{percent}}%",
 		"cloudflare_short_d1Read": "D1 读取",

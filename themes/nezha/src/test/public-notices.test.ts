@@ -112,3 +112,9 @@ it("opts into guest detail with an explicit flag independent of guest-dot mode",
 	expect(readNoticeLedger({...feed,guest_details:true})).toMatchObject({guestDetails:true,guestDot:false});
 	expect(readNoticeLedger({...feed,guest_details:true,mode:"guest-dot"})).toMatchObject({guestDetails:true,guestDot:true});
 });
+
+it("accepts a clean CF reset event as an unread recovery", () => {
+	const event = {id:"cloudflare-reset:2026-12-12", name:"Cloudflare", kind:"cloudflare", phase:"recovery", started_at:1797033600000, read:false};
+	const config = {version:1,more:false,events:[event],unread:1};
+	expect(readNoticeLedger(config)?.events).toEqual([event]);
+});

@@ -134,7 +134,14 @@ export function readNoticeLedger(value: unknown) {
 			const metric = isCloudflareNoticeMetric(e.metric) ? e.metric : undefined;
 			const percent = typeof e.usage_percent === "number" && Number.isFinite(e.usage_percent) &&
 				e.usage_percent >= 0 && e.usage_percent <= 1e6 ? e.usage_percent : undefined;
-			if (e.name !== "Cloudflare" || e.phase !== "notice" || (metric === undefined && percent === undefined)) return [];
+			if (e.name !== "Cloudflare") return [];
+			if (e.phase === "recovery") {
+				if (e.metric !== undefined || e.usage_percent !== undefined || e.alert_threshold !== undefined) return [];
+				return [{id:e.id,name:"Cloudflare",kind:"cloudflare",phase:"recovery",started_at:e.started_at,
+					...(typeof e.read === "boolean" ? {read:e.read} : {}),
+					...(typeof e.pinned === "boolean" ? {pinned:e.pinned} : {})}];
+			}
+			if (e.phase !== "notice" || (metric === undefined && percent === undefined)) return [];
 			// Only the public description and ordinary ledger metadata belong in these rows.
 			return [{
 				id: e.id, name: "Cloudflare", kind: "cloudflare", phase: "notice", started_at: e.started_at,

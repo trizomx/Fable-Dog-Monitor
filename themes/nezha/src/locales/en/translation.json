@@ -52,6 +52,7 @@
 		"cloudflare_workersRequests": "Workers requests reached the alert threshold",
 		"cloudflare_doRequests": "Durable Objects requests reached the alert threshold (estimated)",
 		"cloudflare_doDuration": "Durable Objects duration reached the alert threshold",
+		"recovery_cloudflare": "CF quotas reset",
 		"cloudflare_summary": "CF usage alert · Highest usage is {{percent}}%",
 		"cloudflare_metricSummary": "{{metric}}: {{percent}}% used",
 		"cloudflare_short_d1Read": "D1 reads",

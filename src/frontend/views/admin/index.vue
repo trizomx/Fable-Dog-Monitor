@@ -1009,6 +1009,8 @@ const settings = ref({
   public_notice_guest_enabled: true,
   public_notice_guest_shared: true,
   public_notice_guest_details: false,
+  public_notice_auto_cleanup: false,
+  public_notice_retention_hours: 24,
   cloudflare_usage_front_enabled: false,
   cloudflare_usage_guest_enabled: false,
   cloudflare_usage_display_timezone: CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE,
@@ -1645,6 +1647,8 @@ const loadSettings = async () => {
         public_notice_guest_enabled: settingsData.public_notice_guest_enabled !== 'false',
         public_notice_guest_shared: settingsData.public_notice_guest_shared !== 'false',
         public_notice_guest_details: settingsData.public_notice_guest_details === 'true',
+        public_notice_auto_cleanup: settingsData.public_notice_auto_cleanup === 'true',
+        public_notice_retention_hours: Number(settingsData.public_notice_retention_hours) || 24,
         cloudflare_usage_front_enabled: settingsData.cloudflare_usage_front_enabled === 'true',
         cloudflare_usage_guest_enabled: settingsData.cloudflare_usage_guest_enabled === 'true',
         cloudflare_usage_display_timezone: settingsData.cloudflare_usage_display_timezone || CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE,
@@ -1801,11 +1805,15 @@ const saveSettingsCard = async (section) => {
       appearance_options: { theme_options: themeOptions }
     }
   } else if (section === 'public-notices') {
+    const retentionInput = document.getElementById('notice-retention-hours')
+    if (retentionInput && !retentionInput.reportValidity()) return
     fields = {
       public_notice_enabled: String(settings.value.public_notice_enabled),
       public_notice_guest_enabled: String(settings.value.public_notice_guest_enabled),
       public_notice_guest_shared: String(settings.value.public_notice_guest_shared),
       public_notice_guest_details: String(settings.value.public_notice_guest_details),
+      public_notice_auto_cleanup: String(settings.value.public_notice_auto_cleanup),
+      public_notice_retention_hours: settings.value.public_notice_retention_hours,
       cloudflare_usage_front_enabled: String(settings.value.cloudflare_usage_front_enabled),
       cloudflare_usage_guest_enabled: String(settings.value.cloudflare_usage_guest_enabled),
       cloudflare_usage_display_timezone: settings.value.cloudflare_usage_display_timezone,

@@ -16,6 +16,7 @@
 		"cloudflare_workersRequests": "Workers のリクエスト数が警告しきい値に達しました",
 		"cloudflare_doRequests": "Durable Objects のリクエスト数が警告しきい値に達しました（推定）",
 		"cloudflare_doDuration": "Durable Objects の実行時間が警告しきい値に達しました",
+		"recovery_cloudflare": "CF 使用枠をリセットしました",
 		"cloudflare_summary": "CF 使用量の警告 · 最大使用率 {{percent}}%",
 		"cloudflare_metricSummary": "{{metric}}：{{percent}}% 使用済み",
 		"cloudflare_short_d1Read": "D1 読み取り",

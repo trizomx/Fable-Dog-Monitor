@@ -16,6 +16,7 @@
 		"cloudflare_workersRequests": "Les requêtes Workers ont atteint le seuil d’alerte",
 		"cloudflare_doRequests": "Les requêtes Durable Objects ont atteint le seuil d’alerte (estimation)",
 		"cloudflare_doDuration": "La durée d’exécution de Durable Objects a atteint le seuil d’alerte",
+		"recovery_cloudflare": "Quotas CF réinitialisés",
 		"cloudflare_summary": "Alerte d’utilisation CF · Utilisation maximale : {{percent}} %",
 		"cloudflare_metricSummary": "{{metric}} : {{percent}} % utilisés",
 		"cloudflare_short_d1Read": "Lectures D1",

@@ -127,6 +127,7 @@ function eventDot(item) {
 
 function eventLabel(item) {
   if (item.kind === 'cloudflare') {
+    if (item.phase === 'recovery') return props.trans.cloudflareUsageResetNotice
     const metric = props.trans.cloudflareUsageMetric?.[item.metric] || CLOUDFLARE_USAGE_LABELS[item.metric]
     if (metric && Number.isFinite(item.usage_percent)) {
       return (props.trans.cloudflareUsageSummary || '{metric} used {percent}%')

@@ -3,6 +3,7 @@ import { collectExpiryOnlineNotices } from './features/manualRenewal/overdueNoti
 import { CLOUDFLARE_USAGE_DEFAULT_DISPLAY_TIMEZONE, parseCloudflareUsageDisplayTimezone } from './shared/cloudflare-usage.js';
 import { canViewCloudflareUsage, readCloudflareUsage, checkCloudflareUsage } from './features/cloudflareUsage/store.js';
 import { advanceDueRenewals } from './features/renewal/store.js';
+import { maintainPublicNoticeLifecycle } from './features/publicNotices/lifecycle.js';
 import { collectPreciseDateNotices } from './features/publicNotices/events.js';
 import { AGENT_MIGRATION_PATH, AGENT_MIGRATION_PROOF_PATH, handleMigrationAgent, handleMigrationProof } from './features/agentMigration/handlers.js';
 import { AGENT_UPGRADE_PATH, handleAgentUpgrade } from './features/agentUpgrade/handlers.js';
@@ -572,6 +573,8 @@ export default {
         ctx.waitUntil(refreshDueLinkSubscriptions(env,now.getTime()).catch(() => {
           console.warn('[ServiceLinks] Could not refresh scheduled subscription usage');
         }));
+        try { await maintainPublicNoticeLifecycle(env.DB, siteSettings, now.getTime()); }
+        catch { console.warn('[PublicNotices] Could not clean up notifications'); }
         try { await checkCloudflareUsage(env.DB, siteSettings, now.getTime()); }
         catch { console.warn('[CloudflareUsage] Could not refresh account analytics'); }
       }

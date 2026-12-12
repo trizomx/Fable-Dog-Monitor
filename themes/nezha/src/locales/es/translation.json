@@ -16,6 +16,7 @@
 		"cloudflare_workersRequests": "Las solicitudes de Workers alcanzaron el umbral de alerta",
 		"cloudflare_doRequests": "Las solicitudes de Durable Objects alcanzaron el umbral de alerta (estimación)",
 		"cloudflare_doDuration": "El tiempo de ejecución de Durable Objects alcanzó el umbral de alerta",
+		"recovery_cloudflare": "Cuotas de CF restablecidas",
 		"cloudflare_summary": "Alerta de uso de CF · Uso máximo: {{percent}} %",
 		"cloudflare_metricSummary": "{{metric}}: {{percent}} % de uso",
 		"cloudflare_short_d1Read": "Lecturas de D1",

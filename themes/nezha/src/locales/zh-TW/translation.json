@@ -52,6 +52,7 @@
 		"cloudflare_workersRequests": "Workers 請求量達到警報門檻",
 		"cloudflare_doRequests": "Durable Objects 請求量達到警報門檻（估算）",
 		"cloudflare_doDuration": "Durable Objects 執行時間達到警報門檻",
+		"recovery_cloudflare": "CF 額度已重置",
 		"cloudflare_summary": "CF 用量警報 · 最高一項已用 {{percent}}%",
 		"cloudflare_metricSummary": "{{metric}}已用 {{percent}}%",
 		"cloudflare_short_d1Read": "D1 讀取",

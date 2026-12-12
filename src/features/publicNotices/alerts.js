@@ -1,3 +1,4 @@
+import { retireRecoveredOffline } from './lifecycle.js';
 import { appendTransition, ensureEventLog } from './events.js';
 
 // Separate from delivery/dedup history: opening or hiding the bell must never suppress a real notification.
@@ -70,7 +71,7 @@ export async function applyAlertObservations(db, observations, now = Date.now())
       const batch = observations.slice(offset, offset + 250);
       const up = batch.filter(x => x[2]), down = batch.filter(x => !x[2]);
       const stmts = [];
-      if (down.length) stmts.push(appendTransition(db, down, 'notice', now), appendTransition(db, down, 'recovery', now));
+      if (down.length) stmts.push(appendTransition(db, down, 'notice', now), appendTransition(db, down, 'recovery', now), retireRecoveredOffline(db, down));
       if (down.length) stmts.push(db.prepare(`DELETE FROM fable_active_notices
         WHERE (scope,server_id) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`).bind(JSON.stringify(down)));
       if (up.length) stmts.push(db.prepare(`INSERT INTO fable_active_notices(scope,server_id,started_at,detail)

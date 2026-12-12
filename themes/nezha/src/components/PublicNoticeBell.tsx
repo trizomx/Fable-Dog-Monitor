@@ -263,11 +263,11 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, guestDetails =
 							const isUnread = !guestDot && item.read === false && !currentAck?.ids.has(item.id);
 							const timestamp = item.started_at === undefined ? null : new Date(item.started_at);
 							const timeText = timestamp ? (item.kind === "cloudflare" ? formatCloudflareQueryTime(timestamp, locale, {exact:true,zone:usageZone}) : timeFormat.format(timestamp)) : "";
-							const usageTimeLabel = timestamp && item.kind === "cloudflare"
+							const usageTimeLabel = timestamp && item.kind === "cloudflare" && !recovered
 								? `${t("publicNotice.cfUsagePreviousQuery")}: ${formatCloudflareQueryTime(timestamp, locale, {exact:true,zone:usageZone,showOffset:true})}`
 								: undefined;
 							const clickable = timestamp && canOpenDetails(item);
-							const detailLabel = item.kind === "cloudflare" ? t("publicNotice.cfAlertTitle") : t("publicNotice.showTimeDetails", {name:item.name});
+							const detailLabel = item.kind === "cloudflare" ? t(recovered ? "publicNotice.recovery_cloudflare" : "publicNotice.cfAlertTitle") : t("publicNotice.showTimeDetails", {name:item.name});
 							return <li key={item.id} className={`relative grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
 								{clickable && (
 									<button type="button" aria-label={`${detailLabel}, ${usageTimeLabel ?? timeText}`} title={usageTimeLabel} data-notice-row-trigger=""

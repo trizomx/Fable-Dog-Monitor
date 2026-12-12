@@ -16,6 +16,7 @@
 		"cloudflare_workersRequests": "Permintaan Workers mencapai ambang peringatan",
 		"cloudflare_doRequests": "Permintaan Durable Objects mencapai ambang peringatan (perkiraan)",
 		"cloudflare_doDuration": "Durasi Durable Objects mencapai ambang peringatan",
+		"recovery_cloudflare": "Kuota CF direset",
 		"cloudflare_summary": "Peringatan penggunaan CF · Penggunaan tertinggi {{percent}}%",
 		"cloudflare_metricSummary": "{{metric}}: {{percent}}% terpakai",
 		"cloudflare_short_d1Read": "Pembacaan D1",

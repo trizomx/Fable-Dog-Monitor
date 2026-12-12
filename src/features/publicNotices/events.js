@@ -15,7 +15,7 @@ export function ensureEventLog(db) {
       phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, metric TEXT, expires_on TEXT,
       is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
       is_pinned INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
-      is_archived INTEGER NOT NULL DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0, read_at INTEGER,
       price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT, usage_percent REAL, detail TEXT,
       renewal_from_date TEXT, renewal_from_ms INTEGER, renewal_from_timezone TEXT,
       renewal_to_date TEXT, renewal_to_ms INTEGER, renewal_to_timezone TEXT
@@ -27,11 +27,14 @@ export function ensureEventLog(db) {
     for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['usage_percent','REAL'],['detail','TEXT'],
         ['renewal_from_date','TEXT'],['renewal_from_ms','INTEGER'],['renewal_from_timezone','TEXT'],
         ['renewal_to_date','TEXT'],['renewal_to_ms','INTEGER'],['renewal_to_timezone','TEXT'],
-        ['is_archived','INTEGER NOT NULL DEFAULT 0']]) {
+        ['is_archived','INTEGER NOT NULL DEFAULT 0'],['read_at','INTEGER']]) {
       if (fields.has(name)) continue;
       try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
       catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
     }
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_fable_notice_read_cleanup
+      ON fable_notice_events(read_at) WHERE is_deleted=0 AND is_archived=0 AND is_pinned=0 AND phase='recovery'
+        AND kind IN ('offline','cloudflare') AND is_read=1 AND read_at IS NOT NULL`).run();
   }).catch(error => { ready.delete(db); throw error; }));
   return ready.get(db);
 }
@@ -243,24 +246,27 @@ export async function archivedLegacyNoticeIds(db, ids) {
   return new Set(results.map(row => row.id));
 }
 
-export async function updateNoticeEvent(db, id, data) {
+export async function updateNoticeEvent(db, id, data, now = Date.now()) {
   if (typeof id !== 'string' || id.length > 310) return false;
   const fields = {read:'is_read',hidden:'is_hidden',pinned:'is_pinned',archived:'is_archived',deleted:'is_deleted'};
   const keys = Object.keys(fields).filter(key => Object.hasOwn(data,key));
   if (keys.length !== 1 || typeof data[keys[0]] !== 'boolean' || (keys[0] === 'deleted' && data.deleted !== true)) return false;
   await ensureEventLog(db);
-  const {meta} = await db.prepare(`UPDATE fable_notice_events SET ${fields[keys[0]]} = ? WHERE id = ? AND is_deleted = 0`).bind(+data[keys[0]],id).run();
+  const key = keys[0];
+  const stamp = key === 'read' ? ', read_at = CASE WHEN ? = 1 THEN COALESCE(read_at, ?) END' : '';
+  const {meta} = await db.prepare(`UPDATE fable_notice_events SET ${fields[key]} = ?${stamp} WHERE id = ? AND is_deleted = 0`)
+    .bind(+data[key],...(key === 'read' ? [+data.read,now] : []),id).run();
   return meta.changes > 0;
 }
 
 // The dashboard disclosure can change only the read bit of a currently public event.
-export async function readVisibleNoticeEvent(db, id, administrator = false) {
+export async function readVisibleNoticeEvent(db, id, administrator = false, now = Date.now()) {
   if (typeof id !== 'string' || !id.length || id.length > 310) return null;
   await ensureEventLog(db);
   const visible = visibleEvent(administrator);
   const [update, total] = await db.batch([
-    db.prepare(`UPDATE fable_notice_events SET is_read = 1 WHERE id = ? AND id IN
-      (SELECT e.id ${LIVE_EVENTS} AND e.id = ? AND ${visible})`).bind(id,id),
+    db.prepare(`UPDATE fable_notice_events SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id = ? AND id IN
+      (SELECT e.id ${LIVE_EVENTS} AND e.id = ? AND ${visible})`).bind(now,id,id),
     db.prepare(`SELECT count(*) AS n ${LIVE_EVENTS} AND e.is_read = 0 AND ${visible}`)
   ]);
   return update.meta.changes > 0 ? Number(total.results[0]?.n ?? 0) : null;
