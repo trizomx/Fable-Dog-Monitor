@@ -3,13 +3,14 @@ type Options = {
 	theme?: "light" | "dark";
 	loading?: boolean;
 	windowSecs?: number;
+	smoothCatchUp?: boolean;
 };
 export type TrafficChartRow = { time: number; download: number };
 
 export class HomeDashCollapse {
 	constructor(
 		canvas: HTMLCanvasElement,
-		options?: Options & { autoStart?: boolean },
+		options?: Options & { autoStart?: boolean; nowSeconds?: () => number },
 	);
 	setOptions(options: Options): void;
 	setData(rows: TrafficChartRow[]): void;

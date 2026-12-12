@@ -224,7 +224,7 @@ class HomeDashCollapse {
   constructor(canvas, {
     color='#22c55e', theme='dark', loading=true,
     width, height, referenceThreshold=AUTHOR.referenceThreshold,
-    autoStart=true, initialValue=0,
+    autoStart=true, initialValue=0, smoothCatchUp=false,
     nowSeconds=()=>Date.now()/1000
   }={}) {
     if (!(canvas instanceof HTMLCanvasElement)) throw new TypeError('Expected a canvas element');
@@ -236,6 +236,8 @@ class HomeDashCollapse {
     this.color=color;this.theme=theme;this.loading=loading;
     this.referenceThreshold=referenceThreshold;
     this.nowSeconds=nowSeconds;
+    this.smoothCatchUp=smoothCatchUp;
+    this.viewportPlayback=null;
     this.windowSecs=AUTHOR.windowSecs;
     this.viewWindowSecs=AUTHOR.windowSecs;
     this.data=[];
@@ -248,13 +250,15 @@ class HomeDashCollapse {
     this.frame=this.frame.bind(this);
     if(autoStart)this.start();
   }
-  setOptions({color,theme,loading,windowSecs}={}) {
+  setOptions({color,theme,loading,windowSecs,smoothCatchUp}={}) {
+    if(smoothCatchUp!==undefined)this.smoothCatchUp=!!smoothCatchUp;
     if(Number.isFinite(windowSecs)&&windowSecs>=AUTHOR.windowSecs)this.windowSecs=windowSecs;
     if(color!==undefined){if(this.switchMorph)this.switchMorph.color=color;else this.color=color;}
     if(theme!==undefined)this.theme=theme;
     if(loading!==undefined)this.loading=!!loading;
   }
   switchData(rows,{color=this.color,theme=this.theme}={}) {
+    this.viewportPlayback=null;
     const from=this.drawnPoints?.map(p=>p.slice());
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     this.switchMorph=from?.length>=2&&!reduced?{from,start:performance.now(),color,theme,oldColor:this.displayColor||this.color}:null;
@@ -305,6 +309,24 @@ class HomeDashCollapse {
     this.render(ms,dt);
     this.raf=requestAnimationFrame(this.frame);
   }
+  viewportLag(now,ms,windowSecs) {
+    const previous=this.viewportPlayback;
+    let lag=0,amount=0,start=ms;
+    if(previous) {
+      ({amount,start}=previous);
+      const progress=clamp((ms-start)/420);
+      lag=amount*(1-progress*progress*(3-2*progress));
+      // Subtract the time that actually elapsed between frames. Only an
+      // axis jump (not ordinary scrolling) starts a catch-up animation.
+      const jump=now-previous.now-Math.max(0,ms-previous.ms)/1000;
+      if(jump>.25) {
+        amount=lag=Math.min(windowSecs*.25,lag+jump);
+        start=ms;
+      }
+    }
+    this.viewportPlayback={now,ms,amount,start};
+    return lag;
+  }
   render(ms,dt=16.67) {
     const canvas=this.canvas,ctx=this.ctx;
     // clientWidth/clientHeight are CSS layout dimensions and do not include
@@ -338,6 +360,7 @@ class HomeDashCollapse {
     const u=this.reveal, q=this.loadingBlend;
     const visibleSeries=(!this.loading&&valid)?this.data:(u>.005?this.lastValid:[]);
     if(visibleSeries.length<2) {
+      this.viewportPlayback=null;
       if(q>.01)drawLoadingWave(ctx,w,h,pad,pal,ms,q);
       if(1-q>.01) {
         drawLoadingWave(ctx,w,h,pad,pal,ms,1-q,pal.gridLabel);
@@ -366,10 +389,13 @@ class HomeDashCollapse {
     const right=now+windowSecs*AUTHOR.futureRatio;
     const left=right-windowSecs;
     const rangeSeries=visibleSeries.filter(row=>row.time>=left-2&&row.time<=right);
-    // Keep two offscreen neighbours: removing a point while its
-    // spline segment is still under the left fade changes the visible contour.
-    // Range calculation keeps its original window; only drawing gets context.
-    const first=visibleSeries.findIndex(row=>row.time>=left-2);
+    let lag=0;
+    if(this.smoothCatchUp&&u===1&&!transition&&valid) lag=this.viewportLag(now,ms,windowSecs);
+    else this.viewportPlayback=null;
+    // Only presentation moves. Range and peak decisions use the exact same
+    // logical window; keep old neighbors so the left edge stays filled.
+    const displayLeft=left-lag;
+    const first=visibleSeries.findIndex(row=>row.time>=displayLeft-2);
     const selected=first>=0?visibleSeries.slice(Math.max(0,first-2)).filter(row=>row.time<=right):rangeSeries;
     if(rangeSeries.length<2) {eraseLeft(ctx,w,h,pad.left);return;}
     const lastTime=visibleSeries.at(-1)?.time;
@@ -388,7 +414,7 @@ class HomeDashCollapse {
       if(Math.abs(this.rangeMax-targetRange.max)<tol)this.rangeMax=targetRange.max;
     }
     const span=this.rangeMax-this.rangeMin||.001;
-    const toX=time=>pad.left+(time-left)/windowSecs*chartW;
+    const toX=time=>pad.left+(time-displayLeft)/windowSecs*chartW;
     const toY=value=>pad.top+(1-(value-this.rangeMin)/span)*chartH;
     const centerY=pad.top+chartH/2;
     const amplitude=chartH*AUTHOR.waveAmplitudeRatio;

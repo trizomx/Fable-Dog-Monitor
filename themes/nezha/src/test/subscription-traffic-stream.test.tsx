@@ -84,7 +84,7 @@ async function open(
 	const chart = container.querySelector("canvas")!;
 	expect(chart).toBeTruthy();
 	const engine = paint.mock.contexts[0] as unknown as {
-		reveal: number; loading: boolean; data: { value: number; time: number }[];
+		reveal: number; loading: boolean; smoothCatchUp: boolean; data: { value: number; time: number }[];
 	};
 	return {
 		chart, engine, restore,
@@ -244,4 +244,45 @@ test("a stalled startup history request times out and falls back to live reports
 	expect(page.speeds()).toEqual([2, 4]);
 	await tick(100);
 	expect(page.engine.loading).toBe(false);
+});
+
+test("an already revealed subscription chart eases its horizontal catch-up without changing real points or scale", async () => {
+	const page = await open(boot);
+	expect(page.engine.smoothCatchUp).toBe(true);
+	let wall = t / 1000;
+	const canvas = document.createElement("canvas");
+	const make = (smoothCatchUp: boolean) => new HomeDashCollapse(canvas, {
+		autoStart: false, loading: false, nowSeconds: () => wall, smoothCatchUp,
+	}) as HomeDashCollapse & {
+		drawnPoints: [number, number][]; rangeMin: number; rangeMax: number; reveal: number;
+	};
+	const smooth = make(true), original = make(false);
+	const initial = [{ time: wall - 3, download: 1 }, { time: wall, download: 3 }];
+	for (const chart of [smooth, original]) {
+		chart.switchData(initial);
+		chart.render(0);
+	}
+	wall += 7;
+	for (const chart of [smooth, original]) chart.render(7_000);
+	const held = smooth.drawnPoints[0][0];
+	wall += 1;
+	for (const chart of [smooth, original]) {
+		chart.render(8_000);
+		chart.setData([...initial, { time: wall, download: 80 }]);
+		chart.render(8_016);
+	}
+	const firstFrame = smooth.drawnPoints[0][0];
+	const immediatelyCaughtUp = original.drawnPoints[0][0];
+	expect(firstFrame).toBeCloseTo(held, 0);
+	expect(immediatelyCaughtUp).toBeLessThan(firstFrame - 5);
+	expect(smooth.rangeMin).toBe(original.rangeMin);
+	expect(smooth.rangeMax).toBe(original.rangeMax);
+	expect(smooth.reveal).toBe(1);
+
+	for (const chart of [smooth, original]) chart.render(8_216);
+	expect(smooth.drawnPoints[0][0]).toBeLessThan(firstFrame - 1);
+	expect(smooth.drawnPoints[0][0]).toBeGreaterThan(immediatelyCaughtUp + 1);
+	for (const chart of [smooth, original]) chart.render(8_520);
+	expect(smooth.drawnPoints).toEqual(original.drawnPoints);
+	expect(smooth.rangeMax).toBe(original.rangeMax);
 });

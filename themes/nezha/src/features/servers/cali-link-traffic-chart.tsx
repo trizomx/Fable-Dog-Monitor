@@ -62,12 +62,14 @@ export function CaliLinkTrafficChart({
 	points,
 	restoreCurve = false,
 	resumeAfterGap = false,
+	smoothCatchUp = false,
 	label,
 	warning,
 }: {
 	points: TrafficSample[];
 	restoreCurve?: boolean;
 	resumeAfterGap?: boolean;
+	smoothCatchUp?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
@@ -77,6 +79,7 @@ export function CaliLinkTrafficChart({
 	const input = useRef<TrafficChartRow[]>([]);
 	const hasRevealed = useRef(false);
 	const restoreOnMount = useRef(restoreCurve);
+	const smoothCatchUpOnMount = useRef(smoothCatchUp);
 	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useEffect(() => {
@@ -102,6 +105,7 @@ export function CaliLinkTrafficChart({
 			if (media.matches) inst.render(performance.now());
 		};
 		const updatePlayback = () => {
+			inst.setOptions({ smoothCatchUp: smoothCatchUpOnMount.current && !media.matches });
 			if (!onscreen || document.hidden || media.matches) {
 				inst.stop();
 				if (onscreen && !document.hidden && media.matches) {
