@@ -18,10 +18,12 @@ function add(){
     <p v-if="!card.checks?.length">未配置检查，仅展示流量。</p>
     <template v-else>
       <label class="aggregate">延迟汇总
-        <select :value="card.latencyMode || 'max'" @change="update({latencyMode:$event.target.value})">
-          <option value="max">最大值</option><option value="min">最小值</option>
-          <option value="avg">平均值</option><option value="sum">总和</option>
-        </select>
+        <span class="check-select">
+          <select :value="card.latencyMode || 'max'" @change="update({latencyMode:$event.target.value})">
+            <option value="max">最大值</option><option value="min">最小值</option>
+            <option value="avg">平均值</option><option value="sum">总和</option>
+          </select>
+        </span>
       </label>
       <label class="color-toggle">
         <input type="checkbox" :checked="card.latencyColor?.enabled" @change="setColor({enabled:$event.target.checked})" />

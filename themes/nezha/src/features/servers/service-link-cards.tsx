@@ -193,7 +193,9 @@ function LinkCard({
 	const fraction =
 		remaining !== null && limit ? Math.min(1, remaining / limit) : 0;
 	const now = new Date();
-	const reset = link.pool ? (link.pool.available ? link.pool.nextResetAt : undefined) : quota?.nextResetAt;
+	const reset = link.pool
+		? (link.pool.available ? link.pool.nextResetAt : link.pool.billingWindow?.nextResetAt)
+		: quota?.nextResetAt;
 	const days =
 		typeof reset === "number" && reset > 0
 			? Math.max(0, Math.ceil((reset - now.getTime()) / 86_400_000))

@@ -16,7 +16,7 @@ const transportFailure = (error, phase) => {
 // Use a tunnel to the validated origin IP, but verify the TLS certificate
 // against the original provider name. Do not use Worker startTls() against
 // the proxy socket: it does not reliably identify the tunneled origin.
-export async function readProxiedHeader({ url, targetIp, proxy, signal, dial, trust }) {
+export async function readProxiedHeader({ url, targetIp, proxy, signal, dial, trust, userAgent = SUBSCRIPTION_USER_AGENT }) {
   let socket;
   try {
     const connect = dial ?? (await import('cloudflare:sockets')).connect;
@@ -39,7 +39,7 @@ export async function readProxiedHeader({ url, targetIp, proxy, signal, dial, tr
       timeouts: { totalMs: 6500 },
       limits: { maxHeaderBytes: 16384 },
     });
-    const response = await client.fetch(url.href, { method:'GET', redirect:'manual', signal, credentials:'omit', headers:{'User-Agent':SUBSCRIPTION_USER_AGENT} });
+    const response = await client.fetch(url.href, { method:'GET', redirect:'manual', signal, credentials:'omit', headers:{'User-Agent':userAgent} });
     if (response.body) void response.body.cancel().catch(()=>{});
     checkSubscriptionResponse(response);
     return response.headers.get('subscription-userinfo');

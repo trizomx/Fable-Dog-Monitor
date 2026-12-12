@@ -10,6 +10,10 @@
             maxlength="2048" autocomplete="new-password" spellcheck="false" :disabled="busy" :required="!draft.id" />
         </label>
         <label>显示名称<input v-model.trim="draft.name" placeholder="可选，默认使用域名" maxlength="60" :disabled="busy" /></label>
+        <label>User-Agent
+          <input v-model="draft.userAgent" name="subscription-user-agent" :maxlength="SUBSCRIPTION_USER_AGENT_MAX_LENGTH"
+            :placeholder="SUBSCRIPTION_USER_AGENT" autocomplete="off" spellcheck="false" :disabled="busy" />
+        </label>
         <label class="proxy"><input v-model="draft.useProxy" type="checkbox" :disabled="busy" />通过 SOCKS5 查询</label>
         <label v-if="draft.useProxy">SOCKS5 地址
           <input v-model.trim="draft.proxy" type="password" :placeholder="draft.hadProxy ? '留空保留现有代理' : 'socks5://主机:端口'"
@@ -70,7 +74,7 @@
 <script setup>
 import {onMounted,ref} from 'vue'
 import {adminApi} from '../../../utils/api'
-import {safeSubscriptionCode,subscriptionFailureText} from '../../../../shared/subscription-feedback.js'
+import {normalizeSubscriptionUserAgent,safeSubscriptionCode,subscriptionFailureText,SUBSCRIPTION_USER_AGENT,SUBSCRIPTION_USER_AGENT_MAX_LENGTH} from '../../../../shared/subscription-feedback.js'
 const emit=defineEmits(['notify'])
 const props=defineProps({selectedApiIndex:Number,enabled:Boolean,nodes:{type:Array,default:()=>[]},nodesLoading:Boolean})
 const draft=ref(null),items=ref([])
@@ -94,7 +98,7 @@ async function run(action,opts={}){
         if(item){item.failed=true;item.failureCode=failureCode}
         return report(subscriptionFailureText(failureCode)+(item?.refreshedAt?'已保留上次成功结果。':''))
       }
-      return report(r.status===429?'请稍后再刷新。':r.status===400?'请核对 HTTPS 订阅链接、SOCKS5 地址或刷新间隔。':
+      return report(r.status===429?'请稍后再刷新。':r.status===400?'请核对 HTTPS 订阅链接、SOCKS5 地址、User-Agent 或刷新间隔。':
         r.status===409?'插件或订阅配置已变化，请刷新页面重试。':'操作未完成。')
     }
     items.value=r.data.items
@@ -109,10 +113,10 @@ function addService(event){
   event.target.value=''
 }
 function startNew(){
-  draft.value={id:null,name:'',url:'',proxy:'',useProxy:false,hadProxy:false,auto:false,hours:24,card:initialCard(true)}
+  draft.value={id:null,name:'',url:'',userAgent:SUBSCRIPTION_USER_AGENT,proxy:'',useProxy:false,hadProxy:false,auto:false,hours:24,card:initialCard(true)}
 }
 function edit(item){
-  draft.value={id:item.id,name:item.name,url:'',proxy:'',useProxy:item.hasProxy,hadProxy:item.hasProxy,auto:item.autoHours>0,hours:item.autoHours||24,card:{...initialCard(),...item.card,estimateNodes:[...(item.card?.estimateNodes||[])]}}
+  draft.value={id:item.id,name:item.name,url:'',userAgent:item.userAgent??SUBSCRIPTION_USER_AGENT,proxy:'',useProxy:item.hasProxy,hadProxy:item.hasProxy,auto:item.autoHours>0,hours:item.autoHours||24,card:{...initialCard(),...item.card,estimateNodes:[...(item.card?.estimateNodes||[])]}}
 }
 async function save(){
   const f=draft.value
@@ -122,7 +126,12 @@ async function save(){
     emit('notify',{type:'error',message:error.value})
     return
   }
-  const opts={name:f.name,autoHours:f.auto?f.hours:0,card:f.card}
+  if(normalizeSubscriptionUserAgent(f.userAgent)===null){
+    error.value='User-Agent 须为不超过 256 个可打印 ASCII 字符。'
+    emit('notify',{type:'error',message:error.value})
+    return
+  }
+  const opts={name:f.name,userAgent:f.userAgent,autoHours:f.auto?f.hours:0,card:f.card}
   if(f.id)opts.id=f.id
   if(f.url)opts.url=f.url
   if(!f.useProxy&&f.hadProxy)opts.proxy=null

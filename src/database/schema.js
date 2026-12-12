@@ -572,13 +572,22 @@ export async function getDashboardLatencyHistory(db, servers, options = {}) {
 export async function pruneHistory(db, now = Date.now()) {
   await initDatabase(db);
   const cutoff = now - MAX_HISTORY_HOURS * 3_600_000;
-  const { results: partitions } = await db.prepare(
-    'SELECT DISTINCT history_partition_id FROM servers WHERE history_partition_id > 0'
-  ).all();
+  const poolCutoff = now - 32 * 24 * 3_600_000;
+  // Preserve enough samples around the first day of a 31-day UTC+8 month,
+  // but only in partitions for configured, public traffic-pool members.
+  const { results: partitions } = await db.prepare(`
+    WITH members AS (
+      SELECT DISTINCT m.value AS id FROM settings AS st,
+      json_each(st.value, '$.trafficPools.pools') AS p, json_each(p.value, '$.members') AS m
+      WHERE st.key='plugin:service-links:policy' AND json_extract(st.value,'$.enabled')=1
+    )
+    SELECT DISTINCT s.history_partition_id, members.id IS NOT NULL AND s.is_hidden='0' AS retain_pool_month
+    FROM servers s LEFT JOIN members ON s.id=members.id WHERE s.history_partition_id>0
+  `).all();
   const removeExpired = db.prepare('DELETE FROM metrics_history WHERE id >= ? AND id < ?');
   for (let offset = 0; offset < partitions.length; offset += 20) {
-    const statements = partitions.slice(offset, offset + 20).map(({ history_partition_id }) => {
-      const { startId, endId } = getHistoryIdRange(history_partition_id, null, cutoff);
+    const statements = partitions.slice(offset, offset + 20).map(({ history_partition_id, retain_pool_month }) => {
+      const { startId, endId } = getHistoryIdRange(history_partition_id, null, retain_pool_month ? poolCutoff : cutoff);
       return removeExpired.bind(startId, endId);
     });
     await db.batch(statements);

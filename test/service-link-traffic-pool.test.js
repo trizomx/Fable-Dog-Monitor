@@ -2,18 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Miniflare} from 'miniflare';
 import worker from '../src/index.js';
-import {initDatabase} from '../src/database/schema.js';
+import {initDatabase,pruneHistory} from '../src/database/schema.js';
 import {buildHistoryId} from '../src/database/indexOptimization.js';
 import {generateToken} from '../src/middleware/auth.js';
 import {clearSiteSettingsCache} from '../src/utils/settings.js';
 import {SERVICE_LINKS_PACKAGE} from '../src/plugins/serviceLinks/package.js';
 import {KOMARI_COMPAT_PACKAGE} from '../src/plugins/komariCompat/package.js';
-import {calendarMonth,poolSummary,normalizeTrafficPools,windowUsage} from '../src/plugins/serviceLinks/trafficPool.js';
+import {calendarMonth,poolSummary,normalizeTrafficPools,windowUsage,calculateTrafficPool} from '../src/plugins/serviceLinks/trafficPool.js';
 import {loadUsage,parseUserinfo} from '../src/plugins/serviceLinks/subscriptions.js';
 const ids=['00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002'];
 const pool={id:'00000000-0000-4000-8000-000000000003',name:'本地示例池',members:ids,cards:[ids[0]]};
 const MIN=60000,G=1024**3,bill=Date.UTC(2026,10,15),next=Date.UTC(2026,11,15);
 const now=Date.UTC(2026,11,1)-8*60*MIN+25*MIN,month=calendarMonth(now).start;
+const monthEnd=calendarMonth(now).next;
+const singleMonthly=30*G;
+const otherMonthly=78*G;
+const combinedMonthly=singleMonthly+otherMonthly;
+const window=(quota,used,nextResetAt)=>({quota,used,remaining:quota-used,...(nextResetAt?{nextResetAt}:{})});
 async function seed(DB){
  for(const [i,n] of ids.entries()){
   await DB.prepare(`INSERT INTO servers(id,name,is_hidden,history_partition_id,timestamp,traffic_limit,traffic_calc_type,
@@ -34,6 +39,13 @@ test('limits, gaps, resets, and distinct two-period balances',()=>{
  assert.equal(windowUsage([row(-1,100,200),row(5,110,210),row(45,120,260)],month),null);
  assert.equal(windowUsage([row(-1,100,200),row(5,110,210),row(15,2,260)],month),null);
  assert.deepEqual(windowUsage([row(-1,100,200),row(5,110,210),row(15,2,3)],month),{rx:12,tx:13});
+ assert.deepEqual(windowUsage([row(0,100,200),row(5,130,230)],month),{rx:30,tx:30});
+ assert.deepEqual(windowUsage([row(0,100,200)],month),{rx:0,tx:0});
+ assert.equal(windowUsage([row(-2,100,200),row(2,2,3)],month),null);
+ assert.deepEqual(windowUsage([row(-2,100,200),row(2,120,240)],month),{rx:20,tx:40});
+ const reboot={...row(10,2,250),boot_time:month+7*MIN};
+ assert.deepEqual(windowUsage([row(0,10,100),row(5,20,110),reboot],month),{rx:12,tx:260});
+ assert.equal(windowUsage([row(0,10,100),row(5,20,110),row(10,2,250)],month),null);
  const s=poolSummary(100,80,30,3,2,false,1);
  assert.deepEqual([s.used,s.locked,s.remaining,s.limiting,s.nextResetAt],[30,50,20,'billing',3]);
 });
@@ -52,13 +64,13 @@ test('quota transport reads headers only and never follows a redirect or makes a
  const stats=await loadUsage(endpoint,net('93.184.216.34',()=>new Response(null,{headers:{'subscription-userinfo':'upload=12;download=18;total=100;expire=1900000000'}})));
  assert.equal(stats.used,30);
 });
-test('real plugin API: independent billing 350, natural month 108, quota 750 GiB',async t=>{
+test('real plugin API: independent billing 350, cutoff-based natural month, quota 750 GiB',async t=>{
  const realNow=Date.now;Date.now=()=>now;t.after(()=>{Date.now=realNow});
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
  t.after(()=>mf.dispose());const DB=await mf.getD1Database('DB'),env={DB,API_SECRET:'test-only'};
  await initDatabase(DB);const cfg={is_public:'true',turnstile_enabled:'false',jwt_secret:'s'.repeat(32),show_tf:'true'};
  await DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('site_options',?)").bind(JSON.stringify(cfg)).run();
- const token=await generateToken(env,cfg);
+ let token=await generateToken(env,cfg);
  const req=(p,o)=>worker.fetch(new Request('https://dashboard.fixture.example'+p,o),env,{waitUntil(){}});
  const admin=(action,extra={},authenticated=true)=>req('/admin/api',{method:'POST',body:JSON.stringify({action,...extra}),
    headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer '+token}:{})}});
@@ -81,17 +93,25 @@ test('real plugin API: independent billing 350, natural month 108, quota 750 GiB
  assert.equal((await admin('set_link_traffic_pools',{pools:[single]})).status,200);
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'refresh'});
  assert.equal((await admin('refresh_link_traffic_pool',{id:single.id})).status,200);
- assert.deepEqual((await contents())[0].pool,{available:true,remaining:150*G,nextResetAt:next,approximate:true,billingRatio:0.6,monthlyRatio:0.88});
+ assert.deepEqual((await contents())[0].pool,{available:true,remaining:150*G,nextResetAt:next,approximate:true,billingRatio:0.6,monthlyRatio:(250*G-singleMonthly)/(250*G)});
  assert.equal((await admin('refresh_link_traffic_pool',{id:single.id})).status,200);
  assert.equal((await admin('refresh_link_traffic_pool',{id:single.id},false)).status,401);
  await DB.prepare("UPDATE servers SET traffic_reset_time=NULL,traffic_reset_timezone=NULL WHERE id=?").bind(ids[0]).run();
  let refreshedSingle=await (await admin('refresh_link_traffic_pool',{id:single.id})).json();
- assert.deepEqual(refreshedSingle.results[single.id],{available:false,reason:'schedule',scheduleIssue:'notConfigured'});
- assert.deepEqual((await contents())[0].pool,{available:false,reason:'schedule'});
- await DB.prepare("UPDATE servers SET traffic_reset_time='01:00:00',traffic_reset_timezone='UTC' WHERE id=?").bind(ids[0]).run();
- refreshedSingle=await (await admin('refresh_link_traffic_pool',{id:single.id})).json();
- assert.deepEqual(refreshedSingle.results[single.id],{available:false,reason:'schedule',scheduleIssue:'notConfirmed'});
- await DB.prepare("UPDATE servers SET traffic_reset_time='00:00:00' WHERE id=?").bind(ids[0]).run();
+ assert.equal(refreshedSingle.results[single.id].available,false);
+ assert.deepEqual((await contents())[0].pool,{available:false,reason:'schedule',
+  billingWindow:window(250*G,100*G),monthlyWindow:window(250*G,singleMonthly,monthEnd)});
+ await DB.prepare("UPDATE servers SET traffic_reset_time='00:00:00',traffic_reset_timezone='UTC' WHERE id=?").bind(ids[0]).run();
+ // Agent confirmed the next reset but the newest rule has not crossed it yet.
+ const recur=`r1|months|${next/1000}|UTC|1`;
+ await DB.prepare('UPDATE servers SET traffic_reset_recurrence=? WHERE id=?').bind(recur,ids[0]).run();
+ await DB.prepare('UPDATE metrics_history SET traffic_reset_key=?,traffic_period_started_at_ms=0 WHERE server_id=?')
+  .bind(recur,ids[0]).run();
+ await admin('refresh_link_traffic_pool',{id:single.id});
+ assert.equal((await contents())[0].pool.remaining,150*G);
+ await DB.prepare('UPDATE servers SET traffic_reset_recurrence=NULL WHERE id=?').bind(ids[0]).run();
+ await DB.prepare("UPDATE metrics_history SET traffic_reset_key='15|00:00:00|UTC',traffic_period_started_at_ms=? WHERE server_id=?")
+  .bind(bill,ids[0]).run();
  const other={...single,id:'00000000-0000-4000-8000-000000000004',cards:[]};
  assert.equal((await admin('set_link_traffic_pools',{pools:[single,other]})).status,400);
  const separate={...other,members:[ids[1]]};
@@ -108,12 +128,12 @@ test('real plugin API: independent billing 350, natural month 108, quota 750 GiB
  assert.deepEqual((await contents())[0].pool,{available:false,reason:'refresh'});
  const refreshed=await admin('refresh_link_traffic_pool',{id:pool.id});assert.equal(refreshed.status,200);
  const hidden=await contents(), hiddenPool=hidden[0].pool;
- assert.deepEqual(hiddenPool,{available:true,remaining:400*G,nextResetAt:next,approximate:true,billingRatio:400/750,monthlyRatio:642/750});
+ assert.deepEqual(hiddenPool,{available:true,remaining:400*G,nextResetAt:next,approximate:true,billingRatio:400/750,monthlyRatio:(750*G-combinedMonthly)/(750*G)});
  assert.equal((await admin('set_link_traffic_pool_visibility',{showPoolDetails:true},false)).status,401);
  assert.equal((await admin('set_link_traffic_pool_visibility',{showPoolDetails:'true'})).status,400);
  assert.equal((await admin('set_link_traffic_pool_visibility',{showPoolDetails:true})).status,200);
  const cards=await contents(),s=cards[0].pool,d=s.details;
- assert.deepEqual([d.quota/G,d.billingUsed/G,d.monthlyUsed/G,s.remaining/G,d.used/G,d.locked/G,d.limiting,s.nextResetAt,s.approximate],[750,350,108,400,108,242,'billing',next,true],JSON.stringify(s));
+ assert.deepEqual([d.quota/G,d.billingUsed/G,d.monthlyUsed/G,s.remaining/G,d.used/G,d.locked/G,d.limiting,s.nextResetAt,s.approximate],[750,350,combinedMonthly/G,400,combinedMonthly/G,350-combinedMonthly/G,'billing',next,true],JSON.stringify(s));
  const combined=(await contents(path+'&checks=2&pools=1'))[0];
  assert.deepEqual(combined.pool,s);
  assert.deepEqual(combined.presentation,{warning:null,sourceOffline:false,checks:[{nodeName:'上海 → 东京',taskName:'出口 TCP',latencyMs:43}]});
@@ -128,7 +148,61 @@ test('real plugin API: independent billing 350, natural month 108, quota 750 GiB
  await DB.prepare("UPDATE servers SET is_hidden='0' WHERE id=?").bind(ids[1]).run();
  await DB.prepare("DELETE FROM metrics_history WHERE server_id=? AND timestamp<?").bind(ids[1],month).run();
  await admin('refresh_link_traffic_pool',{id:pool.id});
- assert.deepEqual((await contents())[0].pool,{available:false,reason:'history'});
+ assert.deepEqual((await contents())[0].pool,{available:false,reason:'history',billingWindow:window(750*G,350*G,next)});
+ const patch=(usedBytes,authorized=true)=>admin('set_link_traffic_pool_monthly_usage',{id:pool.id,usedBytes},authorized);
+ assert.equal((await patch(80*G,false)).status,401);
+ assert.equal((await patch(-1)).status,400);
+ const corrected=(await (await patch(80*G)).json());
+ assert.equal(corrected.monthlyCorrections[pool.id],80*G);
+ assert.equal(corrected.results[pool.id].monthlyUsed,80*G);
+ assert.equal(corrected.results[pool.id].billingUsed,350*G);
+ const later=month+26*MIN;
+ await DB.prepare(`INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx,net_rx_monthly,net_tx_monthly,
+  agent_version,traffic_reset_key,traffic_period_started_at_ms,traffic_next_reset_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+  .bind(buildHistoryId(1,later),ids[0],later,133*G,318*G,103*G,30*G,'1.1.5p','15|00:00:00|UTC',bill,next).run();
+ Date.now=()=>later+1000;
+ const correctedLater=(await (await admin('refresh_link_traffic_pool',{id:pool.id})).json()).results[pool.id];
+ assert.equal(correctedLater.monthlyUsed,83*G);
+ assert.equal(correctedLater.billingUsed,353*G);
+ Date.now=()=>monthEnd+1000;
+ token=await generateToken(env,cfg);
+ assert.deepEqual((await (await admin('list_link_traffic_pools')).json()).monthlyCorrections,{});
+ assert.equal((await contents())[0].pool.monthlyWindow,undefined);
+ Date.now=()=>later+1000;
+ token=await generateToken(env,cfg);
+ assert.equal((await patch(null)).status,200);
+ assert.deepEqual((await (await admin('list_link_traffic_pools')).json()).monthlyCorrections,{});
  await DB.prepare("UPDATE settings SET value=json_set(value,'$.show_tf','false') WHERE key='site_options'").run();clearSiteSettingsCache();
  assert.ok(!('pool' in (await contents())[0]));
+});
+
+test('a node registered mid-month starts at its first observed counters, not its lifetime bytes',async t=>{
+ const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+ t.after(()=>mf.dispose());const db=await mf.getD1Database('DB');
+ await (await import("../src/database/schema.js?first-pool-sample")).initDatabase(db);
+ const n={id:ids[0],timestamp:month+12*MIN,history_partition_id:7,traffic_limit:250,traffic_calc_type:'dl',reset_day:15};
+ await db.prepare("INSERT INTO servers(id,name,is_hidden,history_partition_id,timestamp) VALUES (?,'New','0',?,?)").bind(n.id,n.history_partition_id,n.timestamp).run();
+ for(const [at,raw,bill] of [[month+14*MIN,900*G,0],[month+16*MIN,910*G,10*G]]){
+  await db.prepare('INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx,net_rx_monthly,net_tx_monthly) VALUES (?,?,?,?,?,?,?)')
+   .bind(buildHistoryId(7,at),n.id,at,raw,300*G,bill,0).run();
+  const v=await calculateTrafficPool(db,{members:[n.id]},new Map([[n.id,n]]),at+1000);
+  assert.deepEqual(v.billingWindow,window(250*G,bill));
+  assert.deepEqual(v.monthlyWindow,window(250*G,bill,monthEnd));
+ }
+});
+
+test('pruning keeps 31-day month boundary only for public pool members',async t=>{
+ const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+ t.after(()=>mf.dispose());const db=await mf.getD1Database('DB');
+ await (await import("../src/database/schema.js?pool-retention")).initDatabase(db);
+ const endpoint=month+31*24*60*MIN-60*MIN;
+ const prior=month-MIN,tooOld=endpoint-33*24*60*MIN;
+ for(const [idx,id] of ids.entries()){
+  await db.prepare("INSERT INTO servers(id,name,is_hidden,history_partition_id,timestamp) VALUES (?,'Node','0',?,?)").bind(id,idx+1,tooOld-MIN).run();
+  for(const at of [tooOld,prior])await db.prepare('INSERT INTO metrics_history(id,server_id,timestamp) VALUES (?,?,?)').bind(buildHistoryId(idx+1,at),id,at).run();
+ }
+ await db.prepare("INSERT INTO settings(key,value) VALUES ('plugin:service-links:policy',?)")
+  .bind(JSON.stringify({enabled:true,trafficPools:{pools:[{members:[ids[0]]}]}})).run();
+ await pruneHistory(db,endpoint);
+ assert.deepEqual((await db.prepare('SELECT server_id,timestamp FROM metrics_history').all()).results,[{server_id:ids[0],timestamp:prior}]);
 });

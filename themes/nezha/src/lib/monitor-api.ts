@@ -126,7 +126,19 @@ export async function fetchCachedCloudflareUsage(signal?: AbortSignal) {
 	return readCloudflareUsage(await read<unknown>("/api/cloudflare-usage", signal, undefined, false));
 }
 
-export type ServiceLinkPool = { available: false } | {
+export type ServiceLinkPoolWindow = {
+	quota: number;
+	used: number;
+	remaining: number;
+	nextResetAt?: number;
+};
+
+export type ServiceLinkPool = {
+	available: false;
+	reason?: string;
+	billingWindow?: ServiceLinkPoolWindow;
+	monthlyWindow?: ServiceLinkPoolWindow;
+} | {
 	available: true;
 	remaining: number;
 	nextResetAt: number;
@@ -165,6 +177,34 @@ export type StandaloneSubscriptionLink = {
 	allowPartialOnline: boolean;
 };
 
+function readPoolWindow(value: unknown): ServiceLinkPoolWindow | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const { quota, used, remaining, nextResetAt } = value as Record<string, unknown>;
+	if (typeof quota !== "number" || !Number.isSafeInteger(quota) || quota <= 0 ||
+		typeof used !== "number" || !Number.isSafeInteger(used) || used < 0 ||
+		typeof remaining !== "number" || !Number.isSafeInteger(remaining) || remaining !== Math.max(0, quota - used)) return undefined;
+	return {
+		quota, used, remaining,
+		...(typeof nextResetAt === "number" && Number.isSafeInteger(nextResetAt) &&
+			nextResetAt > 0 && nextResetAt <= 253402300800000 ? { nextResetAt } : {}),
+	};
+}
+
+export function readServiceLinkPool(value: unknown): ServiceLinkPool | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const pool = value as Record<string, unknown>;
+	if (pool.available === true) return value as ServiceLinkPool;
+	if (pool.available !== false) return { available: false };
+	const billingWindow = readPoolWindow(pool.billingWindow);
+	const monthlyWindow = readPoolWindow(pool.monthlyWindow);
+	return {
+		available: false,
+		...(typeof pool.reason === "string" ? {reason: pool.reason} : {}),
+		...(billingWindow ? {billingWindow} : {}),
+		...(monthlyWindow ? {monthlyWindow} : {}),
+	};
+}
+
 const publicNodeId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 export function readServiceLinks(entries: unknown[]): (ServiceLink | StandaloneSubscriptionLink)[] {
 	const seen = new Set<string>();
@@ -188,7 +228,7 @@ export function readServiceLinks(entries: unknown[]): (ServiceLink | StandaloneS
 		if (!node || typeof node.uuid !== "string" || !node.uuid) return [];
 		// Ordinary cards remain independent of subscription quotas.
 		return [{name:typeof item.name === "string" ? item.name : null, node,
-			pool:item.pool as ServiceLinkPool | undefined, presentation:item.presentation as ServiceLink["presentation"]}];
+			pool:readServiceLinkPool(item.pool), presentation:item.presentation as ServiceLink["presentation"]}];
 	});
 }
 

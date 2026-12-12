@@ -1,27 +1,60 @@
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import type { ServiceLinkPool } from "@/lib/monitor-api";
+import type { ServiceLinkPool, ServiceLinkPoolWindow } from "@/lib/monitor-api";
 
 const size = (n: number) => n >= 1024 ** 4 ? [(n / 1024 ** 4).toFixed(2), "TiB"] : [(n / 1024 ** 3).toFixed(1), "GiB"];
 
+type Cycle = "billing" | "monthly";
+
+function PoolRings({ratios}: { ratios: readonly [Cycle, number][] }) {
+	return <svg className="link-ring link-pool-ring" viewBox="0 0 36 36" aria-hidden="true">
+		{ratios.map(([cycle,ratio])=>{
+			const percent=100*ratio;
+			const isMonthly=cycle==="monthly";
+			const tint=isMonthly ? 58*Math.max(0,Math.min(1,(percent-45)/35)) : 0;
+			const radius=isMonthly ? 9 : 15;
+			return <g key={cycle} data-cycle={cycle}>
+				<circle className="link-ring-track" cx="18" cy="18" r={radius} pathLength={100}/>
+				<circle className="link-ring-fill" cx="18" cy="18" r={radius} pathLength={100}
+					style={{strokeDasharray:100,strokeDashoffset:100-percent,opacity:percent>0?1:0,
+						"--ring-hue":Math.round(percent*1.1+tint)} as CSSProperties}/>
+			</g>;
+		})}
+	</svg>;
+}
+
+function PartialPool({pool}: {pool: Extract<ServiceLinkPool,{available:false}>}) {
+	const {t}=useTranslation();
+	const windows: [Cycle, ServiceLinkPoolWindow][] = [];
+	if (pool.billingWindow) windows.push(["billing", pool.billingWindow]);
+	if (pool.monthlyWindow) windows.push(["monthly", pool.monthlyWindow]);
+	if (windows.length===0) return <span className="link-pool-unknown" title={t("serviceLinks.pool.unavailable")}>—</span>;
+
+	return <div className="link-usage" data-pool-partial="">
+		<div className="link-usage-text">
+			{windows.map(([cycle,window])=>{
+				const [balance,balanceUnit]=size(window.remaining);
+				const [used,unit]=size(window.used);
+				const label=t(`serviceLinks.pool.${cycle}`);
+				const reset=window.nextResetAt!==undefined ? ` · ${t("serviceLinks.pool.next")}: ${new Date(window.nextResetAt).toLocaleString()}` : "";
+				const title=`${label} · ${t("serviceLinks.remaining")}: ${balance} ${balanceUnit} · ${t("serviceLinks.pool.used")}: ${size(window.used).join(" ")} / ${size(window.quota).join(" ")}${reset}`;
+				return <span key={cycle} className="link-usage-value" title={title} data-window={cycle}>
+					<small>{label} {t("serviceLinks.pool.used")}</small><strong>{cycle==="monthly"?"≈":""}{used}</strong><small>{unit}</small>
+				</span>;
+			})}
+		</div>
+		<PoolRings ratios={windows.map(([cycle,window])=>[cycle, window.remaining/window.quota])} />
+	</div>;
+}
+
 export function ServiceLinkPoolQuota({pool}: {pool: ServiceLinkPool}) {
 	const {t}=useTranslation();
-	if (!pool.available) return <span className="link-pool-unknown" title={t("serviceLinks.pool.unavailable")}>—</span>;
+	if (!pool.available) return <PartialPool pool={pool} />;
 	const balance=size(pool.remaining);
 	const details = pool.details;
 	const rings = <>
 		<span className="link-usage-value"><strong>{pool.approximate?"≈":""}{balance[0]}</strong><small>{balance[1]}</small></span>
-		<svg className="link-ring link-pool-ring" viewBox="0 0 36 36" aria-hidden="true">
-			{[pool.billingRatio, pool.monthlyRatio].map((ratio,i)=>{
-				const percent=100*ratio,tint=i===1?58*Math.max(0,Math.min(1,(percent-45)/35)):0;
-				return <g key={i}>
-					<circle className="link-ring-track" cx="18" cy="18" r={i===0?15:9} pathLength={100}/>
-					<circle className="link-ring-fill" cx="18" cy="18" r={i===0?15:9} pathLength={100}
-						style={{strokeDasharray:100,strokeDashoffset:100-percent,opacity:percent>0?1:0,
-							"--ring-hue":Math.round(percent*1.1+tint)} as CSSProperties}/>
-				</g>;
-			})}
-		</svg>
+		<PoolRings ratios={[["billing",pool.billingRatio],["monthly",pool.monthlyRatio]]} />
 	</>;
 	if (!details) return <div className="link-usage">{rings}</div>;
 	const {quota,billingUsed,monthlyUsed,billingResetAt,monthlyResetAt,used,locked,limiting}=details;

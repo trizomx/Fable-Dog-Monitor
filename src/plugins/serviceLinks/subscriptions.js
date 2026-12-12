@@ -1,5 +1,5 @@
 import { calibrateSubscriptionQuota, needsQuotaCalibration, normalizeSubscriptionOptions, reconfigureSubscriptionEstimate, subscriptionOptions } from './subscriptionQuota.js';
-import { checkSubscriptionResponse, safeSubscriptionCode, SubscriptionFailure, subscriptionFailureText, SUBSCRIPTION_USER_AGENT } from '../../shared/subscription-feedback.js';
+import { checkSubscriptionResponse, normalizeSubscriptionUserAgent, safeSubscriptionCode, SubscriptionFailure, subscriptionFailureText, SUBSCRIPTION_USER_AGENT } from '../../shared/subscription-feedback.js';
 import { readProxiedHeader } from './subscriptionTransport.js';
 import { openSubscription, sealSubscription } from './subscriptionSecrets.js';
 const KEY='plugin:service-links:policy';
@@ -76,10 +76,10 @@ async function publicAddress(hostname, io, signal) {
  if(!addresses.length)throw unavailable();
  return addresses[0];
 }
-export async function loadUsage(u,io=fetch,proxy=null,proxyRequest=readProxiedHeader){
+export async function loadUsage(u,io=fetch,proxy=null,proxyRequest=readProxiedHeader,userAgent=SUBSCRIPTION_USER_AGENT){
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
  try{
-  const signal=ctrl.signal;
+  const signal=ctrl.signal, ua=normalizeSubscriptionUserAgent(userAgent)??SUBSCRIPTION_USER_AGENT;
   const resolve = async (hostname, code) => {
    try { return await publicAddress(hostname,io,signal); }
    catch { throw new SubscriptionFailure(signal.aborted ? 'subscription_timeout' : code); }
@@ -90,9 +90,9 @@ export async function loadUsage(u,io=fetch,proxy=null,proxyRequest=readProxiedHe
    const hostname=await resolve(proxy.hostname,'socks5_dns');
    header=await proxyRequest({url:u,targetIp,proxy:{
     protocol:'socks5',hostname,port:proxy.port,username:proxy.username||undefined,password:proxy.password||undefined
-   },signal});
+   },signal,userAgent:ua});
   }else{
-   const r=await io(u.href,{method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal,headers:{'User-Agent':SUBSCRIPTION_USER_AGENT}});
+   const r=await io(u.href,{method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal,headers:{'User-Agent':ua}});
    if(r.body)void r.body.cancel().catch(()=>{});
    checkSubscriptionResponse(r);
    header=r.headers.get('subscription-userinfo');
@@ -111,7 +111,7 @@ const policy=async db=>{const row=await db.prepare('SELECT value FROM settings W
 const intervalHours=value=>Number.isInteger(value)&&value>=1&&value<=720?value:0;
 const view=p=>({
  items:Object.entries(p.urlSubscriptions||{}).filter(([id])=>subscriptionId(id)).map(([id,v])=>({
-  id,name:v.name,autoHours:intervalHours(v.autoHours),hasProxy:typeof v.proxySecret==='string',
+  id,name:v.name,userAgent:normalizeSubscriptionUserAgent(v.userAgent)??SUBSCRIPTION_USER_AGENT,autoHours:intervalHours(v.autoHours),hasProxy:typeof v.proxySecret==='string',
   stats:v.stats||null,refreshedAt:v.refreshedAt||null,failed:v.failed===true,
   ...(subscriptionOptions(p,id)?{card:Object.fromEntries(Object.entries(subscriptionOptions(p,id)).filter(([k])=>k!=='legacyNodeId'&&k!=='subscriptionId'))}:{}),
   ...(v.failed===true && v.failureCode ? {failureCode:safeSubscriptionCode(v.failureCode)} : {})
@@ -121,7 +121,7 @@ async function handle({env,data}, scheduledAt=null){
  const db=env.DB.withSession?.('first-primary')||env.DB,p=await policy(db);
  if(!p)return fail(404,'未安装链路插件');
  const action=data.action;
- const allowed=action==='set_link_subscription'?['action','id','name','url','proxy','autoHours','card']:action==='list_link_subscriptions'?['action']:['action','id'];
+ const allowed=action==='set_link_subscription'?['action','id','name','url','proxy','autoHours','card','userAgent']:action==='list_link_subscriptions'?['action']:['action','id'];
  if(Object.keys(data).some(k=>!allowed.includes(k)))return fail(400,'不支持的参数');
  if(action==='list_link_subscriptions')return response(200,view(p));
  const id=data.id===undefined&&action==='set_link_subscription'?'p_'+crypto.randomUUID().replaceAll('-',''):data.id;
@@ -130,6 +130,9 @@ async function handle({env,data}, scheduledAt=null){
  if(action==='set_link_subscription'){
   const requestedName=typeof data.name==='string'?data.name.trim():'';
   const hasUrl=Object.hasOwn(data,'url'),hasProxy=Object.hasOwn(data,'proxy');
+  const currentUserAgent=normalizeSubscriptionUserAgent(sub?.userAgent)??SUBSCRIPTION_USER_AGENT;
+  const userAgent=Object.hasOwn(data,'userAgent')?normalizeSubscriptionUserAgent(data.userAgent):currentUserAgent;
+  if(userAgent===null)return fail(400,'User-Agent 须为不超过 256 个可打印 ASCII 字符');
   if((data.name!==undefined&&typeof data.name!=='string')||requestedName.length>60||/[\x00-\x1f\x7f]/.test(requestedName))
    return fail(400,'订阅名称无效');
   const autoHours=data.autoHours??intervalHours(sub?.autoHours);
@@ -154,17 +157,17 @@ async function handle({env,data}, scheduledAt=null){
    if(url)secret=await sealSubscription(env,id,url);
    if(hasProxy)proxySecret=socks?await sealSubscription(env,id,socks.url,'proxy'):null;
   }catch{return fail(503,'无法保存订阅配置');}
-  const payload={name,secret,proxySecret,autoHours,...(hasCard?{card}:sub?.card?{card:sub.card}:{})};
+  const payload={name,secret,proxySecret,userAgent,autoHours,...(hasCard?{card}:sub?.card?{card:sub.card}:{})};
   if(!hasUrl&&sub?.stats){payload.stats=sub.stats;payload.refreshedAt=sub.refreshedAt;if(sub.estimateState)payload.estimateState=sub.estimateState;}
   if(hasCard&&!hasUrl&&sub?.stats)payload.estimateState=await reconfigureSubscriptionEstimate(db,p,id,card,Date.now());
-  if(!hasUrl&&!hasProxy&&sub?.failed){payload.failed=true;if(sub.failureCode)payload.failureCode=safeSubscriptionCode(sub.failureCode);}
+  if(!hasUrl&&!hasProxy&&userAgent===currentUserAgent&&sub?.failed){payload.failed=true;if(sub.failureCode)payload.failureCode=safeSubscriptionCode(sub.failureCode);}
   const r=await db.prepare(`UPDATE settings SET value=json_set(value,?,json_set(json(?),'$.attempt',coalesce(json_extract(value,?),0))) WHERE key=? AND
       ((? AND (SELECT count(*) FROM json_each(value,'$.urlSubscriptions'))<16)
       OR (json_type(value,?)='object' AND json_extract(value,?) IS ? AND json_extract(value,?) IS ?
-      AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND json_extract(value,?) IS ?))`)
+      AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND json_extract(value,?) IS ?))`)
     .bind(at,JSON.stringify(payload),at+'.attempt',KEY,sub?0:1,at,at+'.secret',sub?.secret??null,
      at+'.proxySecret',sub?.proxySecret??null,at+'.op',sub?.op??null,at+'.refreshedAt',sub?.refreshedAt??null,
-     at+'.estimateState',sub?.estimateState?JSON.stringify(sub.estimateState):null).run();
+     at+'.estimateState',sub?.estimateState?JSON.stringify(sub.estimateState):null,at+'.userAgent',sub?.userAgent??null).run();
   if(!r.meta.changes)return fail(409,'订阅配置已变更、数量已满或插件已移除');
  }else if(action==='remove_link_subscription'&&sub){
   await db.prepare('UPDATE settings SET value=json_remove(value,?) WHERE key=?').bind(at,KEY).run();
@@ -176,8 +179,8 @@ async function handle({env,data}, scheduledAt=null){
   const retryAfter=scheduledAt===null?30000:autoHours*3600000;
   const held=await db.prepare(`UPDATE settings SET value=json_set(value,?,?,?,?) WHERE key=? AND
    json_extract(value,'$.enabled')=1 AND json_type(value,?)='object' AND coalesce(json_extract(value,?),0)<=?
-   AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND coalesce(json_extract(value,?),0)=?`)
-   .bind(at+'.op',op,at+'.attempt',now,KEY,at,at+'.attempt',now-retryAfter,at+'.secret',sub.secret??null,at+'.proxySecret',sub.proxySecret??null,at+'.autoHours',autoHours).run();
+   AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND json_extract(value,?) IS ? AND coalesce(json_extract(value,?),0)=?`)
+   .bind(at+'.op',op,at+'.attempt',now,KEY,at,at+'.attempt',now-retryAfter,at+'.secret',sub.secret??null,at+'.proxySecret',sub.proxySecret??null,at+'.userAgent',sub.userAgent??null,at+'.autoHours',autoHours).run();
   if(!held.meta.changes)return fail(429,'请稍后再刷新');
   let stats;
   try{
@@ -187,7 +190,7 @@ async function handle({env,data}, scheduledAt=null){
     proxy=sub.proxySecret?parseSocks5(await openSubscription(env,id,sub.proxySecret,'proxy')):null;
     if(!url||(sub.proxySecret&&!proxy))throw unavailable();
    }catch{throw new SubscriptionFailure('subscription_config');}
-   stats=await loadUsage(url,fetch,proxy);
+   stats=await loadUsage(url,fetch,proxy,readProxiedHeader,sub.userAgent);
    if(needsQuotaCalibration(p,id)&&(!Number.isSafeInteger(stats.upload)||!Number.isSafeInteger(stats.download)))
     throw new SubscriptionFailure('subscription_incomplete_header');
   }catch(err){

@@ -1,5 +1,9 @@
 // Fixed strings only: never reflect transport errors, URLs, or credentials.
 export const SUBSCRIPTION_USER_AGENT = 'Clash Verge';
+export const SUBSCRIPTION_USER_AGENT_MAX_LENGTH = 256;
+export const normalizeSubscriptionUserAgent = value =>
+  typeof value === 'string' && value.length <= SUBSCRIPTION_USER_AGENT_MAX_LENGTH && !/[^\x20-\x7e]/.test(value)
+    ? value.trim() || SUBSCRIPTION_USER_AGENT : null;
 const failures = Object.freeze({
   subscription_config: '无法读取订阅配置，请重新保存订阅链接和代理地址。',
   subscription_dns: '订阅域名无法解析为公网地址。',
