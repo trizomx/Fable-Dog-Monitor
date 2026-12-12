@@ -13,27 +13,47 @@ import (
 	"time"
 )
 
-var (
-	procCPUTimes cpuTimes
-	procCPUOK    bool
-)
+// A percentage needs a representative counter delta. Do not compare a startup
+// report with the dependency's package-init snapshot just a few jiffies earlier.
+const linuxCPUWindow = 750 * time.Millisecond
+
+type linuxCPUSampler struct {
+	previous   cpuTimes
+	previousAt time.Time
+	last       float64
+	ready      bool
+}
+
+var linuxCPU linuxCPUSampler
 
 func readCPUPercent() (float64, bool) {
-	if usage, ok := readGopsutilCPUPercent(); ok {
-		return usage, true
+	return linuxCPU.read(readProcCPUTimes, time.Now, time.Sleep)
+}
+
+func (s *linuxCPUSampler) read(readCounters func() (cpuTimes, bool), now func() time.Time, sleep func(time.Duration)) (float64, bool) {
+	// The first report waits for one short interval rather than publishing a
+	// placeholder or changing the metrics protocol for older dashboards.
+	if s.previousAt.IsZero() {
+		baseline, ok := readCounters()
+		if !ok {
+			return s.last, s.ready
+		}
+		s.previous, s.previousAt = baseline, now()
+		sleep(linuxCPUWindow)
 	}
-	current, ok := readProcCPUTimes()
+	if now().Sub(s.previousAt) < linuxCPUWindow {
+		return s.last, s.ready
+	}
+	current, ok := readCounters()
 	if !ok {
-		return 0, false
+		return s.last, s.ready
 	}
-	if !procCPUOK {
-		procCPUTimes = current
-		procCPUOK = true
-		return 0, false
+	value, valid := cpuUsagePercent(s.previous, current)
+	s.previous, s.previousAt = current, now()
+	if valid {
+		s.last, s.ready = value, true
 	}
-	usage, ok := cpuUsagePercent(procCPUTimes, current)
-	procCPUTimes = current
-	return usage, ok
+	return s.last, s.ready
 }
 
 func readProcCPUTimes() (cpuTimes, bool) {
@@ -52,7 +72,10 @@ func readProcCPUTimes() (cpuTimes, bool) {
 		if i >= 8 {
 			break
 		}
-		n, _ := strconv.ParseUint(f, 10, 64)
+		n, err := strconv.ParseUint(f, 10, 64)
+		if err != nil {
+			return cpuTimes{}, false
+		}
 		total += n
 	}
 	idle, _ := strconv.ParseUint(fields[4], 10, 64)
