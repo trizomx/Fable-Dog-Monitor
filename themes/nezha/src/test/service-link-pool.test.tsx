@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ServiceLinkPoolQuota } from "../features/servers/service-link-pool";
 import { readServiceLinks, readServiceLinkPool } from "../lib/monitor-api";
@@ -35,11 +35,12 @@ test("draws the confirmed billing window and not an empty or synthetic month rin
 	expect(container.querySelector("details")).toBeNull();
 });
 
-test("shows independently available monthly estimate and preserves a true zero billing sample", () => {
+test("shows independently available monthly reading and preserves a true zero billing sample", () => {
 	const verified=readServiceLinkPool({available:false,billingWindow:{...billingWindow,used:0,remaining:250*GiB},monthlyWindow});
 	const {container,rerender}=render(<ServiceLinkPoolQuota pool={verified!} />);
 	expect(container.querySelector("[data-window=billing]")?.getAttribute("title")).toContain("0.0 GiB / 250.0 GiB");
-	expect(container.querySelector("[data-window=monthly]")?.textContent).toContain("≈50.0");
+	expect(container.querySelector("[data-window=monthly]")?.textContent).toContain("50.0");
+	expect(container.textContent).not.toContain("≈");
 	expect(container.querySelectorAll("[data-window]")).toHaveLength(2);
 	expect(container.querySelector(".link-pool-segments")).toBeNull();
 	rerender(<ServiceLinkPoolQuota pool={{available:false,monthlyWindow}} />);
@@ -54,7 +55,7 @@ test("keeps the existing full double-ring result and optional breakdown backward
 	expect(container.querySelector(".link-ring-cycles")?.getAttribute("data-limiting")).toBe("billing");
 	expect(container.querySelector("[data-cycle=billing] .link-ring-cycle-fill")?.getAttribute("style")).toContain("--ring-hue: 66");
 	expect(container.querySelector("[data-cycle=monthly] .link-ring-cycle-fill")?.getAttribute("style")).toContain("--ring-hue: 146");
-	expect(container.querySelector("strong")?.textContent).toBe("≈150.0");
+	expect(container.querySelector("strong")?.textContent).toBe("150.0");
 	expect(container.querySelector("details")).toBeNull();
 	rerender(<ServiceLinkPoolQuota pool={{...result,details:{
 		quota:250*GiB,billingUsed:100*GiB,monthlyUsed:50*GiB,used:50*GiB,locked:50*GiB,
@@ -70,4 +71,43 @@ test("equal full windows keep both rings at the same emphasis", () => {
 		available:true,remaining:150*GiB,nextResetAt:next,approximate:false,billingRatio:.6,monthlyRatio:.6,
 	}} />);
 	expect(container.querySelector(".link-ring-cycles")?.getAttribute("data-limiting")).toBe("both");
+});
+
+const fullPool = {
+	available:true as const, remaining:150*GiB, nextResetAt:next, approximate:true, billingRatio:.6, monthlyRatio:.8,
+	details:{
+		quota:250*GiB,billingUsed:100*GiB,monthlyUsed:50*GiB,used:50*GiB,locked:50*GiB,
+		billingResetAt:next,monthlyResetAt:Date.parse("2026-12-31T16:00:00Z"),limiting:"billing" as const,
+	},
+};
+
+test("keeps a click inside the breakdown open and dismisses an outside click", async () => {
+	const {container,getByRole} = render(<><button>Elsewhere</button><ServiceLinkPoolQuota pool={fullPool}/></>);
+	const details = container.querySelector("details")!;
+	fireEvent.click(details.querySelector("summary")!);
+	expect(details.open).toBe(true);
+	await waitFor(() => {
+		fireEvent.click(details.querySelector("dd")!);
+		expect(details.open).toBe(true);
+		fireEvent.click(getByRole("button", {name:"Elsewhere"}));
+		expect(details.open).toBe(false);
+	});
+});
+
+test.each(["scroll", "wheel", "swipe"])("dismisses a pool breakdown on %s", async (gesture) => {
+	const {container} = render(<div><ServiceLinkPoolQuota pool={fullPool}/></div>);
+	const details = container.querySelector("details")!;
+	fireEvent.click(details.querySelector("summary")!);
+	expect(details.open).toBe(true);
+	await waitFor(() => {
+		if (gesture === "scroll") fireEvent.scroll(container.firstElementChild!);
+		if (gesture === "wheel") fireEvent.wheel(details, {deltaY:30});
+		if (gesture === "swipe") {
+			fireEvent.touchStart(details, {touches:[{clientX:5,clientY:20}]});
+			fireEvent.touchMove(details, {touches:[{clientX:6,clientY:22}]});
+			expect(details.open).toBe(true);
+			fireEvent.touchMove(details, {touches:[{clientX:5,clientY:50}]});
+		}
+		expect(details.open).toBe(false);
+	});
 });

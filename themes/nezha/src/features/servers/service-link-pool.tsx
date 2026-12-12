@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { type CSSProperties, type ReactNode, type SyntheticEvent, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ServiceLinkPool, ServiceLinkPoolWindow } from "@/lib/monitor-api";
 
@@ -44,7 +44,7 @@ function PartialPool({pool}: {pool: Extract<ServiceLinkPool,{available:false}>})
 				const reset=window.nextResetAt!==undefined ? ` · ${t("serviceLinks.pool.next")}: ${new Date(window.nextResetAt).toLocaleString()}` : "";
 				const title=`${label} · ${t("serviceLinks.remaining")}: ${balance} ${balanceUnit} · ${t("serviceLinks.pool.used")}: ${size(window.used).join(" ")} / ${size(window.quota).join(" ")}${reset}`;
 				return <span key={cycle} className="link-usage-value" title={title} data-window={cycle}>
-					<small>{label} {t("serviceLinks.pool.used")}</small><strong>{cycle==="monthly"?"≈":""}{used}</strong><small>{unit}</small>
+					<small>{label} {t("serviceLinks.pool.used")}</small><strong>{used}</strong><small>{unit}</small>
 				</span>;
 			})}
 		</div>
@@ -52,26 +52,73 @@ function PartialPool({pool}: {pool: Extract<ServiceLinkPool,{available:false}>})
 	</div>;
 }
 
+function usePoolDetailsDismissal() {
+	const stopListening = useRef<AbortController | null>(null);
+
+	useEffect(() => () => stopListening.current?.abort(), []);
+
+	function onToggle(event: SyntheticEvent<HTMLDetailsElement>) {
+		const details = event.currentTarget;
+		stopListening.current?.abort();
+		stopListening.current = null;
+		if (!details.open) return;
+
+		const controller = new AbortController();
+		stopListening.current = controller;
+		const options = { capture: true, passive: true, signal: controller.signal };
+		const close = () => { details.open = false; };
+		const view = details.ownerDocument.defaultView;
+		let touchStart: { x: number; y: number } | undefined;
+
+		view?.addEventListener("click", (event) => {
+			if (!event.composedPath().includes(details)) close();
+		}, options);
+		view?.addEventListener("scroll", close, options);
+		view?.addEventListener("wheel", (event) => {
+			if (!event.ctrlKey && (event.deltaX || event.deltaY)) close();
+		}, options);
+		view?.addEventListener("touchstart", (event) => {
+			const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+			touchStart = touch && { x: touch.clientX, y: touch.clientY };
+		}, options);
+		view?.addEventListener("touchmove", (event) => {
+			const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+			if (touch && touchStart && Math.hypot(touch.clientX - touchStart.x, touch.clientY - touchStart.y) >= 8) close();
+		}, options);
+	}
+
+	return onToggle;
+}
+
 export function ServiceLinkPoolQuota({pool}: {pool: ServiceLinkPool}) {
-	const {t}=useTranslation();
 	if (!pool.available) return <PartialPool pool={pool} />;
 	const balance=size(pool.remaining);
 	const details = pool.details;
 	const limiting = pool.billingRatio === pool.monthlyRatio ? "both" :
 		pool.billingRatio < pool.monthlyRatio ? "billing" : "monthly";
 	const rings = <>
-		<span className="link-usage-value"><strong>{pool.approximate?"≈":""}{balance[0]}</strong><small>{balance[1]}</small></span>
+		<span className="link-usage-value"><strong>{balance[0]}</strong><small>{balance[1]}</small></span>
 		<PoolRings ratios={[["billing",pool.billingRatio],["monthly",pool.monthlyRatio]]} limiting={limiting} />
 	</>;
 	if (!details) return <div className="link-usage">{rings}</div>;
+	return <PoolBreakdown pool={pool} details={details}>{rings}</PoolBreakdown>;
+}
+
+function PoolBreakdown({pool, details, children}: {
+	pool: Extract<ServiceLinkPool, {available: true}>;
+	details: NonNullable<Extract<ServiceLinkPool, {available: true}>["details"]>;
+	children: ReactNode;
+}) {
+	const {t}=useTranslation();
+	const onToggle = usePoolDetailsDismissal();
 	const {quota,billingUsed,monthlyUsed,billingResetAt,monthlyResetAt,used,locked,limiting:detailLimit}=details;
 	const cycles=[
 		["billing",Math.max(0,quota-billingUsed),billingResetAt],
 		["monthly",Math.max(0,quota-monthlyUsed),monthlyResetAt],
 	] as const;
 	const parts=[["used",used],["locked",locked],["available",pool.remaining]] as const;
-	return <details className="link-pool-details">
-		<summary className="link-usage" aria-label={t("serviceLinks.pool.details")}>{rings}</summary>
+	return <details className="link-pool-details" onToggle={onToggle}>
+		<summary className="link-usage" aria-label={t("serviceLinks.pool.details")}>{children}</summary>
 		<dl className="link-pool-breakdown">
 			{cycles.map(([key,remaining,reset])=><div key={key} data-limiting={detailLimit==="both"||detailLimit===key}>
 				<dt>{t(`serviceLinks.pool.${key}`)}</dt><dd title={new Date(reset).toLocaleString()}>{size(remaining).join(" ")}</dd>
