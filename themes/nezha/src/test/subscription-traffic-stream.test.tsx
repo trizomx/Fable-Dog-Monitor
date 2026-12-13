@@ -412,6 +412,30 @@ test("a 30-second display keeps the previous real point as spline context withou
 	expect(chart.drawnPoints[2][0]).toBeLessThan(canvas.clientWidth);
 });
 
+test("a settled Halo curve eases its visible tip independently of the raw peak", async () => {
+	await open(boot);
+	const wall = t / 1_000;
+	const canvas = document.createElement("canvas");
+	const chart = new HomeDashCollapse(canvas, {
+		autoStart: false, nowSeconds: () => wall,
+	}) as HomeDashCollapse & { displayValue: number; rangeMin: number; rangeMax: number; reveal: number };
+	const old = [{ time: wall - 6, download: 20 }, { time: wall - 3, download: 20 }];
+	const recent = [...old, { time: wall, download: 189 }];
+	const display = (rows: typeof old) => rows.map(row => ({ ...row, time: row.time * 1000 }));
+	chart.setOptions({ displayRows: display(old) });
+	chart.switchData(old);
+	chart.render(0);
+	expect(chart.reveal).toBe(1);
+	expect(chart.displayValue).toBe(20);
+	chart.setData(recent);
+	chart.setOptions({ displayRows: display(recent) });
+	chart.render(16.67, 16.67);
+	const visibleRange = chart.rangeMax - chart.rangeMin || 1;
+	const gap = Math.min(169 / visibleRange, 1);
+	const expected = 20 + 169 * (.08 + (1 - gap) * .2);
+	expect(chart.displayValue).toBeCloseTo(expected, 8);
+});
+
 test("the Halo display holds fresh speeds every three seconds without adding real reports", async () => {
 	const page = await open(boot);
 	await tick(1_400);

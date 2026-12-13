@@ -445,7 +445,19 @@ class HomeDashCollapse {
     const newestDrawn=selected.at(-1);
     const plotValue=newestDrawn.value;
     if(this.displayRows) {
-      this.displayValue=frameLerp(this.displayValue??plotValue,plotValue,lerpAlpha,dt);
+      const from=this.displayValue??plotValue;
+      if(u>=1 && valid && !this.loading && !transition) {
+        // Adapt Liveline 0.0.7's live-value easing to the visible tip alone.
+        // Late reports may advance the Y range before the tail accepts a point.
+        // Do not let raw-value easing accelerate that separate displayed value.
+        const range=this.rangeMax-this.rangeMin||1;
+        const gap=clamp(Math.abs(plotValue-from)/range);
+        const tipAlpha=base+(1-gap)*AUTHOR.dynamicLerpBonus;
+        const tip=frameLerp(from,plotValue,tipAlpha,dt);
+        this.displayValue=Math.abs(tip-plotValue)<range*0.001?plotValue:tip;
+      } else {
+        this.displayValue=frameLerp(from,plotValue,lerpAlpha,dt);
+      }
     }
     const displayedValue=this.displayRows?this.displayValue:
       (newestDrawn.time===latest?this.smoothedValue:plotValue);

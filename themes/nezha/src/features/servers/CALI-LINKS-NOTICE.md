@@ -4,9 +4,12 @@
 
 原样式含对 [Nezha Dash 卡片中性边框、阴影和标题层级](https://github.com/hamster1963/nezha-dash/tree/5da4105f15077180071a2c473f00a2490c90ab47) 的参考（Apache-2.0，见主题现有 LICENSE）；本文档保留 Cali-Lite MIT 通知。
 
+已展开曲线的尾点缓动参考 [Liveline 0.0.7](https://github.com/benjitaylor/liveline)（MIT，Copyright © 2025–2026 Benji Taylor）。仅借鉴尾点缓动与收敛判定，不引入完整绘图库。
+
 MIT License
 
 Copyright (c) 2026 trizomx
+Copyright (c) 2025-2026 Benji Taylor (Liveline tail easing)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
