@@ -63,6 +63,7 @@ export function CaliLinkTrafficChart({
 	restoreCurve = false,
 	resumeAfterGap = false,
 	smoothCatchUp = false,
+	countPlaceholderTime = false,
 	label,
 	warning,
 }: {
@@ -70,6 +71,7 @@ export function CaliLinkTrafficChart({
 	restoreCurve?: boolean;
 	resumeAfterGap?: boolean;
 	smoothCatchUp?: boolean;
+	countPlaceholderTime?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
@@ -78,6 +80,7 @@ export function CaliLinkTrafficChart({
 	const currentWarning = useRef(warning);
 	const input = useRef<TrafficChartRow[]>([]);
 	const hasRevealed = useRef(false);
+	const placeholderStartedAt = useRef(0);
 	const restoreOnMount = useRef(restoreCurve);
 	const smoothCatchUpOnMount = useRef(smoothCatchUp);
 	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -92,6 +95,7 @@ export function CaliLinkTrafficChart({
 			return;
 		}
 		chart.current = inst;
+		placeholderStartedAt.current = performance.now();
 		hasRevealed.current = false;
 		const root = document.documentElement;
 		const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -196,15 +200,20 @@ export function CaliLinkTrafficChart({
 		if (hasRevealed.current) {
 			inst.setOptions({ loading: false });
 		} else if (revealTimer.current === null) {
-			// Cali-Lite held the full placeholder briefly before collapsing.
-			revealTimer.current = setTimeout(() => {
+			// Preserve Cali-Lite's minimum 500ms placeholder. The subscription
+			// wave already on screen during prefetch counts toward that minimum.
+			const startReveal = () => {
 				revealTimer.current = null;
 				if (input.current.length < 2) return;
 				hasRevealed.current = true;
 				inst.setOptions({ loading: false });
-			}, 500);
+			};
+			const delay = countPlaceholderTime
+				? Math.max(0, 500 - (performance.now() - placeholderStartedAt.current)) : 500;
+			if (delay > 0) revealTimer.current = setTimeout(startReveal, delay);
+			else startReveal();
 		}
-	}, [points, resumeAfterGap]);
+	}, [points, resumeAfterGap, countPlaceholderTime]);
 
 	// The animated loading wave is not a traffic sample and has no chart label.
 	return (

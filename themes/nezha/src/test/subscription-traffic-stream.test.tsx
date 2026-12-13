@@ -219,12 +219,45 @@ test("cold start reveals one seeded curve when a late history response follows l
 	])));
 	await tick(100);
 	expect(page.metrics()).toEqual(["0.00", "6.00"]);
-	expect(page.engine.loading).toBe(true);
 	expect(page.speeds()).toEqual([1000, 1, 2, 4, 6]);
-	await tick(510);
 	expect(page.engine.loading).toBe(false);
 	expect(page.restore).not.toHaveBeenCalled();
 	expect(document.querySelector("canvas")).toBe(page.chart);
+});
+
+test("a cold subscription with old live readings waits for the first fresh batch before collapsing", async () => {
+	const page = await open([{ serverId: a, samples: [sample(t - 7_000, 2), sample(t - 4_000, 4)] }]);
+	page.connect();
+	expect(page.metrics()).toEqual(["0.00", "4.00"]);
+	expect(page.engine.loading).toBe(true);
+	expect(page.speeds()).toEqual([]);
+	await page.batch(a, sample(Date.now(), 6));
+	expect(page.speeds()).toEqual([2, 4, 6]);
+	expect(page.engine.loading).toBe(false);
+	expect(page.restore).not.toHaveBeenCalled();
+	expect(document.querySelector("canvas")).toBe(page.chart);
+});
+
+test("cold-start waiting falls back to real points when no fresh batch arrives", async () => {
+	const page = await open([{ serverId: a, samples: [sample(t - 7_000, 2), sample(t - 4_000, 4)] }]);
+	await tick(500);
+	expect(page.engine.loading).toBe(true);
+	expect(page.speeds()).toEqual([]);
+	await tick(800);
+	expect(page.speeds()).toEqual([2, 4]);
+	expect(page.engine.loading).toBe(false);
+});
+
+test("a fresh sample from one node cannot release a strict subscription early", async () => {
+	const page = await open([
+		{ serverId: a, samples: [sample(t - 3_000, 2), sample(t, 4)] },
+		{ serverId: b, samples: [sample(t - 6_000, 1), sample(t - 3_000, 3)] },
+	]);
+	expect(page.metrics()).toEqual(["0.00", "7.00"]);
+	expect(page.speeds()).toEqual([]);
+	await page.batch(b, sample(Date.now(), 5));
+	expect(page.speeds().slice(-1)[0]).toBe(9);
+	expect(page.engine.loading).toBe(false);
 });
 
 test("a stalled startup history request times out and falls back to live reports", async () => {

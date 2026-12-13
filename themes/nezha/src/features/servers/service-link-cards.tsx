@@ -330,6 +330,10 @@ export function aggregateSubscriptionRates(
 }
 
 const subscriptionHistoryTimeoutMs = 5_000;
+// The dashboard batches live publications for 1s. Reuse a just-prefetched
+// reading, otherwise give one normal publish cycle a chance after history.
+const subscriptionStartupFreshMs = 1_500;
+const subscriptionStartupLiveWaitMs = 1_200;
 const noTrendSamples: TrafficSample[] = [];
 
 async function fetchSubscriptionHistory(id: string, signal: AbortSignal) {
@@ -402,15 +406,40 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	}, [canReuse, cached, key, live, now, queryClient]);
 	const [trendStarted, setTrendStarted] = useState(false);
 	const [hadCurve, setHadCurve] = useState(restoreCurve);
-	// On a cold start, show the original loading wave, not a live-only
-	// curve that would suddenly expand when the older points arrive.
-	const curvePoints = !hadCurve && awaitingHistory ? noTrendSamples : chartSamples;
+	const [startupAt] = useState(now);
+	const [liveWaitElapsed, setLiveWaitElapsed] = useState(false);
+	const [historyOnlyIntro, setHistoryOnlyIntro] = useState(false);
+	const online = (member?: NezhaServer) => member?.online === true;
+	const canAwaitLive = members.length > 0 && (link.allowPartialOnline
+		? members.some(online) : members.every(online));
+	const freshAfter = startupAt - subscriptionStartupFreshMs;
+	const freshStartupLive = !hadCurve && rates !== null && (link.allowPartialOnline
+		? Date.parse(rates.at) >= freshAfter
+		: members.every(member => {
+			const reading = subscriptionTraffic([undefined], false, [member], now).rates;
+			return reading !== null && Date.parse(reading.at) >= freshAfter;
+		}));
+	const awaitingStartupLive = !hadCurve && canAwaitLive && !freshStartupLive && !liveWaitElapsed;
+	useEffect(() => {
+		if (awaitingHistory || !awaitingStartupLive) return;
+		const timer = window.setTimeout(() => setLiveWaitElapsed(true), subscriptionStartupLiveWaitMs);
+		return () => window.clearTimeout(timer);
+	}, [awaitingHistory, awaitingStartupLive]);
+
+	// Keep the real points accumulating while the canvas is still showing
+	// the wave; its first collapse gets history and the freshest live batch.
+	const awaitingSeed = !hadCurve && (awaitingHistory || awaitingStartupLive);
+	const curvePoints = awaitingSeed ? noTrendSamples : chartSamples;
 	const ready = curvePoints.length >= 2;
-	const showTrend = rates !== null && (ready || !hadCurve);
+	const seedFromHistory = !rates && canAwaitLive && ready && (historyOnlyIntro || (!hadCurve && liveWaitElapsed));
+	const showTrend = (rates !== null && (ready || !hadCurve)) ||
+		(awaitingSeed && canAwaitLive) || seedFromHistory;
 	useEffect(() => {
 		if (showTrend) setTrendStarted(true);
 		if (showTrend && ready) setHadCurve(true);
-	}, [ready, showTrend]);
+		if (seedFromHistory) setHistoryOnlyIntro(true);
+		else if (rates || !canAwaitLive) setHistoryOnlyIntro(false);
+	}, [canAwaitLive, rates, ready, seedFromHistory, showTrend]);
 	const expiry = link.subscription.available ? link.subscription.expiresAt : undefined;
 	const days = expiry === undefined ? null : Math.max(0, Math.ceil((expiry - Date.now()) / 86_400_000));
 	const offline = !rates && link.serviceNodeIds.some(id => {
@@ -441,7 +470,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				    the gap, but keep its reveal state for the next report. */}
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
 					<CaliLinkTrafficChart points={curvePoints}
-						resumeAfterGap smoothCatchUp restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
+						resumeAfterGap smoothCatchUp countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>
 			{offline && <span className="link-offline-empty">—</span>}
