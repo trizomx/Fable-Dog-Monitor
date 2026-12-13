@@ -1,3 +1,4 @@
+import { resolveThemeSyncAsset, themeSyncAssetVersion, themeSyncState, themeSyncUrl } from '../plugins/themeSync/index.js';
 import { loadSettings, normalizePreferredTheme } from '../utils/settings.js';
 import {
   DEFAULT_SITE_TITLE,
@@ -381,10 +382,10 @@ async function fetchWithCache(rawUrl, contentType, workerCacheUrl, workerCacheTt
   return stripBrowserCacheHeaders(response);
 }
 
-async function serveThemeAsset(request, themeUrl) {
+async function serveThemeAsset(request, themeUrl, assetPathOverride = null) {
   const parsedTheme = parseThemeUrl(themeUrl);
   const url = new URL(request.url);
-  const assetPath = normalizeAssetPath(url.pathname);
+  const assetPath = normalizeAssetPath(assetPathOverride || url.pathname);
 
   if (!parsedTheme || !assetPath) {
     return new Response('Not Found', {
@@ -416,7 +417,7 @@ async function serveThemeAsset(request, themeUrl) {
   });
 }
 
-async function loadThemeIndex(themeUrl) {
+async function loadThemeIndex(themeUrl, syncedAssetVersion = null) {
   const parsedTheme = parseThemeUrl(themeUrl);
   if (!parsedTheme) return null;
 
@@ -428,7 +429,9 @@ async function loadThemeIndex(themeUrl) {
   );
 
   if (!response.ok) return null;
-  return normalizeThemeAssetUrls(await response.text());
+  const html = normalizeThemeAssetUrls(await response.text());
+  if (!syncedAssetVersion) return html;
+  return html.replace(/(\b(?:src|href)=["'])\/assets\//gi, `$1/assets/__theme-sync/${syncedAssetVersion}/`);
 }
 
 function buildHtmlResponse(html, settings, request, env = {}, previewThemeUrl = '') {
@@ -506,6 +509,19 @@ export async function serveFrontend(request, env, settings = null) {
     settings = await loadSettings(env.DB);
   }
 
+  const synced = themeSyncState(settings.theme_sync);
+  if (request.method === 'GET' && path.startsWith('/assets/__theme-sync/')) {
+    // A different isolate may not have observed the latest commit yet. The
+    // signed URL lets it serve the verified release without a fresh D1 read.
+    const asset = await resolveThemeSyncAsset(path, synced, settings.jwt_secret);
+    if (asset) {
+      return serveThemeAsset(request, themeSyncUrl(asset.commit), '/assets/' + asset.file);
+    }
+    return new Response('Not Found',{status:404,headers:{
+      'Content-Type':'text/plain;charset=UTF-8','X-CFSM-Theme-Asset':'1'
+    }});
+  }
+
   if (request.method === 'GET' && path.startsWith('/assets/')) {
     const resolvedTheme = resolveThemeUrlForAsset(request, settings);
     if (!resolvedTheme.themeUrl) {
@@ -528,6 +544,18 @@ export async function serveFrontend(request, env, settings = null) {
     return buildPreviewUnauthorizedResponse(request);
   }
 
+  if (!shouldUseBuiltinFrontend(path) && !previewThemeUrl && synced?.enabled && synced.active) {
+    for (const release of [synced.active,synced.previous]) {
+      if (!release) continue;
+      try {
+        const version = await themeSyncAssetVersion(release.commit, settings.jwt_secret);
+        const html = await loadThemeIndex(release.theme_url, version);
+        if (html) return buildHtmlResponse(html,settings,request,env);
+      } catch {
+        // The manual theme remains independent and is the last-good fallback.
+      }
+    }
+  }
   if (!shouldUseBuiltinFrontend(path) && effectiveThemeUrl) {
     const themeHtml = await loadThemeIndex(effectiveThemeUrl);
     if (themeHtml) {

@@ -1,3 +1,4 @@
+import { refreshScheduledThemeSync } from "./plugins/themeSync/index.js";
 import { MonitorSnapshot as _MonitorSnapshot } from './durable/MonitorSnapshot.js';
 import { MonitorBuffer as _MonitorBuffer } from './durable/MonitorBuffer.js';
 import { packedContext, prunePacked } from './features/monitoring/packed.js';
@@ -578,6 +579,11 @@ export default {
       ctx.waitUntil(advanceSubscriptionQuotas(env,now.getTime()).catch(() => {
         console.warn('[ServiceLinks] Could not update subscription estimates');
       }));
+      if (minute % 5 === 0 && siteSettings.theme_sync?.enabled === true && !siteSettings.theme_sync.paused) {
+        ctx.waitUntil(refreshScheduledThemeSync(env,siteSettings).catch(() => {
+          console.warn('[ThemeSync] Candidate unavailable; keeping current theme');
+        }));
+      }
       if (minute % 15 === 0) {
         ctx.waitUntil(refreshDueLinkSubscriptions(env,now.getTime()).catch(() => {
           console.warn('[ServiceLinks] Could not refresh scheduled subscription usage');

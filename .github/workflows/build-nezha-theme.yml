@@ -49,11 +49,41 @@ jobs:
             git worktree add --detach "$build_dir" HEAD
             git -C "$build_dir" switch --orphan dist
           fi
-          git -C "$build_dir" rm -r -q --ignore-unmatch -- .
+          if test -f "$build_dir/theme-release.json"; then
+            # A manually rerun old workflow keeps its original run number.
+            # Never let it rewind dist for installations without saved state.
+            publish=$(node --input-type=module - "$build_dir/theme-release.json" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const current = JSON.parse(readFileSync(process.argv[2], 'utf8')).build;
+          const next = Number(process.env.GITHUB_RUN_NUMBER);
+          if (!Number.isSafeInteger(current) || current < 1 || !Number.isSafeInteger(next) || next < 1) {
+            throw Error('Invalid theme build metadata');
+          }
+          console.log(next > current ? 'yes' : 'no');
+          JS
+            )
+            if test "$publish" != yes; then exit 0; fi
+          fi
+          git -C "$build_dir" rm -r -q --ignore-unmatch -- . ':(exclude)theme-release.json'
           cp -a themes/nezha/dist/. "$build_dir"/
           git -C "$build_dir" add -A
-          if git -C "$build_dir" diff --cached --quiet; then
+          if ! git -C "$build_dir" diff --cached --quiet; then
+            git log -1 --format=%B HEAD | git -C "$build_dir" commit -F -
+          elif test -f "$build_dir/theme-release.json"; then
             exit 0
           fi
-          git log -1 --format=%B HEAD | git -C "$build_dir" commit -F -
+          # The pointer is committed separately so it can identify the
+          # immutable artifact commit without a self-referential git hash.
+          artifact=$(git -C "$build_dir" rev-parse HEAD)
+          index_hash=$(sha256sum "$build_dir/index.html" | cut -d' ' -f1)
+          node --input-type=module - "$artifact" "$index_hash" > "$build_dir/theme-release.json" <<'JS'
+          const [, , commit, index_sha256] = process.argv;
+          const build = Number(process.env.GITHUB_RUN_NUMBER);
+          if (!/^[a-f0-9]{40}$/.test(commit) || !/^[a-f0-9]{64}$/.test(index_sha256) ||
+              !Number.isSafeInteger(build) || build<1) throw Error('Invalid theme build metadata');
+          console.log(JSON.stringify({schema:1,build,commit,index_sha256,
+             theme_url:`https://github.com/${process.env.GITHUB_REPOSITORY}/tree/${commit}`},null,2));
+          JS
+          git -C "$build_dir" add theme-release.json
+          git -C "$build_dir" commit -m 'Update theme release pointer'
           git -C "$build_dir" push origin HEAD:refs/heads/dist

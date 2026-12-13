@@ -1,3 +1,4 @@
+import { handleThemeSyncAction } from "../plugins/themeSync/index.js";
 import { currentManualRenewal, manualRenewalAdminActions } from '../features/manualRenewal/handlers.js';
 import { getD1DailyUsage } from '../features/cloudflareUsage/analytics.js';
 import { readAdminCloudflareUsage, storeManualCloudflareUsage } from '../features/cloudflareUsage/store.js';
@@ -809,6 +810,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   remove_plugin: handleRemovePlugin,
   set_advanced_history: handleSetAdvancedHistory,
   set_komari_compat: handleSetKomariCompat,
+  set_theme_sync: handleThemeSyncAction,
   set_service_links: handleSetServiceLinks,
   ...subscriptionAdminActions,
   ...trafficPoolAdminActions,
@@ -1052,7 +1054,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
       const siteOptions = {};
       for (const field of SITE_FIELDS) {
-        if (field === 'renewal_schedule_enabled' || field === 'cloudflare_usage_rule') continue;
+        if (field === 'renewal_schedule_enabled' || field === 'cloudflare_usage_rule' || field === 'theme_sync') continue;
         if (settings[field] !== undefined) {
           if (field === 'password') {
             if (settings[field] && settings[field].length > 0) {

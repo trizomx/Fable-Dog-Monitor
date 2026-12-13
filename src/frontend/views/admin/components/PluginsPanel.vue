@@ -79,7 +79,7 @@
                 <button type="button" @click="openPluginDialog(plugin, $event)">{{ trans.pluginDetails }}</button>
                 <button v-if="canSwitchPlugin(plugin)" type="button"
                   @click="openPluginDialog(plugin, $event, 'versions')">{{ versionCopy.manage }}</button>
-                <button v-if="plugin.id === KOMARI_COMPAT_PACKAGE.id || plugin.id === SERVICE_LINKS_PACKAGE.id" type="button"
+                <button v-if="plugin.id === KOMARI_COMPAT_PACKAGE.id || plugin.id === SERVICE_LINKS_PACKAGE.id || plugin.id === THEME_SYNC_PACKAGE.id" type="button"
                   @click="openPluginDialog(plugin, $event, 'settings')">{{ trans.settings }}</button>
                 <button v-if="canRemovePlugin(plugin)" type="button" :disabled="busy || !confirmed"
                   class="plugin-danger-action" @click="openPluginDialog(plugin, $event, 'delete')">{{ trans.pluginRemove }}</button>
@@ -190,10 +190,21 @@
       @cancel="preventCloseWhileBusy" @close="clearDetails">
       <template v-if="activePlugin">
         <div class="plugin-dialog-header">
-          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : (editingKomari || editingLinks) ? trans.settings : managingVersion ? versionCopy.title : nameOf(activePlugin) }}</h2>
+          <h2 id="plugin-detail-heading">{{ confirmRemove ? trans.pluginRemove : (editingKomari || editingLinks || editingSync) ? trans.settings : managingVersion ? versionCopy.title : nameOf(activePlugin) }}</h2>
           <button type="button" class="plugin-icon-button" :aria-label="trans.close" :disabled="busy" @click="detailDialog.close()">×</button>
         </div>
-        <KomariCompatDetails v-if="editingKomari" v-model="komariDraft" v-model:allow-any-ip="komariAllowAnyIp"
+        <div v-if="editingSync" class="plugin-detail">
+          <p>开启后每 5 分钟检查 Fable 仓库的发布清单。校验或下载失败时继续使用现有主题；关闭后恢复手动设置的主题。</p>
+          <p><strong>当前版本：</strong><a v-if="activePlugin.active" :href="activePlugin.active.theme_url" target="_blank" rel="noopener noreferrer">#{{ activePlugin.active.build }}</a><span v-else>尚未同步</span></p>
+          <p v-if="activePlugin.paused" role="status">已回退，自动同步暂停。点击「立即同步」可恢复。</p>
+          <div class="plugin-heading-actions">
+            <button class="btn" type="button" :disabled="busy || !confirmed || !activePlugin.enabled" @click="syncTheme('sync')">立即同步</button>
+            <button class="btn" type="button" :disabled="busy || !confirmed || !activePlugin.enabled || activePlugin.paused || !activePlugin.previous || activePlugin.previous.build >= activePlugin.active?.build" @click="syncTheme('rollback')">回退到上一版</button>
+            <a class="btn" href="/" target="_blank" rel="noopener noreferrer">打开前台</a>
+          </div>
+          <p v-if="detailError" role="alert" class="plugin-error">{{ themeSyncErrors[detailError] || trans[detailError] }}</p>
+        </div>
+        <KomariCompatDetails v-else-if="editingKomari" v-model="komariDraft" v-model:allow-any-ip="komariAllowAnyIp"
           :copy="komariCopy" :disabled="busy || !confirmed" :save-label="trans.save"
           :error="detailError === 'komariInvalidAllowlist' ? komariCopy.invalid : trans[detailError]" configurable
           @save="saveKomariSettings" />
@@ -281,7 +292,7 @@
         </div>
         <ServiceLinkSubscriptions v-if="editingLinks" :selected-api-index="selectedApiIndex" :enabled="activePlugin.enabled" :nodes="linkNodes" :nodes-loading="linkNodesLoading" @notify="emit('notify', $event)" />
         <ServiceLinkTrafficPools v-if="editingLinks" :selected-api-index="selectedApiIndex" :nodes="linkNodes" :cards="activePlugin.cards" />
-        <p v-if="detailError && !editingKomari"
+        <p v-if="detailError && !editingKomari && !editingSync"
           class="plugin-error" role="alert">{{ pluginErrorText(detailError) }}</p>
         <div class="plugin-dialog-actions plugin-dialog-footer">
           <button type="button" class="btn" :autofocus="confirmRemove" :disabled="busy"
@@ -315,6 +326,7 @@ import ServiceLinkChecks from './ServiceLinkChecks.vue'
 import { pluginVersionCopy } from './pluginVersionCopy.js'
 import { HISTORY_PACKAGE, HISTORY_PACKAGE_FILE, HISTORY_PACKAGE_URL } from '../../../../plugins/advancedHistory/package.js'
 import { SERVICE_LINKS_PACKAGE, SERVICE_LINKS_PACKAGE_URL } from '../../../../plugins/serviceLinks/package.js'
+import { THEME_SYNC_PACKAGE } from "../../../../plugins/themeSync/package.js"
 import { KOMARI_COMPAT_PACKAGE } from '../../../../plugins/komariCompat/package.js'
 import { ANNOUNCEMENT_TYPE, MAX_MANIFEST_BYTES, parsePluginManifest } from '../../../../plugins/store/manifest.js'
 import { canRemovePlugin, comparePluginVersions, filterAndSortPlugins, groupPluginReleases } from './pluginList.js'
@@ -359,6 +371,12 @@ const detailError = ref('')
 const komariDraft = ref('')
 const komariAllowAnyIp = ref(false)
 const editingKomari = ref(false)
+const editingSync = ref(false)
+const themeSyncErrors = {
+  themeSyncUnavailable: '版本校验或下载失败，当前主题未切换。',
+  themeSyncChanged: '主题状态已变化，请刷新后重试。',
+  themeSyncDisabled: '请先启用主题同步。'
+}
 const editingLinks = ref(false)
 const linkDraft = ref([])
 const validLinkDraft = computed(() => linkDraft.value.every(card => linkNodes.value.some(node => node.id === card.nodeId)))
@@ -412,7 +430,7 @@ const hasLoaded = ref(false)
 let rowMenuFocus = null
 
 const knownErrors = ['pluginInvalidManifest', 'pluginAlreadyInstalled', 'pluginStoreFull', 'pluginNotInstalled', 'pluginInvalidState', 'komariInvalidAllowlist',
-  'pluginVersionUnavailable', 'pluginVersionChanged', 'pluginNotStoreManaged', 'pluginCatalogUnavailable']
+  'pluginVersionUnavailable', 'pluginVersionChanged', 'pluginNotStoreManaged', 'pluginCatalogUnavailable', ...Object.keys(themeSyncErrors)]
 const pluginErrorText = error => versionCopy.value[error] || props.trans[error]
 const nameOf = plugin => plugin.id === KOMARI_COMPAT_PACKAGE.id ? komariCopy.value.name
   : plugin.id === HISTORY_PACKAGE.id ? props.trans.advancedHistoryName : plugin.name
@@ -445,7 +463,7 @@ async function loadCatalog() {
   catalogError.value = false
   try {
     const [result] = await Promise.all([
-      adminApi({ action: 'get_plugin_catalog', catalog_version: 4 }, props.selectedApiIndex),
+      adminApi({ action: 'get_plugin_catalog', catalog_version: 4, include_bundled_theme_sync: true }, props.selectedApiIndex),
       reload()
     ])
     const { source, packages, previews = [], catalog_version } = result.data ?? {}
@@ -525,6 +543,7 @@ async function openPluginDialog(plugin, event, action = 'details') {
   komariAllowAnyIp.value = plugin.allowAnyIp === true
   editingKomari.value = action === 'settings' && plugin.id === KOMARI_COMPAT_PACKAGE.id
   editingLinks.value = action === 'settings' && plugin.id === SERVICE_LINKS_PACKAGE.id
+  editingSync.value = action === 'settings' && plugin.id === THEME_SYNC_PACKAGE.id
   if (editingLinks.value) {
     linkShowChecks.value = plugin.showChecks === true
     linkDraft.value = (plugin.cards ?? []).map(makeLinkDraft)
@@ -552,6 +571,7 @@ function clearDetails() {
   komariAllowAnyIp.value = false
   editingKomari.value = false
   editingLinks.value = false
+  editingSync.value = false
   linkDraft.value = []
   linkNodes.value = []
   linkTasks.value = []
@@ -568,7 +588,7 @@ async function reload() {
   const result = await adminApi({ action: 'get_plugins' }, props.selectedApiIndex)
   if (result.error || !Array.isArray(result.data?.plugins)) throw new Error('Unconfirmed plugin state')
   plugins.value = result.data.plugins
-  if (managingVersion.value && activePlugin.value) {
+  if ((managingVersion.value || editingSync.value) && activePlugin.value) {
     const updated = plugins.value.find(p => p.id === activePlugin.value.id)
     if (updated) activePlugin.value = updated
     else detailDialog.value?.close()
@@ -696,11 +716,17 @@ function switchVersion(release) {
   })
 }
 const toggle = plugin => mutate(plugin.source === 'built_in'
-  ? { action: plugin.id === KOMARI_COMPAT_PACKAGE.id ? 'set_komari_compat' : plugin.id === SERVICE_LINKS_PACKAGE.id ? 'set_service_links' : 'set_advanced_history', enabled: !plugin.enabled }
+  ? { action: plugin.id === KOMARI_COMPAT_PACKAGE.id ? 'set_komari_compat' : plugin.id === SERVICE_LINKS_PACKAGE.id ? 'set_service_links' : plugin.id === THEME_SYNC_PACKAGE.id ? 'set_theme_sync' : 'set_advanced_history', enabled: !plugin.enabled }
   : { action: 'set_imported_plugin', id: plugin.id, enabled: !plugin.enabled }, {
   onSuccess: () => {
     if (!visiblePlugins.value.some(row => row.id === plugin.id)) searchInput.value?.focus()
   }
+})
+const syncTheme = mode => mutate({ action: 'set_theme_sync', mode,
+  ...(mode === 'rollback' && { expected_active: activePlugin.value?.active?.commit,
+    expected_previous: activePlugin.value?.previous?.commit }) }, {
+  errorTarget: detailError,
+  successMessage: mode === 'rollback' ? '已回退并暂停自动同步' : '主题同步检查完成',
 })
 const saveLinkSettings = () => mutate(
   { action: 'set_service_links', cards: linkDraft.value.map(({ draftKey, ...card }) => card), showChecks: linkShowChecks.value },

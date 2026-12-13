@@ -1,3 +1,5 @@
+import { THEME_SYNC_PACKAGE } from "../themeSync/package.js";
+import { getThemeSync, installThemeSync, removeThemeSync, themeSyncEntry } from "../themeSync/index.js";
 import { SERVICE_LINKS_PACKAGE } from '../serviceLinks/package.js';
 import { getServiceLinks, serviceLinksEntry, installServiceLinks, removeServiceLinks } from '../serviceLinks/index.js';
 import { hasHistoryRuntime, historyCapabilities } from '../advancedHistory/index.js';
@@ -41,12 +43,12 @@ function historyEntry(enabled, version = HISTORY_PACKAGE.version) {
 }
 
 export async function handleGetPlugins({ env }) {
-  const [{ installed, enabled, version }, komari, imported, links] = await Promise.all([
-    getHistoryInstallation(env.DB), getKomariCompat(env.DB), listImportedPlugins(env.DB), getServiceLinks(env.DB)
+  const [{ installed, enabled, version }, komari, imported, links, themeSync] = await Promise.all([
+    getHistoryInstallation(env.DB), getKomariCompat(env.DB), listImportedPlugins(env.DB), getServiceLinks(env.DB), getThemeSync(env.DB)
   ]);
   return createSuccessResponse({
     advanced_history: historyCapabilities(enabled, version), // Preserves the first admin panel's capability contract.
-    plugins: [...(installed ? [historyEntry(enabled, version)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...(links ? [serviceLinksEntry(links)] : []), ...imported]
+    plugins: [...(installed ? [historyEntry(enabled, version)] : []), ...(komari ? [komariCompatEntry(komari)] : []), ...(links ? [serviceLinksEntry(links)] : []), ...(themeSync ? [themeSyncEntry(themeSync)] : []), ...imported]
   }, NO_STORE);
 }
 
@@ -71,6 +73,9 @@ async function installPlugin(env, manifest, storeManaged = false) {
     const plugin = await installServiceLinks(env.DB);
     return plugin ? createSuccessResponse({ plugin }, NO_STORE) : mutationError('pluginAlreadyInstalled', 409);
   }
+  if (manifest.id === THEME_SYNC_PACKAGE.id) {
+    return themeSyncMutation(async () => ({ plugin: themeSyncEntry(await installThemeSync(env.DB)) }));
+  }
   const key = STORE_KEY_PREFIX + manifest.id;
   const provenance = storeManaged ? { store_managed: true, store_developer: manifest.developer } : {};
   const result = await env.DB.prepare(
@@ -86,14 +91,24 @@ async function installPlugin(env, manifest, storeManaged = false) {
 }
 
 const mutationError = (message, status) => createErrorResponse(new AppError(message, status), false);
+async function themeSyncMutation(action) {
+  try { return createSuccessResponse(await action(), NO_STORE); }
+  catch (error) { return createErrorResponse(error, false); }
+}
 const validId = id => id === HISTORY_PACKAGE.id || isStorePluginId(id);
 const runtimeAvailable = manifest => manifest.id === HISTORY_PACKAGE.id ? hasHistoryRuntime(manifest.version)
   : manifest.id === KOMARI_COMPAT_PACKAGE.id ? hasKomariRuntime(manifest.version)
   : manifest.id === SERVICE_LINKS_PACKAGE.id ? manifest.version === SERVICE_LINKS_PACKAGE.version
+  : manifest.id === THEME_SYNC_PACKAGE.id ? manifest.version === THEME_SYNC_PACKAGE.version
   : manifest.type === ANNOUNCEMENT_TYPE;
 
 async function selectedCatalogRelease(env, data) {
   if (!validId(data.id) || !isPluginVersion(data.version)) return { error: mutationError('pluginInvalidState', 400) };
+  if (data.id === THEME_SYNC_PACKAGE.id) {
+    const packageSnapshot = parsePluginManifest(data.manifest);
+    return data.version === THEME_SYNC_PACKAGE.version && packageSnapshot === THEME_SYNC_PACKAGE
+      ? { manifest: THEME_SYNC_PACKAGE } : { error: mutationError('pluginVersionChanged',409) };
+  }
   const catalog = await loadPluginCatalog(env, true);
   if (!catalog) return { error: mutationError('pluginCatalogUnavailable', 502) };
   const manifest = catalog.packages.find(pkg => pkg.id === data.id && pkg.version === data.version);
@@ -119,6 +134,12 @@ export async function handleSetPluginVersion({ env, data }) {
   const db = env.DB;
   const { id, version } = manifest;
   const expected = data.expected_version;
+  if (id === THEME_SYNC_PACKAGE.id) {
+    const current = await getThemeSync(db);
+    return current && expected === THEME_SYNC_PACKAGE.version
+      ? createSuccessResponse({ id, version, unchanged:true },NO_STORE)
+      : mutationError('pluginVersionChanged',409);
+  }
   if (id === SERVICE_LINKS_PACKAGE.id) {
     const current = await getServiceLinks(db);
     if (!current) return createNotFoundResponse('pluginNotInstalled');
@@ -182,6 +203,12 @@ export async function handleRemovePlugin({ env, data }) {
   if (data.id === SERVICE_LINKS_PACKAGE.id) {
     if (!await removeServiceLinks(env.DB)) return createNotFoundResponse('pluginNotInstalled');
     return createSuccessResponse({ id: SERVICE_LINKS_PACKAGE.id }, NO_STORE);
+  }
+  if (data.id === THEME_SYNC_PACKAGE.id) {
+    return themeSyncMutation(async () => {
+      await removeThemeSync(env.DB);
+      return { id: data.id };
+    });
   }
   if (!isStorePluginId(data.id)) return createBadRequestResponse('pluginInvalidState');
   const result = await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(STORE_KEY_PREFIX + data.id).run();

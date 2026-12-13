@@ -1,3 +1,4 @@
+import { THEME_SYNC_PACKAGE } from "../themeSync/package.js";
 import { createSuccessResponse } from '../../utils/errors.js';
 import { MAX_CATALOG_BYTES, parsePluginCatalog } from './catalog-schema.js';
 
@@ -72,6 +73,8 @@ export async function loadPluginCatalog(env, versioned = false) {
 
 export async function handleGetPluginCatalog({ env, data }) {
   const catalog = await loadPluginCatalog(env, data?.catalog_version === 4);
-  return catalog ? createSuccessResponse(catalog, NO_STORE)
+  return catalog ? createSuccessResponse(data?.include_bundled_theme_sync === true
+    ? { ...catalog, packages: [...catalog.packages, THEME_SYNC_PACKAGE] }
+    : catalog, NO_STORE)
     : Response.json({ error: 'pluginCatalogUnavailable', code: 502 }, { status: 502, headers: NO_STORE });
 }

@@ -1,3 +1,4 @@
+import { THEME_SYNC_PACKAGE, matchesThemeSyncPackage } from "../themeSync/package.js";
 // Version 1 describes content for a bundled runtime. A manifest cannot load code or remote assets.
 import { SERVICE_LINKS_PACKAGE, matchesServiceLinksPackage } from '../serviceLinks/package.js';
 import { HISTORY_PACKAGE, matchesHistoryPackage } from '../advancedHistory/package.js';
@@ -21,11 +22,11 @@ export function parsePluginManifest(input) {
     || new TextEncoder().encode(input).byteLength > MAX_MANIFEST_BYTES) return null;
   try {
     const value = JSON.parse(input);
-    const bundled = matchesHistoryPackage(value) || matchesKomariCompatPackage(value) || matchesServiceLinksPackage(value);
+    const bundled = matchesHistoryPackage(value) || matchesKomariCompatPackage(value) || matchesServiceLinksPackage(value) || matchesThemeSyncPackage(value);
     if (bundled) return bundled;
     if (!validKeys(value, ['manifest_version','id','name','developer','version','description','type','config'])
       || value.manifest_version !== 1 || !isStorePluginId(value.id)
-      || value.id === KOMARI_COMPAT_PACKAGE.id || value.id === HISTORY_PACKAGE.id || value.id === SERVICE_LINKS_PACKAGE.id
+      || value.id === KOMARI_COMPAT_PACKAGE.id || value.id === HISTORY_PACKAGE.id || value.id === SERVICE_LINKS_PACKAGE.id || value.id === THEME_SYNC_PACKAGE.id
       || !text(value.name,80) || !text(value.developer,80) || !text(value.description,600)
       || typeof value.version !== 'string' || !isPluginVersion(value.version.replace(/^v/, ''))
       || value.type !== ANNOUNCEMENT_TYPE || !validKeys(value.config, ['level','message'])

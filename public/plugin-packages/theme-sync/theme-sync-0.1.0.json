@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "theme-sync",
+  "name": "主题同步",
+  "developer": "Fable Dog Monitor",
+  "version": "0.1.0",
+  "description": "从 Fable 官方仓库的发布清单同步自定义主题，支持回退。",
+  "type": "bundled_runtime",
+  "config": {}
+}
