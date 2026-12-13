@@ -158,6 +158,9 @@
             @delete="openDeleteModal"
           >
             <template #batch-actions-end>
+              <AgentBatchUpgradePanel :visible="activeTab === 'servers' && !adminSiteLoading"
+                :selected-ids="selectedServers" :servers="servers" :api-index="selectedApiIndex"
+                @updated="loadServers({ refresh: true })" />
               <AgentMigrationPanel v-if="activeTab === 'servers' && !adminSiteLoading"
                 :selected-ids="selectedServers" :api-index="selectedApiIndex" :trans="trans" />
               <AgentOfflineHistoryPanel v-if="activeTab === 'servers' && !adminSiteLoading"
@@ -595,6 +598,7 @@ import AdminToastStack from './components/AdminToastStack.vue'
 import { createAdminToastQueue } from './adminToastQueue.js'
 import ServerTable from './components/ServerTable.vue'
 import AgentUpgradeDialog from './components/AgentUpgradeDialog.vue'
+import AgentBatchUpgradePanel from './components/AgentBatchUpgradePanel.vue'
 import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
 import AgentOfflineHistoryPanel from './components/AgentOfflineHistoryPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'

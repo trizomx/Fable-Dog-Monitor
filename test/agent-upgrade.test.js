@@ -6,6 +6,7 @@ import worker from '../src/index.js'
 import { AGENT_UPGRADE_PATH, createAgentUpgradeAdminActions, handleAgentUpgrade } from '../src/features/agentUpgrade/handlers.js'
 import { AUTH_COOKIE_NAME, generateToken } from '../src/middleware/auth.js'
 import { loadSiteSettings } from '../src/utils/settings.js'
+import { batchAgentStatus, canQueueBatchAgent, runAgentUpgradeBatch, selectedAgentUpgradeNodes } from '../src/frontend/views/admin/agentUpgrade.js'
 
 const SITE = 'https://fixture.invalid'
 const SECRET = 'synthetic-agent-key-never-a-real-credential'
@@ -121,4 +122,61 @@ test('failed tasks are visible, retry with a new job ID, and deletion removes th
   assert.equal((await f.poll({ post: { id:first.id, state:'failed' } })).status, 404)
   await f.db.prepare('DELETE FROM servers WHERE id=?').bind(A).run()
   assert.equal((await f.poll()).status, 404)
+})
+
+test('batch eligible selection uses the existing per-node jobs and waits for a real update receipt', async t => {
+  const f = await fixture(t)
+  await f.poll({ id: A })
+  assert.equal((await f.poll({ id: B, enabled: '0' })).status, 403)
+  const rows = selectedAgentUpgradeNodes(
+    [{ id: A, name: 'A' }, { id: B, name: 'B' }, { id: 'not-selected' }],
+    [A, B, A, UNKNOWN]
+  )
+  assert.deepEqual(rows.map(row => row.id), [A, B])
+  await runAgentUpgradeBatch(rows, async row => {
+    row.status = await (await f.admin('agentUpgradeStatus', row.id)).json()
+    row.phase = batchAgentStatus(row.status)
+  })
+  assert.deepEqual(rows.map(row => row.phase), ['ready', 'skipped'])
+  assert.deepEqual(rows.filter(canQueueBatchAgent).map(row => row.id), [A])
+  const queued = []
+  await runAgentUpgradeBatch(rows.filter(canQueueBatchAgent), async row => {
+    queued.push({ id: row.id, ...await (await f.admin('agentUpgradeQueue', row.id)).json() })
+  })
+  assert.equal(queued.length, 1)
+  assert.equal(queued[0].job.state, 'queued')
+  assert.equal(queued[0].job.target_version, '1.1.5i')
+  const a = await (await f.admin('agentUpgradeStatus', A)).json()
+  assert.equal(batchAgentStatus(a), 'already')
+  assert.equal(canQueueBatchAgent({ phase: 'ready', status: { ...a, can_queue: true } }), false)
+  assert.equal((await (await f.admin('agentUpgradeStatus', B)).json()).job, null)
+  await f.poll({ id: A, post: { id: a.job.id, state: 'running' } })
+  await f.poll({ id: A, version: '1.1.5i', post: { id: a.job.id, state: 'succeeded' } })
+  assert.equal(batchAgentStatus(await (await f.admin('agentUpgradeStatus', A)).json()), 'succeeded')
+  const failed = { can_queue: true, job: { state: 'failed' } }
+  assert.equal(batchAgentStatus(failed), 'failed')
+  assert.equal(canQueueBatchAgent({ phase: 'failed', status: failed }), true)
+  assert.equal(canQueueBatchAgent({ phase: 'uncertain', status: { can_queue: true } }), false)
+})
+
+test('batch request fan-out is bounded; cancellation on site switch starts no further jobs', async () => {
+  let active = true, inFlight = 0, peak = 0
+  const started = [], releases = []
+  const batch = runAgentUpgradeBatch([1, 2, 3, 4, 5], async node => {
+    started.push(node)
+    peak = Math.max(peak, ++inFlight)
+    await new Promise(resolve => releases.push(resolve))
+    inFlight--
+  }, () => active)
+  assert.deepEqual(started, [1, 2, 3])
+  active = false
+  releases.forEach(resolve => resolve())
+  await batch
+  assert.equal(peak, 3)
+  assert.deepEqual(started, [1, 2, 3])
+  await runAgentUpgradeBatch([1, 2, 3, 4], async node => {
+    if (node === 1) throw Error('simulated failure')
+    started.push(node)
+  })
+  assert.deepEqual(started.slice(3).sort(), [2, 3, 4])
 })

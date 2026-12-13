@@ -30,3 +30,62 @@ const traditional = {
 }
 export const agentUpgradeLabels = (lang) => lang === 'zh-TW' ? traditional : lang?.startsWith('zh') ? simplified : en
 export const isPendingAgentUpgrade = job => job?.state === 'queued' || job?.state === 'running'
+
+const batchText = {
+  zh: {
+    title: '批量更新 Agent', count: '已选 {count} 个节点', available: '{count} 个可以更新', ready: '可以更新',
+    checking: '正在检查更新资格', confirm: '下发更新（{count}）', already: '已有更新任务',
+    skipped: '未授权或最近未连接', uncertain: '结果未确认，请刷新状态', refresh: '刷新状态',
+    recent: '查看上次批量更新', cleared: '状态暂不可用', queued: '等待领取', running: '更新中',
+    succeeded: '更新成功', failed: '更新失败', expired: '已超时', unsupported: '安装方式不支持',
+    submitted: '已下发 {count} 个，升级结果以下方状态为准。'
+  },
+  tw: {
+    title: '批次更新 Agent', count: '已選 {count} 個節點', available: '{count} 個可更新', ready: '可更新',
+    checking: '正在檢查更新資格', confirm: '下發更新（{count}）', already: '已有更新工作',
+    skipped: '未授權或最近未連線', uncertain: '結果尚未確認，請重新整理狀態', refresh: '重新整理狀態',
+    recent: '查看上次批次更新', cleared: '暫時無法取得狀態', queued: '等待領取', running: '更新中',
+    succeeded: '更新成功', failed: '更新失敗', expired: '已逾時', unsupported: '安裝方式不支援',
+    submitted: '已下發 {count} 個，升級結果以下方狀態為準。'
+  },
+  en: {
+    title: 'Batch update Agent', count: '{count} nodes selected', available: '{count} eligible', ready: 'Ready',
+    checking: 'Checking eligibility', confirm: 'Queue updates ({count})', already: 'Update already pending',
+    skipped: 'Not authorized or not recently connected', uncertain: 'Outcome unknown; refresh status', refresh: 'Refresh status',
+    recent: 'View previous batch', cleared: 'Status unavailable', queued: 'Waiting for Agent', running: 'Updating',
+    succeeded: 'Updated', failed: 'Update failed', expired: 'Timed out', unsupported: 'Installation not supported',
+    submitted: '{count} update jobs queued. See individual results below.'
+  }
+}
+
+export const agentBatchUpgradeLabels = lang => lang === 'zh-TW' ? batchText.tw : lang?.startsWith('zh') ? batchText.zh : batchText.en
+
+export function selectedAgentUpgradeNodes(servers, selectedIds) {
+  const ids = new Set(selectedIds)
+  return servers.filter(node => ids.delete(node.id)).map(node => ({
+    id: node.id, name: node.name || node.id, version: node.agent_version || ''
+  }))
+}
+
+export const canQueueBatchAgent = row =>
+  ['ready', 'failed', 'expired', 'unsupported'].includes(row.phase) && row.status?.can_queue === true && !isPendingAgentUpgrade(row.status.job)
+
+export function batchAgentStatus(status) {
+  if (isPendingAgentUpgrade(status.job)) return 'already'
+  if (status.job?.state) return status.job.state
+  if (status.can_queue) return 'ready'
+  return status.ready ? 'newest' : 'skipped'
+}
+
+// Limit simultaneous requests against the existing per-node API. A failure
+// on one node must not cancel the rest or trigger an automatic retry.
+export async function runAgentUpgradeBatch(rows, worker, isCurrent = () => true) {
+  let cursor = 0
+  async function slot() {
+    while (cursor < rows.length && isCurrent()) {
+      const row = rows[cursor++]
+      try { await worker(row) } catch { /* row handlers report their own errors */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, rows.length) }, slot))
+}

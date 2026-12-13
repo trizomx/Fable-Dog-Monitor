@@ -81,6 +81,24 @@ jobs:
           tag = "v1"
           new_sqlite_classes = ["MetricsBroadcaster"]
 
+          # Provision monitoring buffers and shared realtime snapshot without
+          # changing the existing D1 binding or activating packed storage.
+          [[durable_objects.bindings]]
+          name = "MONITOR_BUFFER"
+          class_name = "MonitorBuffer"
+
+          [[migrations]]
+          tag = "monitor-packed-preview-1"
+          new_sqlite_classes = ["MonitorBuffer"]
+
+          [[durable_objects.bindings]]
+          name = "MONITOR_SNAPSHOT"
+          class_name = "MonitorSnapshot"
+
+          [[migrations]]
+          tag = "monitor-snapshot-preview-2"
+          new_sqlite_classes = ["MonitorSnapshot"]
+
           [vars]
           API_SECRET = "SECRET_PLACEHOLDER"
           API_USER_NAME = "USER_NAME_PLACEHOLDER"
@@ -97,7 +115,7 @@ jobs:
 
       # wrangler v4 的 `deploy` 会自动根据 wrangler.toml 中的 [[durable_objects.bindings]]
       # 声明创建 DO namespace（幂等：已存在则跳过），无需单独命令。
-      # 前提：MetricsBroadcaster 类必须从 index.js 导出（已通过 src/index.js 实现）。
+      # 前提：以上类都必须从 src/index.js 导出。
       - name: 🚀 Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
