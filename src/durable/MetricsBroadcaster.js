@@ -1,3 +1,4 @@
+import { TrafficPreview } from "../utils/trafficPreview.js";
 import { supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset } from '../shared/traffic-reset-schedule.js';
 // Durable Object: 服务器监控指标广播中心
 // 负责维护 WebSocket 连接并在收到新指标时向订阅者实时推送
@@ -299,6 +300,7 @@ export class MetricsBroadcaster {
     this.env = env;
     // 仅用于新页面快速接上最近一包数据；DO 重启或休眠回收后允许自然丢失。
     this.latestReportUpdates = new Map();
+    this.trafficPreview = new TrafficPreview(LATEST_REPORT_CACHE_MAX_SERVERS);
     this.resourceAlertWindows = new Map();
     this.resourceAlertSnapshotLoaded = false;
     this.resourceAlertSnapshotDirty = false;
@@ -761,6 +763,7 @@ export class MetricsBroadcaster {
       this.agentServerDetails.delete(serverId);
       this.agentHistoryWrites.delete(serverId);
       this.latestReportUpdates.delete(serverId);
+      this.trafficPreview.delete(serverId);
       this._closeWsWithError(ws, 'Server not found', 404, { text: 'server_not_found' });
       return null;
     }
@@ -1736,6 +1739,11 @@ export class MetricsBroadcaster {
       const latestReportOnly = body?.latestReportOnly === true;
       const subscribers = this._getFrontendSubscriberCount();
       if (!maintainState && !latestReportOnly && subscribers === 0) {
+        // A viewer may have just left while the Worker still forwards this
+        // batch. Warm only the short preview; preserve the existing skip.
+        const now = Date.now();
+        for (const update of normalizedUpdates)
+          this.trafficPreview.record(update.serverId, update.samples, now);
         return new Response(JSON.stringify({ ok: true, skipped: true, count: normalizedUpdates.length, subscribers: 0 }), {
           headers: { 'Content-Type': 'application/json' }
         });
@@ -1782,7 +1790,9 @@ export class MetricsBroadcaster {
       }
 
       const updates = this._getLatestReportUpdates(normalizedServerIds.ids);
-      const payload = { updates };
+      const payload = body?.trafficPreview === true
+        ? { updates, trafficPreview: this.trafficPreview.read(normalizedServerIds.ids, Date.now()) }
+        : { updates };
 
       return new Response(JSON.stringify(payload), {
         headers: {
@@ -1863,6 +1873,7 @@ export class MetricsBroadcaster {
     for (const update of updates) {
       if (!update || !update.serverId || !Array.isArray(update.samples) || update.samples.length === 0) continue;
       const serverId = String(update.serverId);
+      this.trafficPreview.record(serverId, update.samples, reportTs);
       // delete + set 让 Map 的插入顺序同时代表最近更新时间，便于限制内存上限。
       this.latestReportUpdates.delete(serverId);
       this.latestReportUpdates.set(serverId, maskPublicIpUpdate({
@@ -2169,7 +2180,7 @@ export class MetricsBroadcaster {
         const data = sample.data || sample.payload || sample.metrics;
         if (!data || typeof data !== 'object') return null;
         const ts = Number(sample.ts || sample.timestamp || data.last_updated || now) || now;
-        return { ts, data };
+        return { ts, data, ...(sample.trafficPairValid === false ? { trafficPairValid: false } : {}) };
       }).filter(Boolean);
 
       if (samples.length === 0) return null;

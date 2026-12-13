@@ -91,7 +91,8 @@ function normalizeLatestReportSample(sample) {
 
   const publicData = coerceNumericMetricFields(normalizePublicIpFields({ ...data }, false));
   const ts = sample.ts ?? sample.timestamp;
-  return ts === undefined ? { data: publicData } : { ts, data: publicData };
+  return { ...(ts === undefined ? {} : { ts }), data: publicData,
+    ...(sample.trafficPairValid === false ? { trafficPairValid: false } : {}) };
 }
 
 function normalizeLatestReportUpdate(update) {
@@ -116,7 +117,7 @@ function attachLatencyHistoryToServers(servers, latencyHistory) {
   }
 }
 
-async function getDurableRealtimeState(env, serverIds) {
+async function getDurableRealtimeState(env, serverIds, trafficPreview = false) {
   const empty = { latestReportUpdates: [] };
   if (!env.METRICS_BROADCASTER || !Array.isArray(serverIds) || serverIds.length === 0) return empty;
 
@@ -124,20 +125,25 @@ async function getDurableRealtimeState(env, serverIds) {
     const id = env.METRICS_BROADCASTER.idFromName('global');
     const stub = env.METRICS_BROADCASTER.get(id);
     const updates = [];
+    const preview = [];
 
     for (let offset = 0; offset < serverIds.length; offset += DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE) {
       const chunk = serverIds.slice(offset, offset + DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE);
       const response = await stub.fetch('http://internal/latest-report-updates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ serverIds: chunk })
+        body: JSON.stringify(trafficPreview ? { serverIds: chunk, trafficPreview: true } : { serverIds: chunk })
       });
       if (!response.ok) continue;
       const data = await response.json();
       if (Array.isArray(data?.updates)) updates.push(...data.updates);
+      if (trafficPreview && Array.isArray(data?.trafficPreview)) {
+        const allowed = new Set(chunk);
+        preview.push(...data.trafficPreview.filter(item => allowed.has(item?.serverId)));
+      }
     }
 
-    return { latestReportUpdates: updates };
+    return { latestReportUpdates: updates, ...(trafficPreview ? { trafficPreview: preview } : {}) };
   } catch (e) {
     console.warn('[Dashboard] Failed to read realtime state:', e?.message || e);
     return empty;
@@ -172,7 +178,7 @@ function mergeLatestReportUpdates(serverIds, durableUpdates, workerUpdates) {
     .filter(Boolean);
 }
 
-export async function getRealtimeStateForServers(env, serverIds) {
+export async function getRealtimeStateForServers(env, serverIds, trafficPreview = false) {
   const normalizedServerIds = Array.from(new Set(
     (Array.isArray(serverIds) ? serverIds : [])
       .map(serverId => String(serverId || '').trim())
@@ -182,7 +188,7 @@ export async function getRealtimeStateForServers(env, serverIds) {
     return { latestReportUpdates: [] };
   }
 
-  const durableState = await getDurableRealtimeState(env, normalizedServerIds);
+  const durableState = await getDurableRealtimeState(env, normalizedServerIds, trafficPreview);
   const durableLatestReportUpdates = durableState.latestReportUpdates;
 
   // DO 命中后反向预热当前 Worker isolate，降低随后 DO 休眠造成的空缓存概率。
@@ -191,6 +197,7 @@ export async function getRealtimeStateForServers(env, serverIds) {
   }
 
   return {
+    ...(trafficPreview ? { trafficPreview: durableState.trafficPreview ?? [] } : {}),
     latestReportUpdates: mergeLatestReportUpdates(
       normalizedServerIds,
       durableLatestReportUpdates,
@@ -246,9 +253,10 @@ export async function handleServersAPI(request, env, sys) {
   const shouldIncludeLatencyHistory = sys.show_three_net_details === 'true';
   
   const serverIds = results.map(server => server.id).filter(Boolean);
+  const includeTrafficPreview = new URL(request.url).searchParams.get("traffic_preview") === "1";
   const [latestMetricsMap, realtimeState, latencyHistory] = await Promise.all([
     getLatestMetricsForAllServers(env.DB),
-    getRealtimeStateForServers(env, serverIds),
+    getRealtimeStateForServers(env, serverIds, includeTrafficPreview),
     shouldIncludeLatencyHistory
       ? getDashboardLatencyHistory(env.DB, results)
       : Promise.resolve(new Map())
@@ -298,6 +306,7 @@ export async function handleServersAPI(request, env, sys) {
     servers: results.map(server => ({ ...withoutPrivateServerFields(projectLegacyServer(server, masks.get(String(server.id))), sys.show_expire === 'true'),
       disabled_legacy_probes: configuredOffSlots(server, sys) })),
     latestReportUpdates: projectLegacyLiveUpdates(realtimeState.latestReportUpdates, masks),
+    ...(includeTrafficPreview ? { trafficPreview: realtimeState.trafficPreview ?? [] } : {}),
     stats: {
       total: results.length,
       online: globalOnline,

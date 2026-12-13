@@ -25,6 +25,7 @@ import {
 	parseOnlineVisitors,
 } from "@/lib/monitor-api";
 import {
+	attachTrafficPreview,
 	keepNewerMeasurements,
 	onlineWindow,
 	projectNode,
@@ -372,6 +373,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				const result = await fetchNodes(detailId, request.signal);
 				if (!canRun() || request.signal.aborted) return;
 				const nodes = new Map(result.servers.map((node) => [node.id, node]));
+				attachTrafficPreview(nodes, result.trafficPreview);
 				const updates = result.latestReportUpdates ?? [];
 				dispatchLinkTraffic(updates, nodes, trafficListeners);
 				updateNodes(nodes, updates);

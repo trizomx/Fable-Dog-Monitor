@@ -26,6 +26,7 @@ export function dispatchLinkTraffic(
 			const input = numeric(data?.net_in_speed);
 			const output = numeric(data?.net_out_speed);
 			if (
+				sample?.trafficPairValid === false ||
 				at === undefined ||
 				at <= 0 ||
 				at > 8.64e15 ||

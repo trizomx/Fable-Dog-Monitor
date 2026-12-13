@@ -48,3 +48,48 @@ test("first paint prepares the visible held interval without inventing an earlie
 		initial[0], { at: new Date(now).toISOString(), speed: 8 },
 	]);
 });
+
+test("a new document seeds a 30 second curve from the shared preview before its first live tick", async () => {
+	const { haloPreviewSeed } = await import("@/lib/halo-traffic-display");
+	const last = at + 36_000;
+	const a = {
+		...member(last - 1_000, 9),
+		trafficPreview: [[at, 1, 0], [at + 15_000, 3, 0], [at + 30_000, 5, 0]] as const,
+	};
+	const b = {
+		...member(last - 1_000, 8),
+		trafficPreview: [[at, 2, 0], [at + 21_000, null, null], [at + 30_000, 6, 0]] as const,
+	};
+	const seeded = haloPreviewSeed([a, b], false, last);
+	expect(seeded.length).toBeGreaterThanOrEqual(7);
+	expect(seeded.map(p => p.speed)).toContain(3);
+	expect(seeded.map(p => p.speed)).toContain(11);
+	expect(seeded.some(p => Date.parse(p.at) >= at + 21_000 && Date.parse(p.at) < at + 30_000)).toBe(false);
+	expect(seeded[seeded.length-1].speed).toBe(17);
+	expect(haloPreviewSeed([a, undefined], false, last)).toEqual([]);
+	expect(haloPreviewSeed([a, undefined], true, last).length).toBeGreaterThanOrEqual(10);
+});
+
+test("a between-grid report appears on the first curve without changing earlier values", async () => {
+	const { haloPreviewSeed } = await import("@/lib/halo-traffic-display");
+	const now = at + 31_000;
+	const a = { ...member(at + 30_500, 80), trafficPreview: [[at,1,0], [at+15_000,1,0]] as const };
+	const curve = haloPreviewSeed([a], false, now);
+	expect(curve.slice(0,-1).every(p => p.speed === 1)).toBe(true);
+	expect(curve[curve.length - 1]).toEqual({ at: new Date(at+30_500).toISOString(), speed:80 });
+});
+
+test("a known invalid pair wins over an older backend's normalized zero and future points wait", async () => {
+	const { haloPreviewSeed } = await import("@/lib/halo-traffic-display");
+	const now = at + 31_000;
+	const a = {
+		...member(at+31_500,999),
+		trafficReports: [
+			{ at: at+30_000, rates:{ up:85, down:0 } },
+			{ at: at+31_500, rates:{ up:999, down:0 } },
+		],
+		trafficPreview: [[at,1,2], [at+30_000,null,null]] as const,
+	};
+	expect(haloTrafficReading([a],false,now)).toBeNull();
+	expect(haloPreviewSeed([a],false,now).every(p=>p.speed===3)).toBe(true);
+});

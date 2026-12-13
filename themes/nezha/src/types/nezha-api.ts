@@ -10,6 +10,8 @@ export type TrafficReport = {
 	rates: { up: number; down: number } | null;
 };
 
+export type TrafficPreviewPoint = readonly [number, number | null, number | null];
+
 export interface NezhaServer {
 	id: string;
 	group?: string;
@@ -20,6 +22,7 @@ export interface NezhaServer {
 	country_code: string;
 	trafficQuota?: TrafficQuota;
 	trafficReports?: readonly TrafficReport[];
+	trafficPreview?: readonly TrafficPreviewPoint[];
 	reportIntervalMs?: number;
 	billing?: NodeBilling;
 	host: NezhaServerHost;

@@ -1,3 +1,4 @@
+import { hasTrafficPair } from "../utils/trafficPreview.js";
 import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset, isExpiryTrafficObservation } from '../shared/traffic-reset-schedule.js';
 import { hasPublicResourceRule } from '../features/publicNotices/alerts.js';
 import { MIGRATION_TRIAL_HEADER, validateMigrationTrial, acknowledgeMigrationTrial } from '../features/agentMigration/handlers.js';
@@ -347,8 +348,9 @@ export function toBroadcastSamples(id, samples, regionCode, agentVersion = '', r
     const metrics = reportMetrics && typeof reportMetrics === 'object' && index === lastIndex
       ? { ...reportMetrics, ...(sample.metrics || {}) }
       : (sample.metrics || {});
+    const previewStatus = hasTrafficPair(sample.metrics) ? {} : { trafficPairValid: false };
     if (index !== lastIndex) {
-      return { ts: sample.ts, payload: buildSamplePayloadForBroadcast(metrics, sample.ts) };
+      return { ts: sample.ts, payload: buildSamplePayloadForBroadcast(metrics, sample.ts), ...previewStatus };
     }
 
     const payload = buildPayloadForBroadcast(id, metrics, {
@@ -359,7 +361,7 @@ export function toBroadcastSamples(id, samples, regionCode, agentVersion = '', r
     const filtered = Object.assign({}, payload);
     BROADCAST_DELETE_FIELDS.forEach(field => delete filtered[field]);
     filtered.sample_timestamp = sample.ts;
-    return { ts: sample.ts, payload: filtered };
+    return { ts: sample.ts, payload: filtered, ...previewStatus };
   });
 }
 

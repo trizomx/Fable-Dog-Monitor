@@ -1560,3 +1560,112 @@ test('WSS history persistence keeps samples received during a D1 flush for the n
     Date.now = originalNow;
   }
 });
+test('traffic previews ride the existing realtime read without storage or additional fetches', async () => {
+  const {getRealtimeStateForServers} = await import('../src/handlers/dashboard.js');
+  const broadcaster = makeBroadcaster([]);
+  const now = Date.now();
+  const input = (ts, up, down) => ({ ts, data: { net_out_speed: up, net_in_speed: down } });
+  broadcaster._cacheLatestReportUpdates([
+    {serverId:'plot-one',samples:[input(now-40_000,1,2),input(now-34_000,2,3),input(now-29_000,3,4)]},
+    {serverId:'not-requested',samples:[input(now-29_000,100,200)]}
+  ],now);
+  broadcaster._cacheLatestReportUpdates([
+    {serverId:'plot-one',samples:[input(now-9_000,5,6),input(now-4_000,6,7)]}
+  ],now);
+  let lookups = 0;
+  const env = {METRICS_BROADCASTER:{
+    idFromName:name=>name,
+    get:()=>({fetch:(url,init)=>{lookups++;return broadcaster.fetch(new Request(url,init));}})
+  }};
+  const preview = await getRealtimeStateForServers(env,['plot-one'],true);
+  assert.equal(lookups,1);
+  assert.deepEqual(preview.trafficPreview,[{serverId:'plot-one',points:[
+    [now-40_000,1,2],[now-34_000,2,3],[now-29_000,3,4],[now-9_000,5,6],[now-4_000,6,7]
+  ]}]);
+  assert.equal(preview.latestReportUpdates[0].samples.length,2,'never feed preview rows into latest metrics');
+  assert.equal('trafficPreview' in await getRealtimeStateForServers(env,['plot-one']),false);
+  assert.equal(lookups,2);
+  assert.deepEqual(broadcaster.trafficPreview.read(['plot-one'],now+50_000),[]);
+});
+
+test('traffic preview retains five minutes, caps buckets and does not turn missing directions into zero', async () => {
+  const {TrafficPreview} = await import('../src/utils/trafficPreview.js');
+  const p = new TrafficPreview(2);
+  const now = Math.floor(Date.now()/3000)*3000;
+  const point = (ts,up,down)=>({ts,data:{net_out_speed:up,net_in_speed:down}});
+  p.record('a',Array.from({length:120},(_,i)=>point(now-i*3000,1,2)),now);
+  assert.equal(p.nodes.get('a').size,100);
+  assert.ok([...p.nodes.get('a').values()].every(v=>v[0]>=now-300_000));
+  p.record('a',[point(now+1,undefined,2),point(now-10,0,0)],now+2);
+  assert.deepEqual(p.read(['a'],now+2)[0].points.at(-1),[now+1,null,null]);
+  assert.ok(p.read(['a'],now+2)[0].points.every(v=>v[0]>=now+2-45_000));
+  p.record('b',[point(now,0,0)],now);
+  p.record('c',[point(now,3,4)],now);
+  assert.deepEqual(p.read(['a','b','c'],now).map(x=>x.serverId),['b','c']);
+});
+
+test('WSS-shaped normalized reports retain the true missing direction, including the HTTP bridge', async () => {
+  const {normalizeMetricSamples,toBroadcastSamples}=await import('../src/handlers/update.js');
+  const b=makeBroadcaster();
+  const now=Math.floor(Date.now()/3000)*3000-3000;
+  const samples=normalizeMetricSamples({samples:[
+    {ts:now-3000, metrics:{net_in_speed:12,net_out_speed:13}},
+    {ts:now, metrics:{net_out_speed:30}}
+  ]});
+  const raw=toBroadcastSamples('wss-preview',samples,'US','test',samples[1].metrics);
+  assert.deepEqual(raw.map(r=>r.trafficPairValid),[undefined,false]);
+  b._cacheLatestReportUpdates([{serverId:'wss-preview',samples:raw}],now+1000);
+  const http=b._normalizeBatchUpdates([{serverId:'http-preview',samples:raw}]);
+  b._cacheLatestReportUpdates(http,now+1000);
+  for (const id of ['wss-preview','http-preview'])
+    assert.deepEqual(b.trafficPreview.read([id],now+1000)[0].points,[[now-3000,13,12],[now,null,null]]);
+});
+
+test('a future report cannot displace the last observed preview; idle entries prune opportunistically', () => {
+  const b=makeBroadcaster();
+  const floor=Math.floor(Date.now()/3000)*3000-3000;
+  const t=floor+1400;
+  const samples=[
+    {ts:t-500,payload:{net_in_speed:2,net_out_speed:1}},
+    {ts:t+500,payload:{net_in_speed:5,net_out_speed:4}}
+  ];
+  b._cacheLatestReportUpdates([{serverId:'idle',samples}],t);
+  assert.deepEqual(b.trafficPreview.read(['idle'],t)[0].points,[[t-500,1,2]]);
+  b._cacheLatestReportUpdates([{serverId:'active',samples:[{ts:t+301000,payload:{net_in_speed:2,net_out_speed:1}}]}],t+301000);
+  assert.equal(b.trafficPreview.nodes.has('idle'),false);
+});
+
+test('the actual Agent WSS handler warms the preview even with no viewers', async () => {
+  const b=makeBroadcaster();
+  const now=Math.floor(Date.now()/3000)*3000-3000;
+  b._resolveAgentContext=async()=>({serverId:'thermal-fixture',regionCode:'US',attachment:{},
+    historyPartitionId:1,reportIntervalMs:60_000,wssReportIntervalMs:60_000,agentVersion:'1.1.5r'});
+  b._getAgentRealtimeState=()=>({realtimeActive:false});
+  b._buildAgentConfigAck=async()=>null;
+  b._persistAgentHistoryIfDue=async()=>({persisted:false,nextD1WriteAfterMs:60_000});
+  const sent=[];
+  await b._handleAgentReportMessage({send:f=>sent.push(JSON.parse(f))},JSON.stringify({
+    samples:[
+      {ts:now-3000,metrics:{net_out_speed:10,net_in_speed:9}},
+      {ts:now,metrics:{net_out_speed:11}}
+    ],
+  }));
+  assert.equal(sent[0]?.type,'ack');
+  const result=await b.fetch(new Request('http://internal/latest-report-updates',{method:'POST',body:JSON.stringify({
+    serverIds:['thermal-fixture'],trafficPreview:true,
+  })}));
+  assert.deepEqual((await result.json()).trafficPreview,[{serverId:'thermal-fixture',points:[
+    [now-3000,10,9],[now,null,null],
+  ]}]);
+});
+
+test('an already-forwarded HTTP batch warms the preview when the last viewer has left', async () => {
+  const b=makeBroadcaster();
+  const ts=Date.now()-100;
+  const result=await b.fetch(new Request('http://internal/batch-push',{method:'POST',body:JSON.stringify({
+    updates:[{serverId:'idle-http',samples:[{ts,payload:{net_out_speed:1,net_in_speed:2}}]}]
+  })}));
+  assert.equal((await result.json()).skipped,true);
+  assert.deepEqual(b._getLatestReportUpdates(['idle-http']),[]);
+  assert.deepEqual(b.trafficPreview.read(['idle-http'],Date.now()),[{serverId:'idle-http',points:[[ts,1,2]]}]);
+});

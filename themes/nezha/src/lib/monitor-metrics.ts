@@ -11,6 +11,7 @@ import type {
 	NodeBilling,
 	TrafficQuota,
 	TrafficReport,
+	TrafficPreviewPoint,
 } from "@/types/nezha-api";
 
 const MiB = 1024 * 1024;
@@ -45,7 +46,22 @@ export function trafficReport(at: number, row?: MonitorRow | NezhaServer["state"
 // Keep the original pairs on the scoped node, not on the merged dashboard
 // state. This also covers REST replay and batches before a card is mounted.
 const reports = Symbol("traffic reports");
-type LiveNode = MonitorNode & { [reports]?: TrafficReport[] };
+const trafficPreview = Symbol("traffic preview");
+type LiveNode = MonitorNode & { [reports]?: TrafficReport[]; [trafficPreview]?: TrafficPreviewPoint[] };
+
+export function attachTrafficPreview(nodes: Map<string, LiveNode>, input: unknown) {
+	if (!Array.isArray(input)) return;
+	for (const entry of input) {
+		const node = nodes.get(entry?.serverId);
+		if (!node || !Array.isArray(entry.points)) continue;
+		node[trafficPreview] = entry.points.slice(-16).filter((p: unknown) =>
+			Array.isArray(p) && p.length === 3 && Number.isSafeInteger(p[0]) &&
+			((p[1] === null && p[2] === null) || (
+				typeof p[1] === "number" && typeof p[2] === "number" &&
+				p[1] >= 0 && p[2] >= 0 && Number.isFinite(p[1] + p[2])
+			)));
+	}
+}
 
 function readings(node: LiveNode) {
 	return node[reports] ?? [trafficReport(time(node.last_updated) || time(node.timestamp), node)];
@@ -178,6 +194,7 @@ export function projectNode(
 		billing: projectBilling(row, display),
 		last_active: new Date(updated).toISOString(),
 		trafficReports: readings(row),
+		trafficPreview: (row as LiveNode)[trafficPreview],
 		reportIntervalMs: n(row.report_interval) * 1000,
 		online: updated > 0 && now - updated < onlineWindow,
 		country_code: /^[A-Za-z]{2}$/.test(string(row.region))
@@ -228,7 +245,8 @@ export function updateNodes(
 		const node: LiveNode | undefined = nodes.get(serverId);
 		if (!node || !Array.isArray(samples)) continue;
 		node[reports] = bufferReports(readings(node), samples.map(sample =>
-			trafficReport(time(sample?.ts), sample?.data ?? sample?.payload ?? sample?.metrics),
+			trafficReport(time(sample?.ts), sample?.trafficPairValid === false
+				? undefined : sample?.data ?? sample?.payload ?? sample?.metrics),
 		));
 		for (const sample of samples) {
 			const data = sample?.data ?? sample?.payload ?? sample?.metrics;

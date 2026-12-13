@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { LinkCollapseGroup } from "./link-collapse-group";
-import { HALO_SAMPLE_MS, HALO_VISIBLE_MS, haloDisplayStep, haloPlotSamples, haloTrafficReading } from "@/lib/halo-traffic-display";
+import { HALO_SAMPLE_MS, HALO_VISIBLE_MS, haloDisplayStep, haloPlotSamples, haloPreviewSeed, haloTrafficReading } from "@/lib/halo-traffic-display";
 import type { NezhaServer } from "@/types/nezha-api";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
 import { TRAFFIC_HISTORY_MS, TRAFFIC_MAX_POINTS } from "@/lib/monitor-metrics";
@@ -106,29 +106,73 @@ export function CaliLinkTrafficChart({
 		}
 	}, [display, displayScope, queryClient]);
 	const feed = useRef({ points, haloMembers, haloPartial, awaitingSeed });
+	const displayRef = useRef(display);
+	const newestPreviewRef = useRef("");
+	const hiddenAt = useRef<number | null>(null);
+	const reseedOnResume = useRef(false);
+	const applySnapshot = useRef<(() => void) | null>(null);
+	useEffect(() => { displayRef.current = display; }, [display]);
 	useEffect(() => {
 		feed.current = { points, haloMembers, haloPartial, awaitingSeed };
+		const fingerprint = (haloMembers ?? []).map(member => {
+			const rows = member?.trafficPreview;
+			return rows?.length ? JSON.stringify(rows) : "";
+		}).join("|");
+		if (newestPreviewRef.current !== fingerprint) {
+			newestPreviewRef.current = fingerprint;
+			const now = Date.now();
+			const visible = displayRef.current.filter(point => Date.parse(point.at) >= now - HALO_VISIBLE_MS);
+			if (fingerprint && (reseedOnResume.current || visible.length < 2))
+				applySnapshot.current?.();
+		}
 	}, [points, haloMembers, haloPartial, awaitingSeed]);
 	useEffect(() => {
 		if (!useHalo || awaitingSeed) return;
-		const sample = (warmStart = false) => {
+		const sample = (warmStart = false, replace = false) => {
 			const current = feed.current;
 			if (document.hidden || current.awaitingSeed) return;
+			const now = Date.now();
+			const members = current.haloMembers ?? [];
+			const reading = haloTrafficReading(members, current.haloPartial, now);
+			const preview = warmStart ? haloPreviewSeed(members, current.haloPartial, now) : [];
+			const restoring = replace && preview.length >= 2;
+			if (restoring) reseedOnResume.current = false;
 			setDisplay(previous => {
-				const now = Date.now();
-				const reading = haloTrafficReading(current.haloMembers ?? [], current.haloPartial, now);
-				const next = haloDisplayStep(previous, current.points, reading, now, warmStart);
+				const usePreview = preview.length > 0 && (restoring || previous.length === 0);
+				const seed = usePreview
+					? mergeTrafficSamples(current.points.filter(point => Date.parse(point.at) < Date.parse(preview[0].at)), preview, now)
+					: current.points;
+				const next = haloDisplayStep(restoring ? [] : previous, seed, reading, now, warmStart);
 				return next.length === previous.length &&
-					next.every((row, index) => row === previous[index]) ? previous : next;
+					next.every((row, index) => row.at === previous[index].at && row.speed === previous[index].speed)
+					? previous : next;
 			});
 		};
+		applySnapshot.current = () => sample(true, true);
 		const tick = () => sample();
-		sample(true);
+		const visibilityChanged = () => {
+			if (document.hidden) {
+				hiddenAt.current = Date.now();
+				return;
+			}
+			if (hiddenAt.current !== null && Date.now() - hiddenAt.current >= HALO_VISIBLE_MS) {
+				reseedOnResume.current = true;
+				sample(true, true);
+			} else tick();
+			hiddenAt.current = null;
+		};
+		// The history gate can close while hidden, briefly removing the
+		// visibility listener and snapshot callback. On reopening the gate,
+		// do not let a nonempty but expired curve suppress the fresh snapshot.
+		const before = Date.now() - HALO_VISIBLE_MS;
+		sample(true, reseedOnResume.current ||
+			displayRef.current.filter(point => Date.parse(point.at) >= before).length < 2);
 		const timer = window.setInterval(tick, HALO_SAMPLE_MS);
-		document.addEventListener("visibilitychange", tick);
+		document.addEventListener("visibilitychange", visibilityChanged);
 		return () => {
+			applySnapshot.current = null;
 			window.clearInterval(timer);
-			document.removeEventListener("visibilitychange", tick);
+			document.removeEventListener("visibilitychange", visibilityChanged);
 		};
 	}, [useHalo, awaitingSeed]);
 	const requestReveal = useRef<(() => void) | null>(null);

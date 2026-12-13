@@ -6,6 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { WebSocketContext } from "@/context/websocket-context";
 import { WebSocketProvider } from "@/context/websocket-provider";
+import { CaliLinkTrafficChart } from "@/features/servers/cali-link-traffic-chart";
+import type { NezhaServer } from "@/types/nezha-api";
 import { HomeDashCollapse } from "@/features/servers/cali-homedash-collapse";
 import ServiceLinkCards from "@/features/servers/service-link-cards";
 import { useServiceLinks } from "@/features/servers/use-service-links";
@@ -427,4 +429,44 @@ test("the Halo display holds fresh speeds every three seconds without adding rea
 	expect(page.engine.displayRows.every(row => row.time <= (t + 45_000) / 1000)).toBe(true);
 	expect(page.engine.drawnPoints).toBeNull();
 	expect(page.speeds()).toEqual([2, 4]);
+});
+
+test("a refreshed shared preview restores a sleeping canvas without replaying first collapse", async () => {
+	await open(boot);
+	const client = new QueryClient();
+	const state = (latest: number, speed: number, preview: boolean) =>
+		({
+			id: "resume-fixture", online: true,
+			trafficReports: [{ at: latest, rates: { up: 0, down: speed * 125_000 } }],
+			trafficPreview: preview ? Array.from({ length: 10 }, (_, i) =>
+				[latest - (10 - i) * 3000, 0, speed * 125_000] as const) : [],
+		}) as unknown as NezhaServer;
+	const chart = (node: NezhaServer, when: number, speed: number) =>
+		<QueryClientProvider client={client}><CaliLinkTrafficChart
+			label="resume-fixture" haloMembers={[node]} resumeAfterGap displayScope="resume-test"
+			points={[{ at: new Date(when).toISOString(), speed:speed * 125_000 }]}
+		/></QueryClientProvider>;
+	const hidden = vi.spyOn(document,"hidden","get");
+	const ui = render(chart(state(t,1,true), t, 1));
+	await tick(1_900);
+	const canvas = ui.container.querySelector("canvas")!;
+	const calls = vi.mocked(HomeDashCollapse.prototype.setData).mock.contexts;
+	const e=calls[calls.length-1] as unknown as {
+		reveal:number; displayRows:{time:number;value:number}[]; drawnPoints:unknown[]|null;
+	};
+	expect(e.reveal).toBe(1);
+	hidden.mockReturnValue(true);
+	act(()=>document.dispatchEvent(new Event("visibilitychange")));
+	await tick(120_000);
+	const now=Date.now()-1_000;
+	ui.rerender(chart(state(now,22,false),now,22));
+	hidden.mockReturnValue(false);
+	act(()=>document.dispatchEvent(new Event("visibilitychange")));
+	await tick(150);
+	expect(e.displayRows.length).toBeLessThan(4);
+	ui.rerender(chart(state(now,22,true),now,22));
+	await tick(150);
+	expect(e.displayRows.filter(p=>p.time >= (Date.now()-32_000)/1000).length).toBeGreaterThanOrEqual(9);
+	expect(e.reveal).toBe(1);
+	expect(ui.container.querySelector("canvas")).toBe(canvas);
 });

@@ -1,3 +1,4 @@
+import type { TrafficPreviewPoint } from "@/types/nezha-api";
 import { readServiceLinkSubscription, type ServiceLinkSubscription } from "./service-link-subscription";
 import { ApiError, requestJson } from "./http";
 import { readCloudflareUsage } from "./cloudflare-usage";
@@ -55,6 +56,7 @@ export type MonitorRow = Record<string, unknown>;
 export type MonitorNode = MonitorRow & { id: string; name: string };
 export type MonitorSample = {
 	ts: number;
+	trafficPairValid?: false;
 	data?: MonitorRow;
 	payload?: MonitorRow;
 	metrics?: MonitorRow;
@@ -70,6 +72,7 @@ export type DashboardDisplay = {
 type NodeSnapshot = {
 	servers: MonitorNode[];
 	latestReportUpdates?: MonitorUpdate[];
+	trafficPreview?: { serverId: string; points: TrafficPreviewPoint[] }[];
 	sysConfig?: DashboardDisplay;
 };
 
@@ -310,7 +313,7 @@ export async function fetchNodes(
 			latestReportUpdates: (node.latestReportUpdates ?? []) as MonitorUpdate[],
 		};
 	}
-	return read<NodeSnapshot>("/api/servers", signal);
+	return read<NodeSnapshot>("/api/servers?traffic_preview=1", signal);
 }
 
 export async function fetchServerOnlineHistory(
