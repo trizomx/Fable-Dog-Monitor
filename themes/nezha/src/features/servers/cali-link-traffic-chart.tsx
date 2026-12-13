@@ -63,7 +63,6 @@ export function CaliLinkTrafficChart({
 	restoreCurve = false,
 	resumeAfterGap = false,
 	smoothCatchUp = false,
-	paused = false,
 	label,
 	warning,
 }: {
@@ -71,13 +70,10 @@ export function CaliLinkTrafficChart({
 	restoreCurve?: boolean;
 	resumeAfterGap?: boolean;
 	smoothCatchUp?: boolean;
-	paused?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
 	const target = useRef<HTMLCanvasElement>(null);
-	const pausedRef = useRef(paused);
-	const syncPlayback = useRef<(() => void) | null>(null);
 	const chart = useRef<HomeDashCollapse | null>(null);
 	const currentWarning = useRef(warning);
 	const input = useRef<TrafficChartRow[]>([]);
@@ -106,14 +102,10 @@ export function CaliLinkTrafficChart({
 				theme: dark ? "dark" : "light",
 				color: linkCurveColor(dark, currentWarning.current),
 			});
-			if (media.matches && !pausedRef.current) inst.render(performance.now());
+			if (media.matches) inst.render(performance.now());
 		};
 		const updatePlayback = () => {
 			inst.setOptions({ smoothCatchUp: smoothCatchUpOnMount.current && !media.matches });
-			if (pausedRef.current) {
-				inst.stop();
-				return;
-			}
 			if (!onscreen || document.hidden || media.matches) {
 				inst.stop();
 				if (onscreen && !document.hidden && media.matches) {
@@ -130,7 +122,6 @@ export function CaliLinkTrafficChart({
 				}
 			} else inst.start();
 		};
-		syncPlayback.current = updatePlayback;
 		const themeObserver = new MutationObserver(updateTheme);
 		themeObserver.observe(root, {
 			attributes: true,
@@ -146,7 +137,7 @@ export function CaliLinkTrafficChart({
 		const resize =
 			"ResizeObserver" in window
 				? new ResizeObserver(() => {
-						if (!pausedRef.current && (media.matches || !onscreen)) inst.render(performance.now());
+						if (media.matches || !onscreen) inst.render(performance.now());
 					})
 				: null;
 		resize?.observe(canvas);
@@ -163,27 +154,20 @@ export function CaliLinkTrafficChart({
 			media.removeEventListener("change", updatePlayback);
 			if (revealTimer.current !== null) clearTimeout(revealTimer.current);
 			revealTimer.current = null;
-			syncPlayback.current = null;
 			chart.current = null;
 			inst.destroy();
 		};
 	}, []);
 
 	useEffect(() => {
-		pausedRef.current = paused;
-		syncPlayback.current?.();
-	}, [paused]);
-
-	useEffect(() => {
 		currentWarning.current = warning;
 		const inst = chart.current;
 		if (!inst) return;
 		inst.setOptions({ color: linkCurveColor(document.documentElement.classList.contains("dark"), warning) });
-		if (!pausedRef.current && window.matchMedia("(prefers-reduced-motion: reduce)").matches) inst.render(performance.now());
+		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) inst.render(performance.now());
 	}, [warning]);
 
 	useEffect(() => {
-		if (paused) return;
 		const rows = points.flatMap(({ at, speed }) => {
 			const time = Date.parse(at);
 			return Number.isFinite(time) && Number.isFinite(speed) && speed >= 0
@@ -220,7 +204,7 @@ export function CaliLinkTrafficChart({
 				inst.setOptions({ loading: false });
 			}, 500);
 		}
-	}, [points, resumeAfterGap, paused]);
+	}, [points, resumeAfterGap]);
 
 	// The animated loading wave is not a traffic sample and has no chart label.
 	return (
