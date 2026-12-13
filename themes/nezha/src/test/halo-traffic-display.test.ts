@@ -32,3 +32,19 @@ test("wall-clock samples only append and never invent missed ticks or seed point
 	expect(haloPlotSamples(initial).map(p => Date.parse(p.at) - at)).toEqual([-1_000, 0]);
 	expect(initial).toHaveLength(1);
 });
+
+test("first paint prepares the visible held interval without inventing an earlier observation", () => {
+	const initial = [{ at: new Date(at - 50_000).toISOString(), speed: 1 }];
+	const now = at + 36_000;
+	const current = haloTrafficReading([member(at, 4)], false, now);
+	const preview = haloDisplayStep([], initial, current, now, true);
+	const visible = preview.slice(1);
+	expect(visible).toHaveLength(11);
+	expect(visible[0]).toEqual({ at: new Date(at + 6_000).toISOString(), speed: 4 });
+	expect(visible[10]).toEqual({ at: new Date(now).toISOString(), speed: 4 });
+	expect(haloDisplayStep([], initial, current, at + 46_000, true)).toEqual([]);
+	const justReported = haloTrafficReading([member(now, 8)], false, now);
+	expect(haloDisplayStep([], initial, justReported, now, true)).toEqual([
+		initial[0], { at: new Date(now).toISOString(), speed: 8 },
+	]);
+});

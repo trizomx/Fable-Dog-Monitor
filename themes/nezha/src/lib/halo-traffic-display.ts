@@ -37,6 +37,7 @@ export function haloDisplayStep(
 	seed: readonly TrafficSample[],
 	reading: HaloReading | null,
 	now: number,
+	warmStart = false,
 ): TrafficSample[] {
 	// Seed from original history only until the live render stream starts.
 	// A delayed batch must not rewrite a displayed segment.
@@ -45,6 +46,19 @@ export function haloDisplayStep(
 		const t = Date.parse(p.at);
 		return t >= now - plotHistoryMs && t <= now;
 	});
+	// Halo starts with a short pre-sampled history. For first paint, restore
+	// only the known held-rate interval after the fresh observed report.
+	// Do not reconstruct a stale gap or alter any cached measurements.
+	if (warmStart && reading && reading.at <= now && now <= reading.until) {
+		const last = points[points.length - 1];
+		const after = last ? Date.parse(last.at) + HALO_SAMPLE_MS : 0;
+		const start = Math.max(reading.at, after, now - HALO_VISIBLE_MS);
+		const count = Math.max(0, Math.floor((now - start) / HALO_SAMPLE_MS));
+		for (let i = count; i > 0; i--) {
+			const t = now - i * HALO_SAMPLE_MS;
+			points.push({ at: new Date(t).toISOString(), speed: reading.speed });
+		}
+	}
 	const last = points[points.length - 1];
 	if (reading && reading.at <= now && now <= reading.until &&
 		(!last || now - Date.parse(last.at) > HALO_SAMPLE_MS - 500)) {

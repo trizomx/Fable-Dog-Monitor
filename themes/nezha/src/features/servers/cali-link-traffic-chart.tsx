@@ -111,23 +111,24 @@ export function CaliLinkTrafficChart({
 	}, [points, haloMembers, haloPartial, awaitingSeed]);
 	useEffect(() => {
 		if (!useHalo || awaitingSeed) return;
-		const sample = () => {
+		const sample = (warmStart = false) => {
 			const current = feed.current;
 			if (document.hidden || current.awaitingSeed) return;
 			setDisplay(previous => {
 				const now = Date.now();
 				const reading = haloTrafficReading(current.haloMembers ?? [], current.haloPartial, now);
-				const next = haloDisplayStep(previous, current.points, reading, now);
+				const next = haloDisplayStep(previous, current.points, reading, now, warmStart);
 				return next.length === previous.length &&
 					next.every((row, index) => row === previous[index]) ? previous : next;
 			});
 		};
-		sample();
-		const timer = window.setInterval(sample, HALO_SAMPLE_MS);
-		document.addEventListener("visibilitychange", sample);
+		const tick = () => sample();
+		sample(true);
+		const timer = window.setInterval(tick, HALO_SAMPLE_MS);
+		document.addEventListener("visibilitychange", tick);
 		return () => {
 			window.clearInterval(timer);
-			document.removeEventListener("visibilitychange", sample);
+			document.removeEventListener("visibilitychange", tick);
 		};
 	}, [useHalo, awaitingSeed]);
 	const requestReveal = useRef<(() => void) | null>(null);
