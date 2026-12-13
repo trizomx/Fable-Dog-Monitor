@@ -26,6 +26,7 @@ import "./cali-link-cards.css";
 import { ServiceLinkPoolQuota } from "./service-link-pool";
 import { ServiceLinkSubscriptionQuota } from "./service-link-subscription-quota";
 import { SubscriptionResumeRefresh } from "./subscription-resume-refresh";
+import { createLinkCollapseGroup, LinkCollapseGroup } from "./link-collapse-group";
 
 import {
 	CaliLinkTrafficChart,
@@ -502,6 +503,7 @@ export default function ServiceLinkCards({
 		gcTime: 5 * 60_000,
 		refetchInterval: 60_000,
 	});
+	const [collapseGroup] = useState(createLinkCollapseGroup);
 	const nodes = new Map(servers.map((server) => [server.id, server]));
 	const cards = (query.data ?? []).flatMap((link) => {
 		if (link.kind === "subscription") {
@@ -544,7 +546,9 @@ export default function ServiceLinkCards({
 			) : (
 				<>
 					<SubscriptionResumeRefresh links={query.data ?? []} nodes={nodes} />
-					<div className="link-cards">{cards}</div>
+					<LinkCollapseGroup.Provider value={collapseGroup}>
+						<div className="link-cards">{cards}</div>
+					</LinkCollapseGroup.Provider>
 				</>
 			)}
 		</section>

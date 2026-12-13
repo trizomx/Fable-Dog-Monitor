@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { LinkCollapseGroup } from "./link-collapse-group";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
 import { TRAFFIC_HISTORY_MS, TRAFFIC_MAX_POINTS } from "@/lib/monitor-metrics";
 import {
@@ -75,6 +76,8 @@ export function CaliLinkTrafficChart({
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
+	const group = useContext(LinkCollapseGroup);
+	const requestReveal = useRef<(() => void) | null>(null);
 	const target = useRef<HTMLCanvasElement>(null);
 	const chart = useRef<HomeDashCollapse | null>(null);
 	const currentWarning = useRef(warning);
@@ -100,6 +103,25 @@ export function CaliLinkTrafficChart({
 		const root = document.documentElement;
 		const media = window.matchMedia("(prefers-reduced-motion: reduce)");
 		let onscreen = !("IntersectionObserver" in window);
+		const startReveal = () => {
+			if (revealTimer.current !== null) clearTimeout(revealTimer.current);
+			revealTimer.current = null;
+			if (input.current.length < 2) return;
+			hasRevealed.current = true;
+			inst.setOptions({ loading: false });
+		};
+		const membership = !restoreOnMount.current && group
+			? group.register(startReveal) : null;
+		requestReveal.current = () => {
+			const visible = onscreen && !document.hidden && !media.matches && !hasRevealed.current;
+			const ready = input.current.length >= 2 && !hasRevealed.current;
+			const grouped = membership?.update(visible, ready);
+			if (!ready || media.matches || grouped || revealTimer.current !== null) return;
+			const delay = countPlaceholderTime
+				? Math.max(0, 500 - (performance.now() - placeholderStartedAt.current)) : 500;
+			if (delay > 0) revealTimer.current = setTimeout(startReveal, delay);
+			else startReveal();
+		};
 		const updateTheme = () => {
 			const dark = root.classList.contains("dark");
 			inst.setOptions({
@@ -109,6 +131,7 @@ export function CaliLinkTrafficChart({
 			if (media.matches) inst.render(performance.now());
 		};
 		const updatePlayback = () => {
+			requestReveal.current?.();
 			inst.setOptions({ smoothCatchUp: smoothCatchUpOnMount.current && !media.matches });
 			if (!onscreen || document.hidden || media.matches) {
 				inst.stop();
@@ -158,10 +181,12 @@ export function CaliLinkTrafficChart({
 			media.removeEventListener("change", updatePlayback);
 			if (revealTimer.current !== null) clearTimeout(revealTimer.current);
 			revealTimer.current = null;
+			requestReveal.current = null;
+			membership?.remove();
 			chart.current = null;
 			inst.destroy();
 		};
-	}, []);
+	}, [group, countPlaceholderTime]);
 
 	useEffect(() => {
 		currentWarning.current = warning;
@@ -196,22 +221,14 @@ export function CaliLinkTrafficChart({
 			inst.render(performance.now());
 			return;
 		}
-		if (rows.length < 2) return;
+		if (rows.length < 2) {
+			requestReveal.current?.();
+			return;
+		}
 		if (hasRevealed.current) {
 			inst.setOptions({ loading: false });
-		} else if (revealTimer.current === null) {
-			// Preserve Cali-Lite's minimum 500ms placeholder. The subscription
-			// wave already on screen during prefetch counts toward that minimum.
-			const startReveal = () => {
-				revealTimer.current = null;
-				if (input.current.length < 2) return;
-				hasRevealed.current = true;
-				inst.setOptions({ loading: false });
-			};
-			const delay = countPlaceholderTime
-				? Math.max(0, 500 - (performance.now() - placeholderStartedAt.current)) : 500;
-			if (delay > 0) revealTimer.current = setTimeout(startReveal, delay);
-			else startReveal();
+		} else {
+			requestReveal.current?.();
 		}
 	}, [points, resumeAfterGap, countPlaceholderTime]);
 
