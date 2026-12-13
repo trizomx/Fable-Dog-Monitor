@@ -163,15 +163,15 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 		expect(page.engine.reveal).toBe(1);
 		expect(page.restore).not.toHaveBeenCalled();
 		await page.suspend(delay);
-		if (delay > 600_000) expect(page.chart.closest("[hidden]")).not.toBeNull();
-		else expect(page.chart.closest("[hidden]")).toBeNull();
+		expect(page.chart.closest("[hidden]")).toBeNull();
+		expect(Boolean(document.querySelector(".link-resume-capsule"))).toBe(delay > 600_000);
 		await page.batch(a, sample(Date.now(), 6));
 		if (delay > 600_000) {
-			expect(page.speeds()).toEqual([6]);
-			expect(page.chart.closest("[hidden]")).not.toBeNull();
+			expect(page.chart.getAttribute("role")).toBe("img");
+			expect(page.chart.closest("[hidden]")).toBeNull();
 			await page.batch(a, sample(Date.now(), 7));
 			expect(page.speeds()).toEqual([6, 7]);
-			expect(page.restore).toHaveBeenCalledTimes(1);
+			expect(document.querySelector(".link-resume-capsule")).toBeNull();
 		} else {
 			expect(page.restore).not.toHaveBeenCalled();
 		}

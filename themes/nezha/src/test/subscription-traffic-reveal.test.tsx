@@ -114,3 +114,76 @@ test("a refreshed quota warning is independent of the established chart", async(
 	await waitFor(()=>expect(screen.getByTitle("serviceLinks.subscription.incomplete")).toBeTruthy());
 	expect(screen.getByTestId("subscription-chart")).toBe(chart);
 });
+
+function changeVisibility(hidden: boolean) {
+	vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+	act(() => document.dispatchEvent(new Event("visibilitychange")));
+}
+
+test("resuming a suspended tab covers the page once and holds the last readout until a real report", async () => {
+	const now = Date.now();
+	const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+	const { server, rerenderNodes } = mount(false);
+	const initial = { ...server, state: { ...server.state, net_out_speed: 125_000, net_in_speed: 375_000 } };
+	rerenderNodes([initial]);
+	await waitFor(() => expect(screen.getByText("3.00")).toBeTruthy());
+	const chart = screen.getByTestId("subscription-chart");
+	const oldSpeeds = chart.getAttribute("data-speeds");
+	const route = location.href;
+
+	changeVisibility(true);
+	clock.mockReturnValue(now + 15 * 60_000);
+	changeVisibility(false);
+	expect(screen.getByRole("status").textContent).toBe("refreshing");
+	expect(document.body.querySelectorAll(".link-resume-flash")).toHaveLength(1);
+	expect(screen.getByText("3.00")).toBeTruthy();
+	expect(chart.closest("[hidden]")).toBeNull();
+	expect(chart.getAttribute("data-speeds")).toBe(oldSpeeds);
+
+	const resumed = Date.now();
+	rerenderNodes([{ ...initial, last_active: new Date(resumed).toISOString(),
+		state: { ...initial.state, net_out_speed: 250_000, net_in_speed: 500_000 } }]);
+	expect(screen.getByText("4.00")).toBeTruthy();
+	expect(screen.getByText("refreshing")).toBeTruthy();
+	expect(chart.getAttribute("data-speeds")).toBe(oldSpeeds);
+	clock.mockReturnValue(resumed + 2_000);
+	rerenderNodes([{ ...initial, last_active: new Date(resumed + 2_000).toISOString(),
+		state: { ...initial.state, net_out_speed: 250_000, net_in_speed: 550_000 } }]);
+	expect(screen.queryByText("refreshing")).toBeNull();
+	expect(screen.getByTestId("subscription-chart")).toBe(chart);
+	expect(chart.getAttribute("data-speeds")).toBe("750000,800000");
+	expect(location.href).toBe(route);
+});
+
+test.each(["offline", "missing", "timeout"] as const)(
+	"stops holding old figures when recovery ends as %s",
+	async (end) => {
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+		const { server, rerenderNodes } = mount(false);
+		await screen.findByTestId("subscription-chart");
+		changeVisibility(true);
+		clock.mockReturnValue(now + 270_000);
+		changeVisibility(false);
+		expect(screen.getByText("refreshing")).toBeTruthy();
+		if (end === "offline") rerenderNodes([{ ...server, online: false }]);
+		else if (end === "missing") rerenderNodes([]);
+		else {
+			clock.mockReturnValue(now + 283_000);
+			rerenderNodes([server]);
+		}
+		expect(screen.queryByText("refreshing")).toBeNull();
+		expect(document.querySelector(".link-metrics")?.textContent?.match(/—/g)).toHaveLength(2);
+	},
+);
+
+test("a short tab switch does not simulate a reload", async () => {
+	const now = Date.now();
+	const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+	mount(false);
+	await screen.findByTestId("subscription-chart");
+	changeVisibility(true);
+	clock.mockReturnValue(now + 2_000);
+	changeVisibility(false);
+	expect(screen.queryByText("refreshing")).toBeNull();
+});

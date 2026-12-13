@@ -8,6 +8,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { WebSocketContext } from "@/context/websocket-context";
@@ -345,7 +346,61 @@ async function fetchSubscriptionHistory(id: string, signal: AbortSignal) {
 	}
 }
 
-function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; nodes: ReadonlyMap<string, NezhaServer> }) {
+const resumeAfterHiddenMs = 8_000;
+const resumeWaitMs = 12_000;
+
+type SubscriptionRates = NonNullable<ReturnType<typeof subscriptionTraffic>["rates"]>;
+
+function useSubscriptionResume(
+	rates: SubscriptionRates | null,
+	canHold: boolean,
+	curvePoints: TrafficSample[],
+	showTrend: boolean,
+) {
+	const last = useRef<{ rates: SubscriptionRates; points: TrafficSample[]; trend: boolean } | null>(null);
+	const [deadline, setDeadline] = useState(0);
+	const hiddenAt = useRef<number | null>(null);
+
+	const recovering = canHold && deadline > Date.now() &&
+		(!rates || (last.current?.trend === true && !showTrend));
+	useEffect(() => {
+		if (!canHold) last.current = null;
+		else if (rates && !recovering) last.current = { rates, points: curvePoints, trend: showTrend };
+		if (deadline && !recovering) setDeadline(0);
+	}, [canHold, rates, curvePoints, showTrend, deadline, recovering]);
+
+	useEffect(() => {
+		const onVisibility = () => {
+			if (document.hidden) {
+				hiddenAt.current = Date.now();
+				setDeadline(0);
+				return;
+			}
+			const since = hiddenAt.current;
+			hiddenAt.current = null;
+			if (since !== null && Date.now() - since >= resumeAfterHiddenMs && last.current)
+				setDeadline(Date.now() + resumeWaitMs);
+		};
+		document.addEventListener("visibilitychange", onVisibility);
+		return () => document.removeEventListener("visibilitychange", onVisibility);
+	}, []);
+
+	useEffect(() => {
+		if (!deadline) return;
+		const timer = window.setTimeout(() => setDeadline(0), Math.max(0, deadline - Date.now()));
+		return () => window.clearTimeout(timer);
+	}, [deadline]);
+
+	return recovering ? last.current : null;
+}
+
+function SubscriptionCard({
+	link, nodes, onRefreshing,
+}: {
+	link: StandaloneSubscriptionLink;
+	nodes: ReadonlyMap<string, NezhaServer>;
+	onRefreshing: (id: string, refreshing: boolean) => void;
+}) {
 	const {t} = useTranslation();
 	const {authorization, historySession} = useSiteConfig();
 	const queryClient = useQueryClient();
@@ -410,6 +465,20 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		if (showTrend) setTrendStarted(true);
 		if (showTrend && ready) setHadCurve(true);
 	}, [ready, showTrend]);
+	// Only keep a previous aggregate while every member is still visible and
+	// none is explicitly offline. Held rates never enter the sample buffer.
+	const held = useSubscriptionResume(
+		rates, canReuse && members.every(node => node?.online === true),
+		curvePoints, showTrend,
+	);
+	const refreshing = held !== null;
+	useEffect(() => {
+		if (!refreshing) return;
+		onRefreshing(link.id, true);
+		return () => onRefreshing(link.id, false);
+	}, [link.id, onRefreshing, refreshing]);
+	const displayedRates = rates ?? held?.rates;
+	const displayedTrend = held?.trend ?? showTrend;
 	const expiry = link.subscription.available ? link.subscription.expiresAt : undefined;
 	const days = expiry === undefined ? null : Math.max(0, Math.ceil((expiry - Date.now()) / 86_400_000));
 	const offline = !rates && link.serviceNodeIds.some(id => {
@@ -431,16 +500,16 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 			<ServiceLinkSubscriptionQuota subscription={link.subscription} />
 		</header>
 		{link.serviceNodeIds.length > 0 && <div className="link-body">
-			<div className="link-metrics">
-				<Metric label={t("serviceLinks.up")} value={rates?.up ?? null} />
-				<Metric label={t("serviceLinks.down")} value={rates?.down ?? null} />
+			<div className="link-metrics" data-refreshing={refreshing && !rates || undefined}>
+				<Metric label={t("serviceLinks.up")} value={displayedRates?.up ?? null} />
+				<Metric label={t("serviceLinks.down")} value={displayedRates?.down ?? null} />
 			</div>
 			<div className="link-chart">
 				{/* No live reading is not a fresh mount: hide the chart during
 				    the gap, but keep its reveal state for the next report. */}
-				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
-					<CaliLinkTrafficChart points={curvePoints}
-						resumeAfterGap smoothCatchUp restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
+				{(displayedTrend || trendStarted) && <div className="h-full" hidden={!displayedTrend}>
+					<CaliLinkTrafficChart points={held?.points ?? curvePoints}
+						resumeAfterGap smoothCatchUp paused={refreshing} restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>
 			{offline && <span className="link-offline-empty">—</span>}
@@ -472,10 +541,20 @@ export default function ServiceLinkCards({
 		gcTime: 5 * 60_000,
 		refetchInterval: 60_000,
 	});
+	const [refreshingCards, setRefreshingCards] = useState<ReadonlySet<string>>(() => new Set());
+	const onRefreshing = useCallback((id: string, refreshing: boolean) => {
+		setRefreshingCards(previous => {
+			if (previous.has(id) === refreshing) return previous;
+			const next = new Set(previous);
+			if (refreshing) next.add(id);
+			else next.delete(id);
+			return next;
+		});
+	}, []);
 	const nodes = new Map(servers.map((server) => [server.id, server]));
 	const cards = (query.data ?? []).flatMap((link) => {
 		if (link.kind === "subscription") {
-			return [<SubscriptionCard key={JSON.stringify([historySession ?? 0, authorization, link.id, link.allowPartialOnline, link.serviceNodeIds])} link={link} nodes={nodes} />];
+			return [<SubscriptionCard key={JSON.stringify([historySession ?? 0, authorization, link.id, link.allowPartialOnline, link.serviceNodeIds])} link={link} nodes={nodes} onRefreshing={onRefreshing} />];
 		}
 		const server = nodes.get(link.node.uuid);
 		return server
@@ -507,6 +586,16 @@ export default function ServiceLinkCards({
 			aria-label={t("serverControls.services")}
 			className="cali-link-pane mt-4"
 		>
+			{refreshingCards.size > 0 && !unavailable && createPortal(
+				<>
+					<div className="link-resume-flash" aria-hidden="true" />
+					<div className="link-resume-capsule" role="status">
+						<span className="link-resume-spinner" aria-hidden="true" />
+						{t("refreshing")}
+					</div>
+				</>,
+				document.body,
+			)}
 			{unavailable || !cards.length ? (
 				<p className="col-span-full py-3 text-center text-sm text-muted-foreground">
 					{t(unavailable ? "serviceLinks.unavailable" : "serviceLinks.empty")}
