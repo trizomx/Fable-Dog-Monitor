@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import HomeSkeleton from "@/components/loading/HomeSkeleton";
 import ServerOverview from "@/components/ServerOverview";
 import { useSiteConfig } from "@/context/site-config";
@@ -7,14 +7,15 @@ import { ServerControls } from "@/features/servers/server-controls";
 import { ServerList } from "@/features/servers/server-list";
 import { BackendErrorState } from "@/features/servers/server-states";
 import { useServerPreferences } from "@/features/servers/use-server-preferences";
+import { useServiceLinks } from "@/features/servers/use-service-links";
+import { ServiceLinksLoading } from "@/features/servers/service-links-loading";
 import { useSort } from "@/hooks/use-sort";
 import { useStatus } from "@/hooks/use-status";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { useRuntimeConfig } from "@/lib/runtime-config";
 
-const ServiceLinkCards = lazy(
-	() => import("@/features/servers/service-link-cards"),
-);
+const loadServiceLinkCards = () => import("@/features/servers/service-link-cards");
+type ServiceLinkCardsView = Awaited<ReturnType<typeof loadServiceLinkCards>>["default"];
 const GlobalMap = lazy(() => import("@/components/GlobalMap"));
 
 export default function Servers({
@@ -37,6 +38,26 @@ export default function Servers({
 		!configurationLoading,
 	);
 	const { showMap, showServices, inline, currentGroup } = preferences;
+	const showServiceCards = !configurationLoading && showServices === "1";
+	const [ServiceLinkCards, setServiceLinkCards] = useState<ServiceLinkCardsView | null>(null);
+	const [serviceChunkFailure, setServiceChunkFailure] = useState<unknown>(null);
+	const preloadServiceLinkCards = useCallback(async () => {
+		const module = await loadServiceLinkCards();
+		setServiceLinkCards(() => module.default);
+	}, []);
+	// Start the authorized request and chunk before the node snapshot can
+	// unblock rendering. The cards consume this observer, not a second fetch.
+	const serviceLinks = useServiceLinks(
+		showServiceCards,
+		!configurationLoading && hasServices && Boolean(nezhaWsData) && !loadError && !backendError,
+		preloadServiceLinkCards,
+	);
+	useEffect(() => {
+		if (!showServiceCards || ServiceLinkCards) return;
+		// A warmed module is rendered directly; do not suspend again on an
+		// import that was already downloaded before the first click.
+		void preloadServiceLinkCards().catch((error: unknown) => setServiceChunkFailure(error));
+	}, [ServiceLinkCards, preloadServiceLinkCards, showServiceCards]);
 
 	const { backgroundImage: customBackgroundImage } = useRuntimeConfig();
 
@@ -83,6 +104,8 @@ export default function Servers({
 		return <HomeSkeleton />;
 	}
 
+	if (showServiceCards && !ServiceLinkCards && serviceChunkFailure !== null)
+		throw serviceChunkFailure;
 	const hasServers = nezhaWsData.servers.length > 0;
 
 	return (
@@ -109,14 +132,9 @@ export default function Servers({
 					<GlobalMap now={nezhaWsData.now} serverList={nezhaWsData.servers} />
 				</Suspense>
 			)}
-			{hasServices && showServices === "1" && (
-				<Suspense fallback={null}>
-					<ServiceLinkCards
-						key={historySession}
-						servers={nezhaWsData.servers}
-					/>
-				</Suspense>
-			)}
+			{showServiceCards && (ServiceLinkCards
+				? <ServiceLinkCards key={historySession} servers={nezhaWsData.servers} query={serviceLinks} />
+				: <ServiceLinksLoading />)}
 			<ServerList
 				hasServers={hasServers}
 				filteredServers={filteredServers}

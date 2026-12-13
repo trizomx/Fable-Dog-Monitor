@@ -1239,3 +1239,41 @@ test("network ranges follow capability, but normal seven-day probe history remai
 	await waitFor(() => expect(hours).toContain("168"));
 	expect(hours.filter((value) => value === "720")).toHaveLength(1);
 });
+
+test.each([
+	["1", true, true],
+	["0", true, false],
+	["1", false, false],
+] as const)("saved service switch %s and plugin enabled %s only load services when allowed", async (saved, plugin, shouldFetch) => {
+	const transport = createTransport(true, false, false);
+	window.localStorage.setItem("showServices", saved);
+	vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+	let releaseSnapshot: () => void = () => {};
+	const pendingSnapshot = new Promise<void>(resolve => { releaseSnapshot = resolve; });
+	const seen: string[] = [];
+	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+		const { pathname } = new URL(input);
+		seen.push(pathname);
+		if (pathname === "/api/servers") await pendingSnapshot;
+		if (pathname === "/compat/komari/api/nodes") return Response.json({
+			status:"success", data:[{name:"Early link", node:{uuid:node.id}}],
+		});
+		const response = await transport(input, init);
+		if (pathname !== "/api/config") return response;
+		const config = await response.json();
+		config.plugins.service_links = { enabled:plugin };
+		return Response.json(config);
+	});
+	mount(<SortProvider><Servers /></SortProvider>);
+	await waitFor(() => expect(seen).toContain("/api/servers"));
+	const calls = () => seen.filter(path => path === "/compat/komari/api/nodes").length;
+	if (shouldFetch) await waitFor(() => expect(calls()).toBe(1));
+	else expect(calls()).toBe(0);
+	expect(screen.queryByRole("heading", {name:"Early link"})).toBeNull();
+	await act(async () => releaseSnapshot());
+	await screen.findByText(node.name);
+	if (shouldFetch) await screen.findByRole("heading", {name:"Early link"});
+	else expect(screen.queryByRole("heading", {name:"Early link"})).toBeNull();
+	expect(calls()).toBe(shouldFetch ? 1 : 0);
+});

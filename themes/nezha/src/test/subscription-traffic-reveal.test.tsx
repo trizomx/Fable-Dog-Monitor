@@ -3,6 +3,7 @@ import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import ServiceLinkCards from "@/features/servers/service-link-cards";
+import { useServiceLinks } from "@/features/servers/use-service-links";
 import type { StandaloneSubscriptionLink } from "@/lib/monitor-api";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
 import type { NezhaServer } from "@/types/nezha-api";
@@ -36,6 +37,10 @@ function subscription(incomplete = false): StandaloneSubscriptionLink {
 		subscription:{available:true,incomplete,approximate:true,quota:100,remaining:80},
 	};
 }
+function Cards({servers}: {servers: NezhaServer[]}) {
+	const query = useServiceLinks(true);
+	return <ServiceLinkCards servers={servers} query={query} />;
+}
 function mount(cacheLive:boolean, cacheHistory = false) {
 	const now=Date.now();
 	const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -51,7 +56,7 @@ function mount(cacheLive:boolean, cacheHistory = false) {
 	]);
 	const servers=[{id:fixture.node,name:"Test",online:true,last_active:new Date(now-1000).toISOString(),
 		state:{net_out_speed:4,net_in_speed:6}} as NezhaServer];
-	const page = (nodes: NezhaServer[]) => <QueryClientProvider client={client}><ServiceLinkCards servers={nodes}/></QueryClientProvider>;
+	const page = (nodes: NezhaServer[]) => <QueryClientProvider client={client}><Cards servers={nodes}/></QueryClientProvider>;
 	const {rerender}=render(page(servers));
 	return {client, server:servers[0], rerenderNodes:(nodes:NezhaServer[])=>rerender(page(nodes))};
 }

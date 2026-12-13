@@ -8,6 +8,7 @@ import { WebSocketContext } from "@/context/websocket-context";
 import { WebSocketProvider } from "@/context/websocket-provider";
 import { HomeDashCollapse } from "@/features/servers/cali-homedash-collapse";
 import ServiceLinkCards from "@/features/servers/service-link-cards";
+import { useServiceLinks } from "@/features/servers/use-service-links";
 import type { MonitorSample, MonitorUpdate } from "@/lib/monitor-api";
 
 vi.mock("@/context/site-config", () => ({
@@ -25,7 +26,8 @@ const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 
 function Dashboard() {
 	const { lastData } = useContext(WebSocketContext);
-	return lastData && <ServiceLinkCards servers={lastData.servers} />;
+	const query = useServiceLinks(lastData !== null && lastData !== undefined);
+	return lastData && <ServiceLinkCards servers={lastData.servers} query={query} />;
 }
 
 async function open(
@@ -245,6 +247,21 @@ test("cold-start waiting falls back to real points when no fresh batch arrives",
 	expect(page.speeds()).toEqual([]);
 	await tick(800);
 	expect(page.speeds()).toEqual([2, 4]);
+	expect(page.engine.loading).toBe(false);
+});
+
+test("history and the fresh report grace run together instead of waiting twice", async () => {
+	let finishHistory!: (response: Response) => void;
+	const pending = new Promise<Response>(resolve => { finishHistory = resolve; });
+	const page = await open([{ serverId: a, samples: [sample(t - 7_000, 2), sample(t - 4_000, 4)] }], false, 200, () => pending);
+	await tick(1_350);
+	expect(page.engine.loading).toBe(true);
+	expect(page.speeds()).toEqual([]);
+	await act(async () => finishHistory(Response.json([
+		{ timestamp: t - 8_000, net_in_speed: 125_000, net_out_speed: 0 },
+	])));
+	await tick(100);
+	expect(page.speeds()).toEqual([1, 2, 4]);
 	expect(page.engine.loading).toBe(false);
 });
 

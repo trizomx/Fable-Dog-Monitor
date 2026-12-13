@@ -22,6 +22,8 @@ import Server from "./pages/Server";
 
 import { useWebSocketContext } from "./hooks/use-websocket-context";
 
+import { useServiceLinksPolicy } from "@/features/servers/use-service-links";
+
 const loadNotFound = () => import("./pages/NotFound");
 function ServerDetail({
 	configurationLoading,
@@ -43,6 +45,7 @@ function ServerDetail({
 }
 
 const MainApp: React.FC = () => {
+	useServiceLinksPolicy();
 	const { pathname } = useLocation();
 	const { loadError } = useWebSocketContext();
 	const { mobileBackgroundImage: customMobileBackgroundImage } =

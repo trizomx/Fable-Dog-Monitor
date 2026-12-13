@@ -33,12 +33,13 @@ export function SubscriptionResumeRefresh({
 		return [{ link, members }];
 	});
 
-	const missingRates = useEffectEvent(() => eligibleSubscriptions().filter(({ link, members }) =>
+	const getMissingRates = () => eligibleSubscriptions().filter(({ link, members }) =>
 		!subscriptionTraffic(members.map(() => undefined), link.allowPartialOnline, members, Date.now()).rates,
-	).map(({ link }) => link.id));
+	).map(({ link }) => link.id);
+	const missingRates = useEffectEvent(getMissingRates);
 	const reloadIfStillEligible = useEffectEvent((ids: string[]) => {
 		if (!document.hidden && navigator.onLine &&
-			eligibleSubscriptions().some(({link}) => ids.includes(link.id))) reload();
+			getMissingRates().some(id => ids.includes(id))) reload();
 		else setRefreshing(false);
 	});
 

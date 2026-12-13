@@ -14,7 +14,6 @@ import { WebSocketContext } from "@/context/websocket-context";
 import { ApiError } from "@/lib/http";
 import {
 	fetchLinkTrafficHistory,
-	fetchServiceLinks,
 	monitorOrigin,
 	type ServiceLink,
 	type StandaloneSubscriptionLink,
@@ -26,6 +25,8 @@ import "./cali-link-cards.css";
 import { ServiceLinkPoolQuota } from "./service-link-pool";
 import { ServiceLinkSubscriptionQuota } from "./service-link-subscription-quota";
 import { SubscriptionResumeRefresh } from "./subscription-resume-refresh";
+import type { ServiceLinksQuery } from "./use-service-links";
+import { ServiceLinksLoading } from "./service-links-loading";
 import { createLinkCollapseGroup, LinkCollapseGroup } from "./link-collapse-group";
 
 import {
@@ -332,7 +333,7 @@ export function aggregateSubscriptionRates(
 
 const subscriptionHistoryTimeoutMs = 5_000;
 // The dashboard batches live publications for 1s. Reuse a just-prefetched
-// reading, otherwise give one normal publish cycle a chance after history.
+// reading, otherwise give one normal publish cycle a chance alongside history.
 const subscriptionStartupFreshMs = 1_500;
 const subscriptionStartupLiveWaitMs = 1_200;
 const noTrendSamples: TrafficSample[] = [];
@@ -422,10 +423,10 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		}));
 	const awaitingStartupLive = !hadCurve && canAwaitLive && !freshStartupLive && !liveWaitElapsed;
 	useEffect(() => {
-		if (awaitingHistory || !awaitingStartupLive) return;
+		if (!awaitingStartupLive) return;
 		const timer = window.setTimeout(() => setLiveWaitElapsed(true), subscriptionStartupLiveWaitMs);
 		return () => window.clearTimeout(timer);
-	}, [awaitingHistory, awaitingStartupLive]);
+	}, [awaitingStartupLive]);
 
 	// Keep the real points accumulating while the canvas is still showing
 	// the wave; its first collapse gets history and the freshest live batch.
@@ -481,28 +482,13 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 
 export default function ServiceLinkCards({
 	servers,
+	query,
 }: {
 	servers: NezhaServer[];
+	query: ServiceLinksQuery;
 }) {
 	const { t } = useTranslation();
 	const { authorization, historySession } = useSiteConfig();
-	const query = useQuery({
-		queryKey: ["service-links", monitorOrigin, authorization, historySession],
-		queryFn: async ({ signal }) => {
-			try {
-				return await fetchServiceLinks(signal);
-			} catch (error) {
-				// A policy change replaces cached cards, unlike a transient failure.
-				if (error instanceof ApiError && [401, 403, 404].includes(error.status))
-					return null;
-				throw error;
-			}
-		},
-		retry: false,
-		// Keep successful cards across an in-app return; still revalidate on mount.
-		gcTime: 5 * 60_000,
-		refetchInterval: 60_000,
-	});
 	const [collapseGroup] = useState(createLinkCollapseGroup);
 	const nodes = new Map(servers.map((server) => [server.id, server]));
 	const cards = (query.data ?? []).flatMap((link) => {
@@ -521,19 +507,7 @@ export default function ServiceLinkCards({
 			: [];
 	});
 	const unavailable = query.data === null || (query.isError && !cards.length);
-	if (query.isPending)
-		return (
-			<div
-				className="mt-4 grid place-items-center py-4"
-				role="status"
-				aria-label={t("serviceLinks.loading")}
-			>
-				<span
-					className="size-5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground"
-					aria-hidden="true"
-				/>
-			</div>
-		);
+	if (query.isPending) return <ServiceLinksLoading />;
 	return (
 		<section
 			aria-label={t("serverControls.services")}

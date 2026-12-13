@@ -82,3 +82,16 @@ test("a fresh document does not reload even if its first report is missing", () 
 	sleep(1_001);
 	expect(reload).not.toHaveBeenCalled();
 });
+
+test("fresh data received during the pending toast suppresses the unnecessary reload", () => {
+	const { reload, update } = mount();
+	setHidden(true);
+	sleep(60_000);
+	setHidden(false);
+	expect(screen.getByRole("status")).toBeTruthy();
+	sleep(100);
+	update({ ...node, last_active: new Date(Date.now()).toISOString() });
+	sleep(900);
+	expect(reload).not.toHaveBeenCalled();
+	expect(screen.queryByRole("status")).toBeNull();
+});
