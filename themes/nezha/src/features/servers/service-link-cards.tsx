@@ -472,7 +472,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				    the gap, but keep its reveal state for the next report. */}
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
 					<CaliLinkTrafficChart points={curvePoints}
-						resumeAfterGap smoothCatchUp countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
+						resumeAfterGap countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>
 			{offline && <span className="link-offline-empty">—</span>}

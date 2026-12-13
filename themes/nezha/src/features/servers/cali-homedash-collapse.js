@@ -1,5 +1,5 @@
 /* Cali-Lite 0.20.108, MIT: see CALI-LINKS-NOTICE.md.
- * Integration: ES module export, loading palette and eased Fable time window.
+ * Integration: ES module export, loading palette and fixed Fable display window.
  */
 /**
  * HomeDash loading-collapse renderer (independent port).
@@ -224,7 +224,7 @@ class HomeDashCollapse {
   constructor(canvas, {
     color='#22c55e', theme='dark', loading=true,
     width, height, referenceThreshold=AUTHOR.referenceThreshold,
-    autoStart=true, initialValue=0, smoothCatchUp=false,
+    autoStart=true, initialValue=0, displayWindowSecs=AUTHOR.windowSecs,
     nowSeconds=()=>Date.now()/1000
   }={}) {
     if (!(canvas instanceof HTMLCanvasElement)) throw new TypeError('Expected a canvas element');
@@ -236,10 +236,10 @@ class HomeDashCollapse {
     this.color=color;this.theme=theme;this.loading=loading;
     this.referenceThreshold=referenceThreshold;
     this.nowSeconds=nowSeconds;
-    this.smoothCatchUp=smoothCatchUp;
-    this.viewportPlayback=null;
-    this.initialViewport=null;
-    this.initialCatchUp=null;
+    this.displayWindowSecs=displayWindowSecs;
+    this.introClock=null;
+    this.introDelay=0;
+    this.displayClock=null;
     this.initialRevealDone=false;
     this.windowSecs=AUTHOR.windowSecs;
     this.viewWindowSecs=AUTHOR.windowSecs;
@@ -253,16 +253,15 @@ class HomeDashCollapse {
     this.frame=this.frame.bind(this);
     if(autoStart)this.start();
   }
-  setOptions({color,theme,loading,windowSecs,smoothCatchUp}={}) {
-    if(smoothCatchUp!==undefined)this.smoothCatchUp=!!smoothCatchUp;
+  setOptions({color,theme,loading,windowSecs}={}) {
     if(Number.isFinite(windowSecs)&&windowSecs>=AUTHOR.windowSecs)this.windowSecs=windowSecs;
     if(color!==undefined){if(this.switchMorph)this.switchMorph.color=color;else this.color=color;}
     if(theme!==undefined)this.theme=theme;
     if(loading!==undefined)this.loading=!!loading;
   }
   switchData(rows,{color=this.color,theme=this.theme}={}) {
-    this.viewportPlayback=null;
-    this.initialViewport=this.initialCatchUp=null;
+    this.introClock=null;
+    this.introDelay=0;
     this.initialRevealDone=true;
     const from=this.drawnPoints?.map(p=>p.slice());
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -293,6 +292,8 @@ class HomeDashCollapse {
     if(this.running)return;
     this.running=true;
     this.lastFrame=0;
+    // An interrupted intro may resume much later when the card is visible.
+    if(!this.initialRevealDone)this.introClock=null;
     this.raf=requestAnimationFrame(this.frame);
   }
   stop() {
@@ -302,7 +303,9 @@ class HomeDashCollapse {
   }
   destroy() {this.stop();}
   restartLoading() {
-    this.viewportPlayback=this.initialViewport=this.initialCatchUp=null;
+    this.introClock=null;
+    this.introDelay=0;
+    this.displayClock=null;
     this.initialRevealDone=false;
     this.data=[];this.lastValid=[];
     this.loading=true;this.loadingBlend=1;this.reveal=0;
@@ -316,51 +319,19 @@ class HomeDashCollapse {
     this.render(ms,dt);
     this.raf=requestAnimationFrame(this.frame);
   }
-  viewportLag(now,ms,windowSecs) {
-    const previous=this.viewportPlayback;
-    let lag=0,amount=0,start=ms;
-    if(previous) {
-      ({amount,start}=previous);
-      const progress=clamp((ms-start)/420);
-      lag=amount*(1-progress*progress*(3-2*progress));
-      // Subtract the time that actually elapsed between frames. Only an
-      // axis jump (not ordinary scrolling) starts a catch-up animation.
-      const jump=now-previous.now-Math.max(0,ms-previous.ms)/1000;
-      if(jump>.25) {
-        amount=lag=Math.min(windowSecs*.25,lag+jump);
-        start=ms;
-      }
-    }
-    this.viewportPlayback={now,ms,amount,start};
-    return lag;
-  }
-  displayViewport(ms,reveal,logical,active) {
-    if(!active || !this.smoothCatchUp) {
-      this.initialViewport=this.initialCatchUp=null;
-      return logical;
-    }
-    if(!this.initialRevealDone) {
-      // Freeze only the horizontal projection during the initial morph.
-      // New data still goes through the real time window and Y calculations.
-      this.initialViewport??=logical;
-      if(reveal<1)return this.initialViewport;
+  displayTime(wall, reveal, active) {
+    // Cali positions real points at a fixed scale relative to the clock.
+    // Hold that clock through the first collapse, then continue at normal
+    // speed from the same frame. Data arrivals never advance the clock.
+    if(!this.initialRevealDone && active) {
+      this.introClock??=wall;
+      if(reveal<1)return this.introClock;
+      this.introDelay=clamp(wall-this.introClock,0,1.25);
       this.initialRevealDone=true;
-      this.initialCatchUp={from:this.initialViewport,start:ms};
-      this.initialViewport=null;
+      this.introClock=null;
     }
-    if(!this.initialCatchUp)return logical;
-    const {from,start}=this.initialCatchUp;
-    const progress=clamp((ms-start)/420);
-    if(progress>=1) {
-      this.initialCatchUp=null;
-      return logical;
-    }
-    const ease=progress*progress*(3-2*progress);
-    return {
-      left:from.left+(logical.left-from.left)*ease,
-      width:from.width+(logical.width-from.width)*ease,
-      cursor:from.cursor+(logical.cursor-from.cursor)*ease,
-    };
+    this.displayClock=Math.max(this.displayClock??-Infinity,wall-this.introDelay);
+    return this.displayClock;
   }
   render(ms,dt=16.67) {
     const canvas=this.canvas,ctx=this.ctx;
@@ -395,8 +366,7 @@ class HomeDashCollapse {
     const u=this.reveal, q=this.loadingBlend;
     const visibleSeries=(!this.loading&&valid)?this.data:(u>.005?this.lastValid:[]);
     if(visibleSeries.length<2) {
-      this.viewportPlayback=null;
-      this.initialViewport=this.initialCatchUp=null;
+      if(!this.initialRevealDone)this.introClock=null;
       if(q>.01)drawLoadingWave(ctx,w,h,pad,pal,ms,q);
       if(1-q>.01) {
         drawLoadingWave(ctx,w,h,pad,pal,ms,1-q,pal.gridLabel);
@@ -414,26 +384,28 @@ class HomeDashCollapse {
     const lerpAlpha=base+(1-frac)*AUTHOR.dynamicLerpBonus;
     if(valid)this.smoothedValue=frameLerp(this.smoothedValue,this.value,lerpAlpha,dt);
 
-    // A new report can widen the time window; interpolate its position
-    // rather than reprojecting the whole history in a single frame.
+    // Keep existing Fable reference/peak/Y scaling on its logical window.
+    // It is deliberately independent of the fixed display window below.
     this.viewWindowSecs=u<.03?this.windowSecs:
       frameLerp(this.viewWindowSecs,this.windowSecs,.10,dt);
+    const wall=this.nowSeconds();
     const latest=visibleSeries.at(-1).time, previous=visibleSeries.at(-2).time;
-    // If reporting slowed while hidden, ease the view but fit the last two actual samples.
     const windowSecs=Math.max(this.viewWindowSecs,(latest-previous+2)/(1-AUTHOR.futureRatio));
-    const now=heldTrafficTime(this.nowSeconds(),windowSecs,previous,latest);
+    const now=heldTrafficTime(wall,windowSecs,previous,latest);
     const right=now+windowSecs*AUTHOR.futureRatio;
     const left=right-windowSecs;
     const rangeSeries=visibleSeries.filter(row=>row.time>=left-2&&row.time<=right);
-    let lag=0;
-    if(this.smoothCatchUp&&u===1&&!transition&&valid) lag=this.viewportLag(now,ms,windowSecs);
-    else this.viewportPlayback=null;
-    // Only presentation moves. Range and peak decisions use the exact same
-    // logical window; keep old neighbors so the left edge stays filled.
-    const projection=this.displayViewport(ms,u,{left:left-lag,width:windowSecs,cursor:now},!this.loading&&!transition&&valid);
-    const first=visibleSeries.findIndex(row=>row.time>=projection.left-2);
-    const selected=first>=0?visibleSeries.slice(Math.max(0,first-2)).filter(row=>row.time<=right):rangeSeries;
     if(rangeSeries.length<2) {eraseLeft(ctx,w,h,pad.left);return;}
+
+    const cursor=this.displayTime(wall,u,!this.loading&&!transition&&valid);
+    const viewRight=cursor+this.displayWindowSecs*AUTHOR.futureRatio;
+    const viewLeft=viewRight-this.displayWindowSecs;
+    const visible=visibleSeries.filter(row=>row.time<=viewRight);
+    const first=visible.findIndex(row=>row.time>=viewLeft-2);
+    // Match Cali's off-screen spline context under the left fade. With no
+    // in-window samples keep the last pair for the already drawn trailing edge.
+    const selected=first>=0?visible.slice(Math.max(0,first-2)):visible.slice(-2);
+    if(selected.length<2) {eraseLeft(ctx,w,h,pad.left);return;}
     const lastTime=visibleSeries.at(-1)?.time;
     const recent=visibleSeries.filter(p=>p.time >= (lastTime??now)-windowSecs);
     const maxRecent=recent.reduce((a,r)=>Math.max(a,r.value),0);
@@ -450,7 +422,7 @@ class HomeDashCollapse {
       if(Math.abs(this.rangeMax-targetRange.max)<tol)this.rangeMax=targetRange.max;
     }
     const span=this.rangeMax-this.rangeMin||.001;
-    const toX=time=>pad.left+(time-projection.left)/projection.width*chartW;
+    const toX=time=>pad.left+(time-viewLeft)/this.displayWindowSecs*chartW;
     const toY=value=>pad.top+(1-(value-this.rangeMin)/span)*chartH;
     const centerY=pad.top+chartH/2;
     const amplitude=chartH*AUTHOR.waveAmplitudeRatio;
@@ -461,16 +433,18 @@ class HomeDashCollapse {
       const simulated=preloadY(pos,h);
       return simulated+(y-simulated)*revealAtX(u,x,pad.left,chartW);
     };
+    const newestDrawn=selected.at(-1);
+    const displayedValue=newestDrawn.time===latest?this.smoothedValue:newestDrawn.value;
     const points=selected.map((row,i)=>{
       const x=toX(row.time);
-      return [x,morph(actualY(i===selected.length-1?this.smoothedValue:row.value),x)];
+      return [x,morph(actualY(i===selected.length-1?displayedValue:row.value),x)];
     });
-    const currentX=toX(projection.cursor);
+    const currentX=toX(cursor);
     const endX=u<1? currentX+(pad.left+chartW-currentX)*(1-u):currentX;
-    // A just-arrived sample can be beyond the frozen viewport. Keep the
-    // points ordered rather than drawing the visual cursor back through it.
-    if((!this.initialViewport&&!this.initialCatchUp)||endX>=points.at(-1)[0])
-      points.push([endX,morph(actualY(this.smoothedValue),endX)]);
+    // An accepted point in the small right gutter can lead the display clock.
+    // Never draw the cursor backwards through that point.
+    if(endX>=points.at(-1)[0])
+      points.push([endX,morph(actualY(displayedValue),endX)]);
 
     // Resample both shapes at identical screen x positions: no reveal/restart.
     if(transition){

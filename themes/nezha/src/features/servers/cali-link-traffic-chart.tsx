@@ -63,7 +63,6 @@ export function CaliLinkTrafficChart({
 	points,
 	restoreCurve = false,
 	resumeAfterGap = false,
-	smoothCatchUp = false,
 	countPlaceholderTime = false,
 	label,
 	warning,
@@ -71,7 +70,6 @@ export function CaliLinkTrafficChart({
 	points: TrafficSample[];
 	restoreCurve?: boolean;
 	resumeAfterGap?: boolean;
-	smoothCatchUp?: boolean;
 	countPlaceholderTime?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
@@ -85,7 +83,6 @@ export function CaliLinkTrafficChart({
 	const hasRevealed = useRef(false);
 	const placeholderStartedAt = useRef(0);
 	const restoreOnMount = useRef(restoreCurve);
-	const smoothCatchUpOnMount = useRef(smoothCatchUp);
 	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useEffect(() => {
@@ -93,7 +90,9 @@ export function CaliLinkTrafficChart({
 		if (!canvas) return;
 		let inst: HomeDashCollapse;
 		try {
-			inst = new HomeDashCollapse(canvas, { autoStart: false });
+			// Three 60 s intervals fit the regular Fable feed, with room for
+			// batching/jitter. Keep this presentation width for the mounted card.
+			inst = new HomeDashCollapse(canvas, { autoStart: false, displayWindowSecs: 180 });
 		} catch {
 			return;
 		}
@@ -132,7 +131,6 @@ export function CaliLinkTrafficChart({
 		};
 		const updatePlayback = () => {
 			requestReveal.current?.();
-			inst.setOptions({ smoothCatchUp: smoothCatchUpOnMount.current && !media.matches });
 			if (!onscreen || document.hidden || media.matches) {
 				inst.stop();
 				if (onscreen && !document.hidden && media.matches) {

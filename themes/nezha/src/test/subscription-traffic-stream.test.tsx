@@ -86,7 +86,7 @@ async function open(
 	const chart = container.querySelector("canvas")!;
 	expect(chart).toBeTruthy();
 	const engine = paint.mock.contexts[0] as unknown as {
-		reveal: number; loading: boolean; smoothCatchUp: boolean; data: { value: number; time: number }[];
+		reveal: number; loading: boolean; displayWindowSecs: number; data: { value: number; time: number }[];
 	};
 	return {
 		chart, engine, restore,
@@ -296,105 +296,91 @@ test("a stalled startup history request times out and falls back to live reports
 	expect(page.engine.loading).toBe(false);
 });
 
-test("an already revealed subscription chart eases its horizontal catch-up without changing real points or scale", async () => {
+test("subscription integration uses the fixed three-minute display window", async () => {
 	const page = await open(boot);
-	expect(page.engine.smoothCatchUp).toBe(true);
-	let wall = t / 1000;
-	const canvas = document.createElement("canvas");
-	const make = (smoothCatchUp: boolean) => new HomeDashCollapse(canvas, {
-		autoStart: false, loading: false, nowSeconds: () => wall, smoothCatchUp,
-	}) as HomeDashCollapse & {
-		drawnPoints: [number, number][]; rangeMin: number; rangeMax: number; reveal: number;
-	};
-	const smooth = make(true), original = make(false);
-	const initial = [{ time: wall - 3, download: 1 }, { time: wall, download: 3 }];
-	for (const chart of [smooth, original]) {
-		chart.switchData(initial);
-		chart.render(0);
-	}
-	wall += 7;
-	for (const chart of [smooth, original]) chart.render(7_000);
-	const held = smooth.drawnPoints[0][0];
-	wall += 1;
-	for (const chart of [smooth, original]) {
-		chart.render(8_000);
-		chart.setData([...initial, { time: wall, download: 80 }]);
-		chart.render(8_016);
-	}
-	const firstFrame = smooth.drawnPoints[0][0];
-	const immediatelyCaughtUp = original.drawnPoints[0][0];
-	expect(firstFrame).toBeCloseTo(held, 0);
-	expect(immediatelyCaughtUp).toBeLessThan(firstFrame - 5);
-	expect(smooth.rangeMin).toBe(original.rangeMin);
-	expect(smooth.rangeMax).toBe(original.rangeMax);
-	expect(smooth.reveal).toBe(1);
-
-	for (const chart of [smooth, original]) chart.render(8_216);
-	expect(smooth.drawnPoints[0][0]).toBeLessThan(firstFrame - 1);
-	expect(smooth.drawnPoints[0][0]).toBeGreaterThan(immediatelyCaughtUp + 1);
-	for (const chart of [smooth, original]) chart.render(8_520);
-	expect(smooth.drawnPoints).toEqual(original.drawnPoints);
-	expect(smooth.rangeMax).toBe(original.rangeMax);
+	expect(page.engine.displayWindowSecs).toBe(180);
 });
 
-test("a new live point during the first collapse keeps the horizontal projection stable", async () => {
+async function fixedProjectionFixture() {
 	await open(boot);
 	let wall = t / 1_000;
 	const canvas = document.createElement("canvas");
-	const make = (smoothCatchUp: boolean) => new HomeDashCollapse(canvas, {
-		autoStart: false, nowSeconds: () => wall, smoothCatchUp,
+	const chart = new HomeDashCollapse(canvas, {
+		autoStart: false, nowSeconds: () => wall, displayWindowSecs: 180,
 	}) as HomeDashCollapse & {
-		initialViewport: { left: number; width: number; cursor: number } | null;
-		initialCatchUp: { start: number } | null;
 		drawnPoints: [number, number][];
 		data: { time: number; value: number }[];
 		rangeMin: number;
 		rangeMax: number;
 		reveal: number;
+		displayWindowSecs: number;
 	};
-	const locked = make(true), baseline = make(false);
 	const initial = [
 		{ time: wall - 205, download: 1 },
 		{ time: wall - 143, download: 2 },
 		{ time: wall - 81, download: 1.5 },
 	];
-	for (const chart of [locked, baseline]) {
-		chart.setData(initial);
-		chart.setOptions({ loading: false, windowSecs: 155 });
-		chart.render(500);
-	}
-	const startViewport = locked.initialViewport;
-	expect(startViewport).not.toBeNull();
-	expect(locked.reveal).toBeLessThan(1);
-
-	wall += 1;
-	const next = [...initial, { time: wall, download: 5 }];
-	for (const chart of [locked, baseline]) {
-		chart.setData(next);
+	// The last old real sample is retained among the two left neighbours.
+	const oldX = () => chart.drawnPoints[2][0];
+	const checkOrder = () => expect(chart.drawnPoints.every((point, i, all) =>
+		i === 0 || point[0] >= all[i - 1][0])).toBe(true);
+	const receive = () => {
+		const rows = [...initial, { time: wall, download: 5 }];
+		chart.setData(rows);
+		// The logical Y window can still follow the reported cadence.
 		chart.setOptions({ windowSecs: 205 });
-		chart.render(517);
-	}
-	expect(locked.initialViewport).toBe(startViewport);
-	expect(locked.data.map(row => row.time)).toEqual(next.map(row => row.time));
-	expect(locked.data.map(row => row.value)).toEqual(next.map(row => row.download));
-	expect(locked.rangeMin).toBe(baseline.rangeMin);
-	expect(locked.rangeMax).toBe(baseline.rangeMax);
-	expect(locked.drawnPoints.every((point, i, points) => i === 0 || point[0] >= points[i - 1][0])).toBe(true);
+		expect(chart.data.map(row => row.time)).toEqual(rows.map(row => row.time));
+		expect(chart.data.map(row => row.value)).toEqual(rows.map(row => row.download));
+	};
+	chart.setData(initial);
+	chart.setOptions({ loading: false, windowSecs: 155 });
+	return { chart, oldX, receive, checkOrder, advance: (s: number) => { wall += s; } };
+}
 
-	let frame = 517;
-	while (locked.reveal < 1 && frame < 2000) {
+test("a live point during first collapse does not reproject the existing line", async () => {
+	const { chart, oldX, receive, checkOrder, advance } = await fixedProjectionFixture();
+	chart.render(500);
+	const x = oldX();
+	advance(.15);
+	receive();
+	chart.render(650);
+	expect(oldX()).toBe(x);
+	expect(chart.reveal).toBeLessThan(1);
+	checkOrder();
+
+	let frame = 650;
+	while (chart.reveal < 1 && frame < 2000) {
 		frame += 16.67;
-		wall += 0.01667;
-		locked.render(frame);
+		advance(.01667);
+		chart.render(frame);
 	}
-	expect(locked.reveal).toBe(1);
-	expect(locked.initialViewport).toBeNull();
-	expect(locked.initialCatchUp?.start).toBe(frame);
-	const firstX = locked.drawnPoints[0][0];
-	wall += 0.14;
-	locked.render(frame + 140);
-	expect(locked.drawnPoints[0][0]).not.toBe(firstX);
-	wall += 0.29;
-	locked.render(frame + 430);
-	expect(locked.initialCatchUp).toBeNull();
+	expect(chart.reveal).toBe(1);
+	expect(oldX()).toBe(x);
+	advance(.01667);
+	chart.render(frame + 16.67);
+	expect(oldX()).toBeLessThan(x);
+	expect(oldX()).toBeGreaterThan(x - .05);
+	checkOrder();
+});
+
+test("after collapse, a jittery 60 second feed appends without an arrival or catch-up jump", async () => {
+	const { chart, oldX, receive, checkOrder, advance } = await fixedProjectionFixture();
+	for (let i = 0; i < 70; i++) {
+		chart.render(i * 16.67);
+		advance(.01667);
+	}
+	expect(chart.reveal).toBe(1);
+	const before = oldX();
+	receive();
+	chart.render(70 * 16.67);
+	const delta = oldX() - before;
+	expect(delta).toBeLessThan(0);
+	expect(delta).toBeGreaterThan(-.05);
+	expect(chart.displayWindowSecs).toBe(180);
+	const after = oldX();
+	advance(.420);
+	chart.render(70 * 16.67 + 420);
+	// Only ordinary wall-clock scrolling during the old 420 ms catch-up window.
+	expect(Math.abs(oldX() - after)).toBeLessThan(.5);
+	checkOrder();
 });
