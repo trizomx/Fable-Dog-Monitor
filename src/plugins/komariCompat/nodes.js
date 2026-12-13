@@ -1,3 +1,4 @@
+import { packedContext } from '../../features/monitoring/packed.js';
 import { getHistoryIdRange, getServerHistoryInfo } from '../../database/indexOptimization.js';
 import { checkAuth, hasAppPasswordAccess } from '../../middleware/auth.js';
 import { loadSiteSettings } from '../../utils/settings.js';
@@ -87,7 +88,7 @@ export async function handleKomariNodes(request, env, isTurnstileVerified) {
     if (params.get('view') === 'service-links') {
       const links = await getServiceLinks(db);
       if (!links?.enabled) return reject(404, 'Not found');
-      return json({ status: 'success', message: '', data: await projectServiceLinks(db, links.cards, sys, project, {includeHealth:['1','2'].includes(params.get('checks')), presentation:params.get('checks')==='2', showChecks:links.showChecks===true, includePools:params.get('pools')==='1', includeSubscriptions:params.get('subscriptions')==='1'}) });
+      return json({ status: 'success', message: '', data: await projectServiceLinks(db, links.cards, sys, project, {packed:packedContext(env), includeHealth:['1','2'].includes(params.get('checks')), presentation:params.get('checks')==='2', showChecks:links.showChecks===true, includePools:params.get('pools')==='1', includeSubscriptions:params.get('subscriptions')==='1'}) });
     }
     return json({ status: 'success', message: '', data: await getKomariNodes(db, sys, project) });
   } catch {

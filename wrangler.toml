@@ -36,3 +36,22 @@ new_sqlite_classes = ["MetricsBroadcaster"]
 [dev]
 port = 8787
 local_protocol = "https"
+
+# Optional preview. Without MONITOR_PACKED_FROM (UTC hour epoch milliseconds)
+# it keeps using legacy storage. Local binding only; no deploy workflow edits.
+[[durable_objects.bindings]]
+name = "MONITOR_BUFFER"
+class_name = "MonitorBuffer"
+
+[[migrations]]
+tag = "monitor-packed-preview-1"
+new_sqlite_classes = ["MonitorBuffer"]
+
+# One internal snapshot lookup per public link-card refresh. Local preview.
+[[durable_objects.bindings]]
+name = "MONITOR_SNAPSHOT"
+class_name = "MonitorSnapshot"
+
+[[migrations]]
+tag = "monitor-snapshot-preview-2"
+new_sqlite_classes = ["MonitorSnapshot"]

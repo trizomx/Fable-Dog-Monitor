@@ -95,10 +95,10 @@ export function combineChecks(checks,mode) {
   return {state:checks.length?state:'unknown',latencyMs,sourceOffline:checks.some(c=>c.sourceOffline)};
 }
 
-export async function getLinkHealth(db,cards,now=Date.now(),{presentation=false,showChecks=false}={}) {
+export async function getLinkHealth(db,cards,now=Date.now(),{presentation=false,showChecks=false,packed=null}={}) {
   const all=cards.flatMap(card=>card.checks??[]);
   if(!all.length) return new Map();
-  const rows=await serviceLinkEvidence(db,all),byPair=new Map(rows.map(r=>[key(r),r]));
+  const rows=await serviceLinkEvidence(db,all,packed),byPair=new Map(rows.map(r=>[key(r),r]));
   const nodes=new Map(rows.map(r=>[r.nodeId,r]));
   const ranges=[];
   for(const n of nodes.values()) {

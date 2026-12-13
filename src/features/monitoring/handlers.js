@@ -1,3 +1,4 @@
+import { packedContext, packedCutover, packedEnd, stubFor } from './packed.js';
 import { MONITOR_INTERVAL_CAPABILITY_HEADER } from '../../shared/monitorTiming.js';
 import { checkExtendedMetricHistory } from '../../plugins/advancedHistory/index.js';
 import { checkAuth, hasAppPasswordAccess } from '../../middleware/auth.js';
@@ -23,7 +24,7 @@ function failure(error) {
 
 function adminAction(callback) {
   return async ({ env, data, sys }) => {
-    try { return completeJSON(await callback(env.DB, data, sys)); }
+    try { return completeJSON(await callback(env.DB, data, sys, env)); }
     catch (error) { return failure(error); }
   };
 }
@@ -31,14 +32,14 @@ function adminAction(callback) {
 // Register only in the existing authenticated admin-action table; there is no
 // visitor/browser reporting endpoint or automatic node creation.
 export const monitorAdminActions = {
-  monitorList: adminAction(async db => ({ tasks: await listMonitorTasks(db) })),
+  monitorList: adminAction(async (db,data,sys,env) => ({ tasks: await listMonitorTasks(db,packedContext(env)) })),
   monitorSave: adminAction(async (db, data) => ({ task: await saveMonitorTask(db, normalizeMonitorTask(data.task), Date.now()) })),
   monitorReorder: adminAction(async (db, data) => {
     const order = normalizeMonitorReorder(data.ids, data.expected);
     await reorderMonitorTasks(db, order);
     return { ids: order.ids };
   }),
-  monitorHistory: adminAction((db, data) => readMonitorHistory(db, normalizeMonitorHistory(data.id, data.days, data.node_id ?? null))),
+  monitorHistory: adminAction((db, data, sys, env) => readMonitorHistory(db, normalizeMonitorHistory(data.id, data.days, data.node_id ?? null), Date.now(), packedContext(env))),
   monitorRemove: adminAction(async (db, data) => {
     const { id, revision } = normalizeMonitorRemoval(data.id, data.revision);
     await removeMonitorTask(db, id, revision, Date.now());
@@ -64,7 +65,7 @@ export async function handleMonitorLatency(request, env, sys) {
     if ((sys.is_public !== 'true' || hours > 24) && !canViewPrivate) {
       return completeJSON({ error: 'Unauthorized', code: 401 }, 401);
     }
-    return completeJSON(await readNodeLatency(env.DB, id, hours, canViewPrivate));
+    return completeJSON(await readNodeLatency(env.DB, id, hours, canViewPrivate, Date.now(), packedContext(env)));
   } catch (error) { return failure(error); }
 }
 
@@ -93,11 +94,31 @@ export async function handleMonitorAgent(request, env, now = Date.now()) {
     const node = request.headers.get('X-Server-ID');
     if (!node || !MONITOR_ID.test(node)) throw new MonitorInputError('monitorInvalidNode');
     if (!await isKnownMonitorNode(env.DB, node)) return completeJSON({ error: 'monitorNodeMissing', code: 404 }, 404);
+    const packed = packedContext(env,now);
+    const until = packedEnd(env);
+    const acceptingReplay = packed && (!until || now<until);
     if (request.method === 'GET') {
-      return completeJSON({ schema: MONITOR_SCHEMA, lease_seconds: MONITOR_LEASE_SECONDS, tasks: await listMonitorPlan(env.DB, node, request.headers.get(MONITOR_INTERVAL_CAPABILITY_HEADER) === '2', request.headers.get(MONITOR_TRACE_CAPABILITY_HEADER) === '1') });
+      return completeJSON({ schema: MONITOR_SCHEMA, lease_seconds: MONITOR_LEASE_SECONDS, ...(acceptingReplay ? {history_replay:1,offline_grace_seconds:10800,replay_floor_ms:packed.from} : {}), tasks: await listMonitorPlan(env.DB, node, request.headers.get(MONITOR_INTERVAL_CAPABILITY_HEADER) === '2', request.headers.get(MONITOR_TRACE_CAPABILITY_HEADER) === '1') });
     }
-    const data = await readMonitorResultBatch(request);
-    return completeJSON({ schema: MONITOR_SCHEMA, ...await storeMonitorResults(env.DB, node, data, now) });
+    const replay = request.headers.get('X-Monitor-History') === '1';
+    if (replay && !acceptingReplay) throw new MonitorInputError('monitorReplayUnavailable',409);
+    const data = await readMonitorResultBatch(request,replay);
+    const cutoff = packedCutover(env);
+    // Split by the sample time, not arrival time. A skewed-in-bound Agent can
+    // send the first new-hour sample before UTC rollover and vice versa.
+    const isPacked = sample => cutoff && sample.checked_at>=cutoff && (!until || sample.checked_at<until);
+    const next = data.filter(sample=>replay || isPacked(sample));
+    const legacy = replay ? [] : data.filter(sample=>!isPacked(sample));
+    const packedResult = {accepted:[],rejected:[]};
+    if (next.length) {
+      const response = await stubFor(env,node).fetch('https://monitor.internal/reports',{
+        method:'POST',body:JSON.stringify({node,events:next,replay,now})
+      });
+      if (!response.ok) throw new MonitorInputError('monitorUnavailable',503);
+      Object.assign(packedResult,await response.json());
+    }
+    const oldResult=legacy.length ? await storeMonitorResults(env.DB,node,legacy,now) : {accepted:[],rejected:[]};
+    return completeJSON({schema:MONITOR_SCHEMA,accepted:[...packedResult.accepted,...oldResult.accepted],rejected:[...packedResult.rejected,...oldResult.rejected]});
   } catch (error) {
     return failure(error);
   }

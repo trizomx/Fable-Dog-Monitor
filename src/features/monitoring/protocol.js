@@ -140,9 +140,10 @@ export function normalizeMonitorHistory(id, days, node = null) {
   return { id, days, node };
 }
 
-export async function readMonitorResultBatch(request) {
+export async function readMonitorResultBatch(request, replay = false) {
+  const limit = replay ? 65_536 : MAX_RESULT_BYTES;
   const declared = request.headers.get('Content-Length');
-  if (declared && Number(declared) > MAX_RESULT_BYTES) throw new MonitorInputError('monitorPayloadTooLarge', 413);
+  if (declared && Number(declared) > limit) throw new MonitorInputError('monitorPayloadTooLarge', 413);
   if (!request.body) throw new MonitorInputError('monitorInvalidResults');
   const reader = request.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -153,7 +154,7 @@ export async function readMonitorResultBatch(request) {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > MAX_RESULT_BYTES) {
+      if (length > limit) {
         try { await reader.cancel(); } catch { /* no further read */ }
         throw new MonitorInputError('monitorPayloadTooLarge', 413);
       }
@@ -169,14 +170,15 @@ export async function readMonitorResultBatch(request) {
   let input;
   try { input = JSON.parse(text); } catch { throw new MonitorInputError('monitorInvalidResults'); }
   if (input?.schema !== MONITOR_SCHEMA || !Array.isArray(input.results) ||
-    input.results.length < 1 || input.results.length > MAX_TASKS_PER_NODE) {
+    input.results.length < 1 || input.results.length > MAX_TASKS_PER_NODE * (replay ? 10 : 1)) {
     throw new MonitorInputError('monitorInvalidResults');
   }
   const ids = new Set();
   return input.results.map(result => {
     if (!result || typeof result !== 'object') throw new MonitorInputError('monitorInvalidResults');
     const { id, revision, checked_at, ok, latency_ms, code } = result;
-    if (typeof id !== 'string' || !MONITOR_ID.test(id) || ids.has(id) || !integer(revision, 1, 2 ** 31 - 1) ||
+    const identity = replay ? [id,revision,checked_at].join(':') : id;
+    if (typeof id !== 'string' || !MONITOR_ID.test(id) || ids.has(identity) || !integer(revision, 1, 2 ** 31 - 1) ||
         !integer(checked_at, 1, Number.MAX_SAFE_INTEGER) || typeof ok !== 'boolean' ||
         !RESULT_CODES.has(code) || ok !== (code === 'ok') ||
         !(latency_ms === null || (typeof latency_ms === 'number' && Number.isFinite(latency_ms) &&
@@ -190,7 +192,11 @@ export async function readMonitorResultBatch(request) {
         throw new MonitorInputError('monitorInvalidResults');
       }
     }
-    ids.add(id);
+    ids.add(identity);
+    // Limit replay to one historical 5-minute window per batch.
+    if (replay && Math.floor(checked_at/300_000)!==Math.floor(input.results[0].checked_at/300_000)) {
+      throw new MonitorInputError('monitorInvalidResults');
+    }
     // Keep parsing compatible with schema-1 Agents that include cert expiry.
     // It is never stored, returned, or used to schedule certificate checks.
     return { id, revision, checked_at, ok, latency_ms, code, packets_sent, packets_lost };

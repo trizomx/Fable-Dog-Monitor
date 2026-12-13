@@ -1,3 +1,6 @@
+import { MonitorSnapshot as _MonitorSnapshot } from './durable/MonitorSnapshot.js';
+import { MonitorBuffer as _MonitorBuffer } from './durable/MonitorBuffer.js';
+import { packedContext, prunePacked } from './features/monitoring/packed.js';
 import { advanceSubscriptionQuotas } from './plugins/serviceLinks/subscriptionQuota.js';
 import { refreshDueLinkSubscriptions } from './plugins/serviceLinks/subscriptions.js';
 import { collectExpiryOnlineNotices } from './features/manualRenewal/overdueNotice.js';
@@ -52,6 +55,8 @@ import { MetricsBroadcaster as _MetricsBroadcaster }
   from './durable/MetricsBroadcaster.js';
 
 export class MetricsBroadcaster extends _MetricsBroadcaster {}
+export class MonitorBuffer extends _MonitorBuffer {}
+export class MonitorSnapshot extends _MonitorSnapshot {}
 
 function cleanThemeAssetResponse(response) {
   const headers = new Headers(response.headers);
@@ -592,7 +597,8 @@ export default {
       }
     } else if (cron === '0 * * * *') {
       try {
-        await pruneMonitorHistory(env.DB, now.getTime());
+        await pruneMonitorHistory(env.DB, now.getTime(), {paced:Boolean(packedContext(env,now.getTime()))});
+        if (env.MONITOR_BUFFER) await prunePacked(env.DB, now.getTime());
       } catch {
         console.warn('[Monitoring] history cleanup unavailable');
       }

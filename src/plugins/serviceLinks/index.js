@@ -107,18 +107,33 @@ export async function canShowServiceLinks(db, request) {
 }
 
 export async function projectServiceLinks(db, cards, settings, project, options = {}) {
-  const subscriptions = options.includeSubscriptions ? await publicSubscriptionCards(db,settings) : [];
-  if (!cards.length) return subscriptions;
+  const source=options.packed?.env?.DB??db;
+  const fresh=()=>options.packed&&typeof source.withSession==='function'?source.withSession('first-primary'):db;
+  const getSubscriptions=()=>options.includeSubscriptions?publicSubscriptionCards(fresh(),settings):[];
+  if (!cards.length) return getSubscriptions();
   const { results } = await db.prepare(`
     SELECT id, name, traffic_limit, traffic_calc_type FROM servers
     WHERE is_hidden = '0' AND id IN (${cards.map(() => '?').join(',')})
   `).bind(...cards.map(card => card.nodeId)).all();
   const rows = new Map(results.map(row => [row.id, row]));
   const eligibleCards = cards.filter(c => rows.has(c.nodeId));
-  const [health, pools] = await Promise.all([
-    options.includeHealth ? getLinkHealth(db, eligibleCards, Date.now(), options) : new Map(),
-    options.includePools && settings.show_tf === 'true' ? publicTrafficPools(db, eligibleCards) : new Map(),
-  ]);
+  const getPools=current=>options.includePools&&settings.show_tf==='true'?publicTrafficPools(fresh(),current):new Map();
+  const getHealth=()=>options.includeHealth?getLinkHealth(db,eligibleCards,Date.now(),options):new Map();
+  let health,pools,subscriptions;
+  if (options.packed && options.includeHealth) {
+    // Snapshot IO is the longest external await. Do not project private
+    // subscription membership or pooled values from an earlier read.
+    health=await getHealth();
+    if (eligibleCards.length) {
+      const {results: current}=await fresh().prepare(`SELECT id FROM servers WHERE is_hidden='0' AND id IN (SELECT value FROM json_each(?))`)
+        .bind(JSON.stringify(eligibleCards.map(c=>c.nodeId))).all();
+      const publicNow=new Set(current.map(x=>x.id));
+      for (const id of rows.keys()) if (!publicNow.has(id)) rows.delete(id);
+    }
+    [pools,subscriptions]=await Promise.all([getPools(eligibleCards.filter(c=>rows.has(c.nodeId))),getSubscriptions()]);
+  } else {
+    [health,pools,subscriptions]=await Promise.all([getHealth(),getPools(eligibleCards),getSubscriptions()]);
+  }
   return [...cards.flatMap(({ nodeId, name }) => {
     const row = rows.get(nodeId);
     if (!row) return [];

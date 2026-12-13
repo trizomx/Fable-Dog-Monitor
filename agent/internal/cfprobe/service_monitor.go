@@ -50,9 +50,12 @@ type serviceMonitorTask struct {
 }
 
 type serviceMonitorPlan struct {
-	Schema       int                  `json:"schema"`
-	LeaseSeconds int                  `json:"lease_seconds"`
-	Tasks        []serviceMonitorTask `json:"tasks"`
+	Schema              int                  `json:"schema"`
+	LeaseSeconds        int                  `json:"lease_seconds"`
+	HistoryReplay       int                  `json:"history_replay"`
+	OfflineGraceSeconds int                  `json:"offline_grace_seconds"`
+	ReplayFloorMS       int64                `json:"replay_floor_ms"`
+	Tasks               []serviceMonitorTask `json:"tasks"`
 }
 
 type serviceMonitorResultKey struct {
@@ -67,6 +70,30 @@ type serviceMonitorResult struct {
 	Latency *int64 `json:"latency_ms"`
 	Code    string `json:"code"`
 	*serviceMonitorICMPStats
+}
+
+// A SQLite payload may contain packet counts even when this Go value starts
+// with a nil (unexported) embedded pointer. Decode the existing flat wire
+// shape explicitly. Missing packet fields must stay absent for TCP.
+func (r *serviceMonitorResult) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		serviceMonitorResultKey
+		OK          bool   `json:"ok"`
+		Latency     *int64 `json:"latency_ms"`
+		Code        string `json:"code"`
+		PacketsSent *int   `json:"packets_sent"`
+		PacketsLost *int   `json:"packets_lost"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*r = serviceMonitorResult{serviceMonitorResultKey: wire.serviceMonitorResultKey, OK: wire.OK, Latency: wire.Latency, Code: wire.Code}
+	if wire.PacketsSent != nil && wire.PacketsLost != nil {
+		r.serviceMonitorICMPStats = &serviceMonitorICMPStats{PacketsSent: *wire.PacketsSent, PacketsLost: *wire.PacketsLost}
+	} else if wire.PacketsSent != nil || wire.PacketsLost != nil {
+		return errors.New("incomplete service monitor packet counts")
+	}
+	return nil
 }
 
 type serviceMonitorBatch struct {
@@ -248,18 +275,28 @@ func (c serviceMonitorClient) load(ctx context.Context, session serviceMonitorSe
 }
 
 func (c serviceMonitorClient) send(ctx context.Context, session serviceMonitorSession, results []serviceMonitorResult) (serviceMonitorReceipt, error) {
+	return c.sendLane(ctx, session, results, false)
+}
+
+func (c serviceMonitorClient) sendLane(ctx context.Context, session serviceMonitorSession, results []serviceMonitorResult, replay bool) (serviceMonitorReceipt, error) {
 	var receipt serviceMonitorReceipt
-	if len(results) == 0 || len(results) > maxServiceMonitorTasks {
+	limit := maxServiceMonitorTasks
+	var headers map[string]string
+	if replay {
+		limit = serviceMonitorHistoryLimit
+		headers = map[string]string{"X-Monitor-History": "1"}
+	}
+	if len(results) == 0 || len(results) > limit {
 		return receipt, errors.New("invalid service monitor batch size")
 	}
 	body, err := json.Marshal(serviceMonitorBatch{Schema: serviceMonitorProtocol, Results: results})
 	if err != nil {
 		return receipt, err
 	}
-	if err := c.request(ctx, http.MethodPost, session, body, &receipt); err != nil {
+	if err := c.requestWithHeaders(ctx, http.MethodPost, session, body, &receipt, headers); err != nil {
 		return serviceMonitorReceipt{}, err
 	}
-	if receipt.Schema != serviceMonitorProtocol || len(receipt.Accepted)+len(receipt.Rejected) > maxServiceMonitorTasks {
+	if receipt.Schema != serviceMonitorProtocol || len(receipt.Accepted)+len(receipt.Rejected) > len(results) {
 		return serviceMonitorReceipt{}, errors.New("invalid service monitor receipt")
 	}
 	return receipt, nil
@@ -392,6 +429,7 @@ func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe se
 				// Worker lease expiry/cancellation can truncate the wait;
 				// a canceled check is not evidence of packet loss.
 				counts = nil
+				code = ""
 			}
 			finished := time.Now()
 			at, _ := clock.timestamp(finished)
@@ -412,17 +450,22 @@ func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe se
 	}
 }
 
-func (q *serviceMonitorQueue) complete(c serviceMonitorCompletion) {
+func (q *serviceMonitorQueue) complete(c serviceMonitorCompletion) bool {
 	q.active--
 	slot := q.slots[c.result.ID]
 	if slot == nil || slot.runID != c.runID {
-		return // Revoked/replaced task or a different Worker/node session.
+		return false // Revoked/replaced task or a different Worker/node session.
 	}
 	slot.cancel()
 	slot.cancel = nil
+	if c.result.Code == "" {
+		return false
+	}
 	if old, exists := q.result[c.result.ID]; !exists || c.result.CheckedAt > old.CheckedAt {
 		q.result[c.result.ID] = c.result
+		return true
 	}
+	return false
 }
 
 func (q *serviceMonitorQueue) batch() []serviceMonitorResult {
@@ -464,28 +507,93 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 	q := newServiceMonitorQueue()
 	defer q.clear()
 	var session serviceMonitorSession
-	var nextLoad, nextSend time.Time
+	var nextLoad, nextSend, nextReplay, strictLease, offlineDeadline time.Time
 	var loadBackoff, sendBackoff time.Duration
+	var spool serviceMonitorSpool
+	var policy serviceMonitorPlan
+	var offline, liveConfirmed bool
 	completed := make(chan serviceMonitorCompletion, maxServiceMonitorParallel)
+	defer func() {
+		if spool != nil {
+			_ = spool.close()
+		}
+	}()
+	warn := func(key string) {
+		if a.log.l != nil {
+			a.log.warnfOnce(key, "monitor history storage delayed; normal monitoring continues")
+		}
+	}
+	clockNow := func(t time.Time) time.Time { ts, _ := a.clock.timestamp(t); return time.UnixMilli(ts) }
+	disable := func() {
+		q.clear()
+		if spool != nil {
+			_ = spool.close()
+			spool = nil
+		}
+		policy = serviceMonitorPlan{}
+		offline, liveConfirmed = false, false
+		strictLease, offlineDeadline = time.Time{}, time.Time{}
+	}
+	markOffline := func(now time.Time) {
+		if spool == nil || policy.HistoryReplay != 1 {
+			return
+		}
+		if !offline {
+			scope := serviceMonitorSpoolScope(session)
+			if err := spool.promote(ctx, scope); err != nil {
+				warn("monitor-replay-promote")
+			}
+			for _, sample := range q.batch() {
+				if err := spool.put(ctx, scope, sample, true, clockNow(now)); err != nil {
+					warn("monitor-replay-save")
+				}
+			}
+		}
+		offline, liveConfirmed = true, false
+		if !q.lease.IsZero() && now.Before(offlineDeadline) && q.lease.Before(offlineDeadline) {
+			q.lease = offlineDeadline
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case done := <-completed:
-			q.expire(time.Now())
-			q.complete(done)
+			now := time.Now()
+			q.expire(now)
+			if q.complete(done) && spool != nil && policy.HistoryReplay == 1 {
+				cfg := a.configSnapshot()
+				cur := serviceMonitorSessionFor(cfg)
+				if offlineHistoryEnabled(cfg) && cur.Scope == session.Scope && cur.Secret == session.Secret {
+					if err := spool.put(ctx, serviceMonitorSpoolScope(session), done.result, offline, clockNow(now)); err != nil {
+						warn("monitor-replay-save")
+					}
+				}
+			}
 		case _, open := <-ticks:
 			if !open {
 				return
 			}
 			now := time.Now()
-			current := serviceMonitorSessionFor(a.configSnapshot())
+			cfg := a.configSnapshot()
+			current := serviceMonitorSessionFor(cfg)
 			if current.Scope != session.Scope || current.Secret != session.Secret {
-				q.clear()
+				disable()
 				loadBackoff, sendBackoff = 0, 0
-				nextLoad = now.Add(jitter())
+				nextLoad, nextReplay = now.Add(jitter()), time.Time{}
 			}
 			session = current
+			allowOffline := offlineHistoryEnabled(cfg) && a.paths.ConfigDir != ""
+			if !allowOffline && spool != nil {
+				_ = spool.close()
+				spool = nil
+				offline, liveConfirmed = false, false
+			}
+			if !allowOffline && q.lease.After(strictLease) && !strictLease.IsZero() {
+				// A previously granted grace must not survive switching local off.
+				q.clear()
+				nextLoad = now
+			}
 			if session.Scope.Endpoint == "" {
 				continue
 			}
@@ -495,24 +603,42 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 				now = time.Now()
 				switch {
 				case err == nil:
-					// No probes or reports survive an endpoint/identity/config
-					// change while loading the plan; an empty valid plan still
-					// proves the Worker has assumed ownership.
 					latest := serviceMonitorSessionFor(a.configSnapshot())
 					if latest.Scope != session.Scope || latest.Secret != session.Secret {
-						q.clear()
+						disable()
 						continue
 					}
 					a.markServiceMonitorOwnership(session.Scope)
 					loadBackoff = 0
 					nextLoad = now.Add(q.replace(now, p))
+					strictLease = q.lease
+					policy = p
+					grace := time.Duration(p.OfflineGraceSeconds) * time.Second
+					if p.HistoryReplay == 1 && p.ReplayFloorMS > 0 && grace > 0 && grace <= serviceMonitorOfflineLimit && allowOffline {
+						offlineDeadline = strictLease.Add(grace)
+						if spool == nil {
+							spool, err = openServiceMonitorSessionSpool(ctx, a.paths.ConfigDir, serviceMonitorSpoolScope(session))
+							if err != nil {
+								warn("monitor-replay-open")
+							}
+						}
+					} else {
+						policy.HistoryReplay = 0
+						offlineDeadline = time.Time{}
+						if spool != nil {
+							_ = spool.close()
+							spool = nil
+						}
+						offline, liveConfirmed = false, false
+					}
 				case errors.Is(err, errServiceMonitorUnsupported):
-					q.clear()
+					disable()
 					nextLoad = now.Add(serviceMonitorOldRetry)
 				case errors.Is(err, errServiceMonitorAuth):
-					q.clear()
+					disable()
 					nextLoad = now.Add(serviceMonitorLease)
 				default:
+					markOffline(now)
 					q.expire(now)
 					loadBackoff = serviceMonitorNextBackoff(loadBackoff)
 					nextLoad = now.Add(loadBackoff)
@@ -525,22 +651,70 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			if len(q.result) > 0 && !now.Before(nextSend) {
 				nextSend = now.Add(serviceMonitorReportEvery)
 				batch := q.batch()
-				receipt, err := client.send(ctx, session, batch)
-				switch {
-				case err == nil:
-					sendBackoff = 0
-					q.acknowledge(batch, receipt)
-				case errors.Is(err, errServiceMonitorUnsupported):
-					q.clear()
-					nextLoad = time.Now().Add(serviceMonitorOldRetry)
-				case errors.Is(err, errServiceMonitorAuth):
-					q.clear()
-					nextLoad = time.Now().Add(serviceMonitorLease)
-				default:
-					// A 5xx, 429, timeout or malformed response confirms no
-					// write; preserve only the newest result of each task.
-					sendBackoff = serviceMonitorNextBackoff(max(sendBackoff, serviceMonitorReportEvery))
-					nextSend = now.Add(sendBackoff)
+				if offline {
+					at := clockNow(now).Add(-2 * time.Minute).UnixMilli()
+					filtered := batch[:0]
+					for _, r := range batch {
+						if r.CheckedAt >= at {
+							filtered = append(filtered, r)
+						}
+					}
+					batch = filtered
+				}
+				if len(batch) > 0 {
+					receipt, err := client.send(ctx, session, batch)
+					switch {
+					case err == nil:
+						sendBackoff = 0
+						q.acknowledge(batch, receipt)
+						if spool != nil && policy.HistoryReplay == 1 {
+							if err := spool.acknowledge(ctx, serviceMonitorSpoolScope(session), batch, receipt); err != nil {
+								warn("monitor-replay-ack")
+							}
+							if len(serviceMonitorTerminal(batch, serviceMonitorReceipt{Accepted: receipt.Accepted})) > 0 {
+								if offline {
+									nextLoad = now
+								}
+								offline, liveConfirmed = false, true
+							}
+						}
+					case errors.Is(err, errServiceMonitorUnsupported):
+						disable()
+						nextLoad = time.Now().Add(serviceMonitorOldRetry)
+					case errors.Is(err, errServiceMonitorAuth):
+						disable()
+						nextLoad = time.Now().Add(serviceMonitorLease)
+					default:
+						markOffline(now)
+						sendBackoff = serviceMonitorNextBackoff(max(sendBackoff, serviceMonitorReportEvery))
+						nextSend = now.Add(sendBackoff)
+					}
+				}
+			}
+			// Live reports always get the first slot. A replay failure never
+			// delays nextSend or allows an old sample to become live status.
+			if spool != nil && policy.HistoryReplay == 1 && liveConfirmed && now.Before(strictLease) && !now.Before(nextReplay) {
+				nextReplay = now.Add(serviceMonitorReportEvery)
+				scope := serviceMonitorSpoolScope(session)
+				batch, err := spool.pending(ctx, scope, clockNow(now), policy.ReplayFloorMS)
+				if err != nil {
+					warn("monitor-replay-read")
+					continue
+				}
+				if len(batch) == 0 {
+					continue
+				}
+				receipt, err := client.sendLane(ctx, session, batch, true)
+				if err == nil {
+					if err := spool.acknowledge(ctx, scope, batch, receipt); err != nil {
+						warn("monitor-replay-ack")
+					}
+				} else {
+					nextReplay = now.Add(serviceMonitorHistoryWindow)
+					if errors.Is(err, errServiceMonitorAuth) || errors.Is(err, errServiceMonitorUnsupported) {
+						disable()
+						nextLoad = now.Add(serviceMonitorLease)
+					}
 				}
 			}
 		}
