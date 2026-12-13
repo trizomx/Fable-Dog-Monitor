@@ -7,7 +7,7 @@
   </label>
   <p>关闭后前台仍显示双环和剩余额度，但不能展开明细。</p>
   <p>直接选成员和需要显示额度的链路卡片，无需节点标签。关联前请先保存链路卡片。</p>
-  <p>新节点从首次上报起计量。已有用量可在「服务器 → 编辑」填写上行或下行流量纠正。</p>
+  <p>新节点从首次上报起计量。计费周期在「服务器 → 编辑」纠正；北京时间自然月在下方单独纠正。</p>
   <article v-for="pool in pools" :key="pool.id">
    <label>流量池名称 <input v-model.trim="pool.name" maxlength="60" :disabled="busy"/></label>
    <div class="grid">
@@ -27,10 +27,14 @@
    <template v-else>
     <p v-if="results[pool.id]?.billingWindow">计费周期已用 {{gib(results[pool.id].billingWindow.used)}} / {{gib(results[pool.id].billingWindow.quota)}}</p>
     <p v-if="results[pool.id]?.monthlyWindow">北京时间自然月已用 {{gib(results[pool.id].monthlyWindow.used)}} / {{gib(results[pool.id].monthlyWindow.quota)}}</p>
-    <p>{{results[pool.id]?.billingWindow && !results[pool.id]?.monthlyWindow && !results[pool.id]?.correctionIssue ? '自然月历史不足，先显示计费周期用量。' : (results[pool.id]?.billingWindow && results[pool.id]?.monthlyWindow ? '已分开显示两种用量，订购周期重置时间尚未确认。' : resultMessage(pool))}}</p>
+    <p v-else-if="results[pool.id]?.lastKnownMonthlyWindow">上次确认的自然月用量 {{gib(results[pool.id].lastKnownMonthlyWindow.used)}}（截至 {{dateCN.format(results[pool.id].lastKnownMonthlyWindow.asOf)}}，不计入当前余额）</p>
+    <p>{{results[pool.id]?.billingWindow && !results[pool.id]?.monthlyWindow && !results[pool.id]?.correctionIssue ? '暂未算出自然月用量，先显示计费周期。' : (results[pool.id]?.billingWindow && results[pool.id]?.monthlyWindow ? '已分开显示两种用量，订购周期重置时间尚未确认。' : resultMessage(pool))}}</p>
    </template>
-   <p v-if="monthlyCorrections[pool.id]?.directional">本月已按上、下行校正，之后按上报累加。</p>
+   <p v-if="monthlyCorrections[pool.id]?.directional">
+    {{results[pool.id]?.available||results[pool.id]?.monthlyWindow?'本月已按上、下行校正，之后按上报累加。':'本月上下行纠正记录已保存，暂未算出自然月用量。'}}
+   </p>
    <p v-else-if="monthlyCorrections[pool.id]">旧版只校正了总量；请核对账单后按上、下行重新填写。</p>
+   <p v-if="results[pool.id]?.monthlyDiagnostic">{{monthlyIssue(results[pool.id].monthlyDiagnostic)}}</p>
    <div v-if="correctionDraft?.id===pool.id" class="monthly-correction">
      <fieldset v-for="member in correctionDraft.nodes" :key="member.id" :disabled="busy">
        <legend>{{nodes.find(n=>n.id===member.id)?.name || '节点不可用'}}</legend>
@@ -63,6 +67,25 @@ import {computed,onMounted,ref} from 'vue'
 import {adminApi} from '../../../utils/api'
 const props=defineProps({selectedApiIndex:Number,nodes:Array,cards:Array})
 const pools=ref([]),baseline=ref('[]'),results=ref({}),showPoolDetails=ref(false),error=ref(''),busy=ref(false)
+const monthlyIssues={
+ noUsableSamples:'没有可用的流量样本',
+ noBaseline:'找不到自然月的起始样本',
+ boundaryGap:'跨月样本间隔过长',
+ sampleGap:'用于计算的相邻样本间隔超过 20 分钟',
+ counterRollback:'网卡累计计数回退，无法确认连续性',
+ invalidCounter:'样本的累计数据不合法',
+ noInitialReport:'找不到节点首报',
+ latestSampleMismatch:'最新样本不在本次计算结果里',
+ queryFailed:'读取流量样本失败',
+ directionRequired:'旧纠正未分开记录上下行',
+}
+const dateCN=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'})
+function monthlyIssue(issue) {
+ const times=[issue.from,issue.to].filter(v=>Number.isFinite(v)).map(v=>dateCN.format(v)).join(' 至 ')
+ const anchor=Number.isFinite(issue.anchorAt)?`；纠正基准：${dateCN.format(issue.anchorAt)}`:''
+ const changed=issue.correction==='invalidated'?'纠正记录与当前节点设置不匹配；':''
+ return `自然月未算出：${changed}${monthlyIssues[issue.code]??'计算未完成'}${times?`（${times}）`:''}${anchor}。`
+}
 const monthlyCorrections=ref({}),correctionDraft=ref(null)
 const bytesFromGiB=raw=>{
  if(raw===''||raw==null)return null

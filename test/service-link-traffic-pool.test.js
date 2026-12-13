@@ -37,6 +37,9 @@ test('limits, gaps, resets, and distinct two-period balances',()=>{
  assert.equal(normalizeTrafficPools([{...pool,members:[ids[0],ids[0]]}]),null);
  const row=(m,r,t)=>({timestamp:month+m*MIN,net_rx:r,net_tx:t});
  assert.equal(windowUsage([row(-1,100,200),row(5,110,210),row(45,120,260)],month),null);
+ const diagnostic={};
+ assert.equal(windowUsage([row(5,110,210),row(26,120,260)],month+5*MIN,diagnostic),null);
+ assert.deepEqual(diagnostic,{code:'sampleGap',from:month+5*MIN,to:month+26*MIN});
  assert.equal(windowUsage([row(-1,100,200),row(5,110,210),row(15,2,260)],month),null);
  assert.deepEqual(windowUsage([row(-1,100,200),row(5,110,210),row(15,2,3)],month),{rx:12,tx:13});
  assert.deepEqual(windowUsage([row(0,100,200),row(5,130,230)],month),{rx:30,tx:30});
@@ -148,7 +151,12 @@ test('real plugin API: independent billing 350, cutoff-based natural month, quot
  await DB.prepare("UPDATE servers SET is_hidden='0' WHERE id=?").bind(ids[1]).run();
  await DB.prepare("DELETE FROM metrics_history WHERE server_id=? AND timestamp<?").bind(ids[1],month).run();
  await admin('refresh_link_traffic_pool',{id:pool.id});
- assert.deepEqual((await contents())[0].pool,{available:false,reason:'history',billingWindow:window(750*G,350*G,next)});
+ const knownPartial={available:false,reason:'history',billingWindow:window(750*G,350*G,next),
+  lastKnownMonthlyWindow:{...window(750*G,combinedMonthly,monthEnd),asOf:month+24*MIN}};
+ assert.deepEqual((await contents())[0].pool,knownPartial);
+ assert.equal((await admin('set_link_traffic_pool_visibility',{showPoolDetails:true})).status,200);
+ assert.deepEqual((await contents())[0].pool,{...knownPartial,showDetails:true});
+ assert.equal((await admin('set_link_traffic_pool_visibility',{showPoolDetails:false})).status,200);
  const fix=(usageByNode,authorized=true)=>admin('set_link_traffic_pool_monthly_usage',{id:pool.id,usageByNode},authorized);
  const directions=[{id:ids[0],rx:80*G,tx:0},{id:ids[1],rx:0,tx:0}];
  const patch=(amount,authorized=true)=>fix(amount===null?null:[{...directions[0],rx:amount},directions[1]],authorized);
@@ -280,8 +288,12 @@ test('scheduled pool snapshots: no manual initialization, globally leased, incre
  // Stale member doesn't erase an otherwise compatible still-valid balance.
  assert.equal(await refreshDueTrafficPools(env,now+20*MIN),true);
  const stale=(await saved()).results[one.id];
- assert.equal(stale.result.capturedAt,newPoint);
- assert.equal(stale.result.remaining,140*G);
+ assert.equal(stale.result.available,false);
+ assert.equal(stale.result.reason,'freshness');
+ assert.deepEqual(stale.lastGoodMonthly,{...window(250*G,40*G,monthEnd),asOf:newPoint});
+ const pausedView=(await publicTrafficPools(DB,config.cards,now+20*MIN)).get(ids[0]);
+ assert.equal(pausedView.remaining,undefined);
+ assert.equal(pausedView.lastKnownMonthlyWindow.used,40*G);
  assert.equal(await refreshDueTrafficPools(env,now+21*MIN),false);
  assert.equal((await publicTrafficPools(DB,config.cards,next+1)).get(ids[0]).available,false);
  // Configuration flips while a refresh is in progress. Stopped operation
@@ -332,8 +344,28 @@ test('scheduled pool snapshots: no manual initialization, globally leased, incre
  unblockCorrection();
  assert.equal(await correcting,false);
  assert.equal((await saved()).results[pool.id].result.monthlyUsed,30*G);
+ // Post-correction gap: fresh billing remains current, monthly is as-of only.
+ const afterGap=month+76*MIN;
+ await write(ids[0],1,afterGap,153,123);
+ await write(ids[1],2,afterGap,185,265);
+ assert.equal(await refreshDueTrafficPools(env,afterGap+MIN),true);
+ const mixed=(await publicTrafficPools(DB,config.cards,afterGap+MIN)).get(ids[0]);
+ assert.deepEqual(mixed,{available:false,reason:'history',billingWindow:window(750*G,388*G,next),
+  lastKnownMonthlyWindow:{...window(750*G,30*G,monthEnd),asOf:month+54*MIN}});
+ const pastPublicAge=afterGap+25*60*MIN;
+ assert.equal((await publicTrafficPools(DB,config.cards,pastPublicAge)).get(ids[0]).lastKnownMonthlyWindow,undefined);
+ Date.now=()=>pastPublicAge;
+ let adminView=await (await trafficPoolAdminActions.list_link_traffic_pools({env,data:{action:'list_link_traffic_pools'}})).json();
+ assert.deepEqual(adminView.results[pool.id].lastKnownMonthlyWindow,mixed.lastKnownMonthlyWindow);
+ await DB.prepare('UPDATE servers SET "interface"=? WHERE id=?').bind('changed',ids[0]).run();
+ assert.equal((await publicTrafficPools(DB,config.cards,afterGap+MIN)).get(ids[0]).lastKnownMonthlyWindow,undefined);
+ adminView=await (await trafficPoolAdminActions.list_link_traffic_pools({env,data:{action:'list_link_traffic_pools'}})).json();
+ assert.equal(adminView.results[pool.id].lastKnownMonthlyWindow,undefined);
+ await DB.prepare('UPDATE servers SET "interface"=NULL WHERE id=?').bind(ids[0]).run();
  const rolled=monthEnd+MIN;
- assert.equal((await publicTrafficPools(DB,config.cards,rolled)).get(ids[0]).available,false);
+ const rolledPublic=(await publicTrafficPools(DB,config.cards,rolled)).get(ids[0]);
+ assert.equal(rolledPublic.available,false);
+ assert.equal(rolledPublic.lastKnownMonthlyWindow,undefined);
  assert.equal(await refreshDueTrafficPools(env,rolled),true);
  assert.equal((await saved()).results[pool.id].monthStart,monthEnd);
 });
