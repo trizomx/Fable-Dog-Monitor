@@ -336,3 +336,65 @@ test("an already revealed subscription chart eases its horizontal catch-up witho
 	expect(smooth.drawnPoints).toEqual(original.drawnPoints);
 	expect(smooth.rangeMax).toBe(original.rangeMax);
 });
+
+test("a new live point during the first collapse keeps the horizontal projection stable", async () => {
+	await open(boot);
+	let wall = t / 1_000;
+	const canvas = document.createElement("canvas");
+	const make = (smoothCatchUp: boolean) => new HomeDashCollapse(canvas, {
+		autoStart: false, nowSeconds: () => wall, smoothCatchUp,
+	}) as HomeDashCollapse & {
+		initialViewport: { left: number; width: number; cursor: number } | null;
+		initialCatchUp: { start: number } | null;
+		drawnPoints: [number, number][];
+		data: { time: number; value: number }[];
+		rangeMin: number;
+		rangeMax: number;
+		reveal: number;
+	};
+	const locked = make(true), baseline = make(false);
+	const initial = [
+		{ time: wall - 205, download: 1 },
+		{ time: wall - 143, download: 2 },
+		{ time: wall - 81, download: 1.5 },
+	];
+	for (const chart of [locked, baseline]) {
+		chart.setData(initial);
+		chart.setOptions({ loading: false, windowSecs: 155 });
+		chart.render(500);
+	}
+	const startViewport = locked.initialViewport;
+	expect(startViewport).not.toBeNull();
+	expect(locked.reveal).toBeLessThan(1);
+
+	wall += 1;
+	const next = [...initial, { time: wall, download: 5 }];
+	for (const chart of [locked, baseline]) {
+		chart.setData(next);
+		chart.setOptions({ windowSecs: 205 });
+		chart.render(517);
+	}
+	expect(locked.initialViewport).toBe(startViewport);
+	expect(locked.data.map(row => row.time)).toEqual(next.map(row => row.time));
+	expect(locked.data.map(row => row.value)).toEqual(next.map(row => row.download));
+	expect(locked.rangeMin).toBe(baseline.rangeMin);
+	expect(locked.rangeMax).toBe(baseline.rangeMax);
+	expect(locked.drawnPoints.every((point, i, points) => i === 0 || point[0] >= points[i - 1][0])).toBe(true);
+
+	let frame = 517;
+	while (locked.reveal < 1 && frame < 2000) {
+		frame += 16.67;
+		wall += 0.01667;
+		locked.render(frame);
+	}
+	expect(locked.reveal).toBe(1);
+	expect(locked.initialViewport).toBeNull();
+	expect(locked.initialCatchUp?.start).toBe(frame);
+	const firstX = locked.drawnPoints[0][0];
+	wall += 0.14;
+	locked.render(frame + 140);
+	expect(locked.drawnPoints[0][0]).not.toBe(firstX);
+	wall += 0.29;
+	locked.render(frame + 430);
+	expect(locked.initialCatchUp).toBeNull();
+});

@@ -238,6 +238,9 @@ class HomeDashCollapse {
     this.nowSeconds=nowSeconds;
     this.smoothCatchUp=smoothCatchUp;
     this.viewportPlayback=null;
+    this.initialViewport=null;
+    this.initialCatchUp=null;
+    this.initialRevealDone=false;
     this.windowSecs=AUTHOR.windowSecs;
     this.viewWindowSecs=AUTHOR.windowSecs;
     this.data=[];
@@ -259,6 +262,8 @@ class HomeDashCollapse {
   }
   switchData(rows,{color=this.color,theme=this.theme}={}) {
     this.viewportPlayback=null;
+    this.initialViewport=this.initialCatchUp=null;
+    this.initialRevealDone=true;
     const from=this.drawnPoints?.map(p=>p.slice());
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     this.switchMorph=from?.length>=2&&!reduced?{from,start:performance.now(),color,theme,oldColor:this.displayColor||this.color}:null;
@@ -297,6 +302,8 @@ class HomeDashCollapse {
   }
   destroy() {this.stop();}
   restartLoading() {
+    this.viewportPlayback=this.initialViewport=this.initialCatchUp=null;
+    this.initialRevealDone=false;
     this.data=[];this.lastValid=[];
     this.loading=true;this.loadingBlend=1;this.reveal=0;
     this.rangeInitialized=false;this.lastFrame=0;
@@ -326,6 +333,34 @@ class HomeDashCollapse {
     }
     this.viewportPlayback={now,ms,amount,start};
     return lag;
+  }
+  displayViewport(ms,reveal,logical,active) {
+    if(!active || !this.smoothCatchUp) {
+      this.initialViewport=this.initialCatchUp=null;
+      return logical;
+    }
+    if(!this.initialRevealDone) {
+      // Freeze only the horizontal projection during the initial morph.
+      // New data still goes through the real time window and Y calculations.
+      this.initialViewport??=logical;
+      if(reveal<1)return this.initialViewport;
+      this.initialRevealDone=true;
+      this.initialCatchUp={from:this.initialViewport,start:ms};
+      this.initialViewport=null;
+    }
+    if(!this.initialCatchUp)return logical;
+    const {from,start}=this.initialCatchUp;
+    const progress=clamp((ms-start)/420);
+    if(progress>=1) {
+      this.initialCatchUp=null;
+      return logical;
+    }
+    const ease=progress*progress*(3-2*progress);
+    return {
+      left:from.left+(logical.left-from.left)*ease,
+      width:from.width+(logical.width-from.width)*ease,
+      cursor:from.cursor+(logical.cursor-from.cursor)*ease,
+    };
   }
   render(ms,dt=16.67) {
     const canvas=this.canvas,ctx=this.ctx;
@@ -361,6 +396,7 @@ class HomeDashCollapse {
     const visibleSeries=(!this.loading&&valid)?this.data:(u>.005?this.lastValid:[]);
     if(visibleSeries.length<2) {
       this.viewportPlayback=null;
+      this.initialViewport=this.initialCatchUp=null;
       if(q>.01)drawLoadingWave(ctx,w,h,pad,pal,ms,q);
       if(1-q>.01) {
         drawLoadingWave(ctx,w,h,pad,pal,ms,1-q,pal.gridLabel);
@@ -394,8 +430,8 @@ class HomeDashCollapse {
     else this.viewportPlayback=null;
     // Only presentation moves. Range and peak decisions use the exact same
     // logical window; keep old neighbors so the left edge stays filled.
-    const displayLeft=left-lag;
-    const first=visibleSeries.findIndex(row=>row.time>=displayLeft-2);
+    const projection=this.displayViewport(ms,u,{left:left-lag,width:windowSecs,cursor:now},!this.loading&&!transition&&valid);
+    const first=visibleSeries.findIndex(row=>row.time>=projection.left-2);
     const selected=first>=0?visibleSeries.slice(Math.max(0,first-2)).filter(row=>row.time<=right):rangeSeries;
     if(rangeSeries.length<2) {eraseLeft(ctx,w,h,pad.left);return;}
     const lastTime=visibleSeries.at(-1)?.time;
@@ -414,7 +450,7 @@ class HomeDashCollapse {
       if(Math.abs(this.rangeMax-targetRange.max)<tol)this.rangeMax=targetRange.max;
     }
     const span=this.rangeMax-this.rangeMin||.001;
-    const toX=time=>pad.left+(time-displayLeft)/windowSecs*chartW;
+    const toX=time=>pad.left+(time-projection.left)/projection.width*chartW;
     const toY=value=>pad.top+(1-(value-this.rangeMin)/span)*chartH;
     const centerY=pad.top+chartH/2;
     const amplitude=chartH*AUTHOR.waveAmplitudeRatio;
@@ -429,9 +465,12 @@ class HomeDashCollapse {
       const x=toX(row.time);
       return [x,morph(actualY(i===selected.length-1?this.smoothedValue:row.value),x)];
     });
-    const currentX=toX(now);
+    const currentX=toX(projection.cursor);
     const endX=u<1? currentX+(pad.left+chartW-currentX)*(1-u):currentX;
-    points.push([endX,morph(actualY(this.smoothedValue),endX)]);
+    // A just-arrived sample can be beyond the frozen viewport. Keep the
+    // points ordered rather than drawing the visual cursor back through it.
+    if((!this.initialViewport&&!this.initialCatchUp)||endX>=points.at(-1)[0])
+      points.push([endX,morph(actualY(this.smoothedValue),endX)]);
 
     // Resample both shapes at identical screen x positions: no reveal/restart.
     if(transition){
