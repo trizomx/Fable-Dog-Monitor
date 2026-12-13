@@ -387,3 +387,9 @@ svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColo
 
 .service-link-checks-toggle{display:flex;align-items:center;gap:.45rem;margin:.5rem 0 .15rem}
 .service-link-editor input[type=checkbox]{width:auto;min-height:0}
+
+.theme-sync-webhook { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border, #8885); }
+.theme-sync-webhook h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.theme-sync-webhook code { overflow-wrap: anywhere; }
+.theme-sync-key { display: grid; gap: .5rem; margin-top: .75rem; }
+.theme-sync-key input { flex: 1; min-width: 8rem; font-family: monospace; padding: .5rem; }

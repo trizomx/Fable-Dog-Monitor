@@ -6,6 +6,7 @@ on:
     paths:
       - 'themes/nezha/**'
       - '.github/workflows/build-nezha-theme.yml'
+      - 'scripts/notify-theme-sync.mjs'
   workflow_dispatch:
 
 permissions:
@@ -38,6 +39,7 @@ jobs:
           CSP_API: ${{ secrets.CSP_API }}
           CSP_STATIC: ${{ secrets.CSP_STATIC }}
       - name: Append the theme build to dist
+        id: publish
         run: |
           build_dir=$(mktemp -d)
           git config user.name 'github-actions[bot]'
@@ -87,3 +89,12 @@ jobs:
           git -C "$build_dir" add theme-release.json
           git -C "$build_dir" commit -m 'Update theme release pointer'
           git -C "$build_dir" push origin HEAD:refs/heads/dist
+          echo "theme_build=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Notify the optional theme sync webhook
+        if: steps.publish.outputs.theme_build != ''
+        continue-on-error: true
+        env:
+          THEME_SYNC_WEBHOOK_URL: ${{ vars.THEME_SYNC_WEBHOOK_URL }}
+          THEME_SYNC_WEBHOOK_KEY: ${{ secrets.THEME_SYNC_WEBHOOK_KEY }}
+          THEME_SYNC_BUILD: ${{ steps.publish.outputs.theme_build }}
+        run: node scripts/notify-theme-sync.mjs

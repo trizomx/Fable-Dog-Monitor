@@ -202,6 +202,29 @@
             <button class="btn" type="button" :disabled="busy || !confirmed || !activePlugin.enabled || activePlugin.paused || !activePlugin.previous || activePlugin.previous.build >= activePlugin.active?.build" @click="syncTheme('rollback')">回退到上一版</button>
             <a class="btn" href="/" target="_blank" rel="noopener noreferrer">打开前台</a>
           </div>
+          <div class="theme-sync-webhook">
+            <h3>发布推送</h3>
+            <p>{{ activePlugin.webhookConfigured ? '已生成密钥' : '未生成密钥' }} · GitHub Actions 发布后可请求立即同步。</p>
+            <p><code>POST {{ activePlugin.webhookPath }}</code></p>
+            <div v-if="themeHookConfirmation" class="plugin-heading-actions">
+              <p>旧密钥将立即失效，配置过的 GitHub Secret 也需要更新。</p>
+              <button class="btn" type="button" :disabled="busy" @click="themeHookConfirmation = ''">{{ trans.cancel }}</button>
+              <button class="btn btn-red" type="button" :disabled="busy || !confirmed" @click="changeThemeHook(themeHookConfirmation)">{{ themeHookConfirmation === 'revoke_webhook' ? '确认吊销' : '确认重新生成' }}</button>
+            </div>
+            <div v-else class="plugin-heading-actions">
+              <button class="btn" type="button" :disabled="busy || !confirmed" @click="activePlugin.webhookConfigured ? themeHookConfirmation = 'generate_webhook' : changeThemeHook('generate_webhook')">{{ activePlugin.webhookConfigured ? '重新生成' : '生成密钥' }}</button>
+              <button v-if="activePlugin.webhookConfigured" class="btn btn-red" type="button" :disabled="busy || !confirmed" @click="themeHookConfirmation = 'revoke_webhook'">吊销密钥</button>
+            </div>
+            <div v-if="themeHookKey" class="theme-sync-key">
+              <label for="theme-sync-key">密钥只显示这一次，请复制到 GitHub Secret。</label>
+              <div class="plugin-heading-actions">
+                <input id="theme-sync-key" :value="themeHookKey" readonly spellcheck="false" autocomplete="off">
+                <button class="btn" type="button" @click="copyThemeHookKey">复制密钥</button>
+                <button class="btn" type="button" @click="themeHookKey = ''; themeHookFeedback = ''">隐藏</button>
+              </div>
+              <p v-if="themeHookFeedback" role="status">{{ themeHookFeedback }}</p>
+            </div>
+          </div>
           <p v-if="detailError" role="alert" class="plugin-error">{{ themeSyncErrors[detailError] || trans[detailError] }}</p>
         </div>
         <KomariCompatDetails v-else-if="editingKomari" v-model="komariDraft" v-model:allow-any-ip="komariAllowAnyIp"
@@ -372,6 +395,9 @@ const komariDraft = ref('')
 const komariAllowAnyIp = ref(false)
 const editingKomari = ref(false)
 const editingSync = ref(false)
+const themeHookKey = ref('')
+const themeHookFeedback = ref('')
+const themeHookConfirmation = ref('')
 const themeSyncErrors = {
   themeSyncUnavailable: '版本校验或下载失败，当前主题未切换。',
   themeSyncChanged: '主题状态已变化，请刷新后重试。',
@@ -572,6 +598,7 @@ function clearDetails() {
   editingKomari.value = false
   editingLinks.value = false
   editingSync.value = false
+  themeHookKey.value = themeHookFeedback.value = themeHookConfirmation.value = ''
   linkDraft.value = []
   linkNodes.value = []
   linkTasks.value = []
@@ -665,7 +692,7 @@ async function previewManifest(files) {
   }
 }
 
-async function mutate(body, { errorTarget = error, success, successMessage, onSuccess } = {}) {
+async function mutate(body, { errorTarget = error, success, successMessage, onSuccess, onResponse } = {}) {
   if (busy.value || !confirmed.value) return
   busy.value = true
   errorTarget.value = ''
@@ -679,6 +706,7 @@ async function mutate(body, { errorTarget = error, success, successMessage, onSu
       }
       throw new Error('Unconfirmed write')
     }
+    onResponse?.(result.data)
     await reload()
     onSuccess?.()
     if (success || successMessage) emit('notify', { type: 'success', message: successMessage || props.trans[success] })
@@ -728,6 +756,25 @@ const syncTheme = mode => mutate({ action: 'set_theme_sync', mode,
   errorTarget: detailError,
   successMessage: mode === 'rollback' ? '已回退并暂停自动同步' : '主题同步检查完成',
 })
+function changeThemeHook(mode) {
+  themeHookKey.value = themeHookFeedback.value = themeHookConfirmation.value = ''
+  return mutate({action:'set_theme_sync',mode}, {
+    errorTarget: detailError,
+    onResponse: data => {
+      if (data.plugin && editingSync.value) activePlugin.value = data.plugin
+      if (typeof data.webhookKey === 'string' && editingSync.value) themeHookKey.value = data.webhookKey
+    },
+    successMessage: mode === 'revoke_webhook' ? '已吊销发布推送密钥' : '已生成发布推送密钥'
+  })
+}
+async function copyThemeHookKey() {
+  try {
+    await navigator.clipboard.writeText(themeHookKey.value)
+    themeHookFeedback.value = '已复制'
+  } catch {
+    themeHookFeedback.value = '无法自动复制，请选中密钥手动复制。'
+  }
+}
 const saveLinkSettings = () => mutate(
   { action: 'set_service_links', cards: linkDraft.value.map(({ draftKey, ...card }) => card), showChecks: linkShowChecks.value },
   { errorTarget: detailError, success: 'saveSuccess' }

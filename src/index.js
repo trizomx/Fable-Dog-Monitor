@@ -1,4 +1,4 @@
-import { refreshScheduledThemeSync } from "./plugins/themeSync/index.js";
+import { handleThemeSyncWebhook, refreshScheduledThemeSync, THEME_SYNC_WEBHOOK_PATH } from "./plugins/themeSync/index.js";
 import { MonitorSnapshot as _MonitorSnapshot } from './durable/MonitorSnapshot.js';
 import { MonitorBuffer as _MonitorBuffer } from './durable/MonitorBuffer.js';
 import { packedContext, prunePacked } from './features/monitoring/packed.js';
@@ -232,6 +232,8 @@ export default {
       const response = createBadRequestResponse('API_SECRET is required');
       return applyCors(response, request, corsAllowedOrigins);
     }
+
+    if (path === THEME_SYNC_WEBHOOK_PATH) return handleThemeSyncWebhook(request, env);
 
     if (path === KOMARI_NODES_PATH) return handleKomariNodes(request, env, isTurnstileVerified);
     

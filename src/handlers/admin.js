@@ -386,7 +386,7 @@ const PUBLIC_ADMIN_ACTION_HANDLERS = {
 };
 
 export function sanitizeAdminSettings(fullSettings = {}) {
-  const { jwt_secret, password, ...safeSettings } = fullSettings || {};
+  const { jwt_secret, password, theme_sync, ...safeSettings } = fullSettings || {};
   return {
     ...safeSettings,
     password_configured: Boolean(String(password || '').trim())

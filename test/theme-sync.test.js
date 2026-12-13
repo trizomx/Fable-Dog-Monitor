@@ -136,3 +136,91 @@ test('frontend uses commit-qualified assets, preserves the previous build and by
   assert.match(await admin.text(),/admin/);
   assert.equal(urls.length,before);
 });
+
+test('real Worker and D1: webhook is signed, one-time-key lifecycle works and published releases apply immediately', async t=>{
+  const [{Miniflare},{default:worker},{generateToken},{initDatabase},{notifyThemeSync},{THEME_SYNC_WEBHOOK_PATH}]=await Promise.all([
+    import('miniflare'),import('../src/index.js'),import('../src/middleware/auth.js'),import('../src/database/schema.js'),
+    import('../scripts/notify-theme-sync.mjs'),import('../src/plugins/themeSync/index.js')
+  ]);
+  const mf=new Miniflare({modules:true,script:'export default { fetch(){return new Response()} }',d1Databases:['DB']});
+  t.after(()=>mf.dispose());
+  const DB=await mf.getD1Database('DB');
+  const env={DB,API_SECRET:'theme-sync-fixture'};
+  await initDatabase(DB);
+  const sys={jwt_secret:'j'.repeat(48),is_public:'true',turnstile_enabled:'false',app_password:'read-only-fixture'};
+  await DB.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('site_options',?)").bind(JSON.stringify(sys)).run();
+  const auth={Authorization:'Bearer '+await generateToken(env,sys)};
+  const base='https://application.example';
+  const request=(url,init)=>worker.fetch(new Request(url,init),env,{waitUntil(){}});
+  const action=(action,data={},headers=auth)=>request(base+'/admin/api',{ method:'POST',
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({action,...data})});
+  const notify=(token,build,more={})=>notifyThemeSync({url:base+THEME_SYNC_WEBHOOK_PATH,token,build,
+    request,sleep:async()=>{},...more});
+
+  let origin=mockOrigin(release(a,2)), blockedFetch;
+  const realFetch=globalThis.fetch;
+  t.mock.method(globalThis,'fetch',async (input, init)=>{
+    const url=typeof input === 'string' ? input : String(input.url ?? input);
+    if (/^http:\/\/(127\.0\.0\.1|localhost)(?::\d+)?\//.test(url)) return realFetch(input,init);
+    if (blockedFetch && url.includes('?build=')) await blockedFetch;
+    return origin.request(url.replace(/\?build=\d+$/,''),init);
+  });
+  assert.equal((await action('install_store_plugin',{id:THEME_SYNC_PACKAGE.id,version:THEME_SYNC_PACKAGE.version,manifest:JSON.stringify(THEME_SYNC_PACKAGE)})).status,200);
+  assert.equal((await action('set_theme_sync',{mode:'generate_webhook'},{})).status,401);
+  assert.equal((await action('set_theme_sync',{mode:'generate_webhook'},{'X-App-Password':sys.app_password})).status,401);
+  assert.equal((await request(base+THEME_SYNC_WEBHOOK_PATH)).status,405);
+  const minted=await action('set_theme_sync',{mode:'generate_webhook'});
+  assert.match(minted.headers.get('Cache-Control'),/no-store/);
+  const {webhookKey,plugin}=await minted.json();
+  assert.match(webhookKey,/^[a-f0-9]{32}\.[a-f0-9]{64}$/);
+  assert.equal(plugin.webhookConfigured,true);
+  assert.ok(!(await (await action('get_plugins')).text()).includes(webhookKey.split('.')[0]));
+  assert.ok(!(await (await action('get_settings')).text()).includes(webhookKey.split('.')[0]));
+  const stored=await DB.prepare("SELECT value FROM settings WHERE key='site_options'").first();
+  assert.ok(!stored.value.includes(webhookKey.split('.')[1]));
+  assert.equal(await notify(webhookKey,2),'accepted'); // disabled, no outbound theme request
+  assert.equal(origin.calls.length,0);
+  await action('set_theme_sync',{enabled:true});
+  await assert.rejects(notify(webhookKey,2,{now:()=>Date.now()-121_000}),/HTTP 401/);
+  await assert.rejects(notify(webhookKey.split('.')[0]+'.'+'0'.repeat(64),2),/HTTP 401/);
+  await assert.rejects(notify(webhookKey,2,{request:(url,init)=>request(url,{...init,headers:{...init.headers,'X-Theme-Sync-Build':'3'}})}),/HTTP 401/);
+  assert.equal(origin.calls.length,0);
+  assert.equal(await notify(webhookKey,2),'accepted');
+  assert.equal((await (await action('get_plugins')).json()).plugins.find(p=>p.id==='theme-sync').active.build,2);
+  const count=origin.calls.length;
+  assert.equal(await notify(webhookKey,2),'accepted');
+  assert.equal(origin.calls.length,count,'the already-applied build does not fetch again');
+  await assert.rejects(notify(webhookKey,3),/scheduled sync/); // serving old release doesn't undo state
+  origin=mockOrigin(release(b,3));
+  const rotation=await (await action('set_theme_sync',{mode:'generate_webhook'})).json();
+  assert.notEqual(rotation.webhookKey,webhookKey);
+  await assert.rejects(notify(webhookKey,3),/HTTP 401/);
+  assert.equal(await notify(rotation.webhookKey,3),'accepted');
+  assert.equal((await action('set_theme_sync',{mode:'rollback',expected_active:b,expected_previous:a})).status,200);
+  origin=mockOrigin(release('c'.repeat(40),4));
+  assert.equal(await notify(rotation.webhookKey,4),'accepted');
+  assert.equal(origin.calls.length,0,'rollback pause is respected');
+  await action('set_theme_sync',{enabled:true});
+
+  let unblock;
+  blockedFetch=new Promise(resolve=>{unblock=resolve});
+  let started;
+  const entered=new Promise(resolve=>{started=resolve});
+  // Wait until a signed request has taken its fresh state and reached the manifest fetch.
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    const loc=typeof url==='string'?url:String(url.url??url);
+    if (/^http:\/\/(127\.0\.0\.1|localhost)(?::\d+)?\//.test(loc)) return realFetch(url,init);
+    if (loc.includes('?build=')) { started(); await blockedFetch; }
+    return origin.request(loc.replace(/\?build=\d+$/,''),init);
+  });
+  const inFlight=notify(rotation.webhookKey,4);
+  const rejected=assert.rejects(inFlight,/HTTP 401/);
+  await entered;
+  assert.equal((await action('set_theme_sync',{mode:'revoke_webhook'})).status,200);
+  unblock();
+  await rejected;
+  await assert.rejects(notify(rotation.webhookKey,4),/HTTP 401/);
+  const latest=(await (await action('get_plugins')).json()).plugins.find(p=>p.id==='theme-sync');
+  assert.equal(latest.webhookConfigured,false);
+  assert.equal(latest.active.build,2);
+});
