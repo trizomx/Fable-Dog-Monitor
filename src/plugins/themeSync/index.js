@@ -182,7 +182,11 @@ export async function refreshScheduledThemeSync(env, siteSettings) {
 export async function handleThemeSyncWebhook(request, env) {
   const unauthorized = () => new Response(null,{status:401,headers:NO_STORE});
   if (request.method !== 'POST') return new Response(null,{status:405,headers:{...NO_STORE,Allow:'POST'}});
-  if (request.body || new URL(request.url).search) return new Response(null,{status:400,headers:NO_STORE});
+  // Workers may expose even a zero-length POST as a ReadableStream.
+  // The webhook uses signed headers only; never consume or interpret the body.
+  const contentLength = request.headers.get('Content-Length');
+  if ((contentLength !== null && contentLength !== '0') || new URL(request.url).search)
+    return new Response(null,{status:400,headers:NO_STORE});
 
   const id=request.headers.get('X-Theme-Sync-Key-Id') ?? '';
   const timestamp=request.headers.get('X-Theme-Sync-Timestamp') ?? '';

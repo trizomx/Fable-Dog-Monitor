@@ -169,6 +169,10 @@ test('real Worker and D1: webhook is signed, one-time-key lifecycle works and pu
   assert.equal((await action('set_theme_sync',{mode:'generate_webhook'},{})).status,401);
   assert.equal((await action('set_theme_sync',{mode:'generate_webhook'},{'X-App-Password':sys.app_password})).status,401);
   assert.equal((await request(base+THEME_SYNC_WEBHOOK_PATH)).status,405);
+  // The edge can expose an empty body as a stream, even when Content-Length is zero.
+  const emptyStream={method:'POST',body:new Uint8Array(),headers:{'Content-Length':'0'}};
+  assert.equal((await request(base+THEME_SYNC_WEBHOOK_PATH,emptyStream)).status,401);
+  assert.equal((await request(base+THEME_SYNC_WEBHOOK_PATH,{method:'POST',body:'x',headers:{'Content-Length':'1'}})).status,400);
   const minted=await action('set_theme_sync',{mode:'generate_webhook'});
   assert.match(minted.headers.get('Cache-Control'),/no-store/);
   const {webhookKey,plugin}=await minted.json();
@@ -185,7 +189,8 @@ test('real Worker and D1: webhook is signed, one-time-key lifecycle works and pu
   await assert.rejects(notify(webhookKey.split('.')[0]+'.'+'0'.repeat(64),2),/HTTP 401/);
   await assert.rejects(notify(webhookKey,2,{request:(url,init)=>request(url,{...init,headers:{...init.headers,'X-Theme-Sync-Build':'3'}})}),/HTTP 401/);
   assert.equal(origin.calls.length,0);
-  assert.equal(await notify(webhookKey,2),'accepted');
+  assert.equal(await notify(webhookKey,2,{request:(url,init)=>request(url,{...init,body:new Uint8Array(),
+    headers:{...init.headers,'Content-Length':'0'}})}),'accepted');
   assert.equal((await (await action('get_plugins')).json()).plugins.find(p=>p.id==='theme-sync').active.build,2);
   const count=origin.calls.length;
   assert.equal(await notify(webhookKey,2),'accepted');
