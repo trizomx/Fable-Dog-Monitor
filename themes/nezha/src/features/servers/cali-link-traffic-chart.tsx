@@ -90,9 +90,8 @@ export function CaliLinkTrafficChart({
 		if (!canvas) return;
 		let inst: HomeDashCollapse;
 		try {
-			// Three 60 s intervals fit the regular Fable feed, with room for
-			// batching/jitter. Keep this presentation width for the mounted card.
-			inst = new HomeDashCollapse(canvas, { autoStart: false, displayWindowSecs: 180 });
+			// Use Cali's 30-second display axis, independent of report cadence.
+			inst = new HomeDashCollapse(canvas, { autoStart: false });
 		} catch {
 			return;
 		}

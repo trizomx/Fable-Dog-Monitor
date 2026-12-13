@@ -296,9 +296,9 @@ test("a stalled startup history request times out and falls back to live reports
 	expect(page.engine.loading).toBe(false);
 });
 
-test("subscription integration uses the fixed three-minute display window", async () => {
+test("subscription integration uses the original fixed 30-second display window", async () => {
 	const page = await open(boot);
-	expect(page.engine.displayWindowSecs).toBe(180);
+	expect(page.engine.displayWindowSecs).toBe(30);
 });
 
 async function fixedProjectionFixture() {
@@ -383,4 +383,27 @@ test("after collapse, a jittery 60 second feed appends without an arrival or cat
 	// Only ordinary wall-clock scrolling during the old 420 ms catch-up window.
 	expect(Math.abs(oldX() - after)).toBeLessThan(.5);
 	checkOrder();
+});
+
+test("a 30-second display keeps the previous real point as spline context without changing scale", async () => {
+	await open(boot);
+	const wall = t / 1000;
+	const canvas = document.createElement("canvas");
+	const chart = new HomeDashCollapse(canvas, {
+		autoStart: false, nowSeconds: () => wall,
+	}) as HomeDashCollapse & { drawnPoints: [number, number][]; displayWindowSecs: number };
+	const initial = [
+		{ time: wall - 95, download: 1 },
+		{ time: wall - 34, download: 2 },
+	];
+	chart.switchData(initial);
+	chart.setOptions({ windowSecs: 155 });
+	chart.render(0);
+	const olderX = chart.drawnPoints[1][0];
+	chart.setData([...initial, { time: wall, download: 8 }]);
+	chart.render(16);
+	expect(chart.displayWindowSecs).toBe(30);
+	expect(chart.drawnPoints[1][0]).toBe(olderX);
+	expect(chart.drawnPoints[2][0]).toBeGreaterThan(olderX);
+	expect(chart.drawnPoints[2][0]).toBeLessThan(canvas.clientWidth);
 });
