@@ -4,6 +4,7 @@
 `MONITOR_PACKED_FROM`（正整数、UTC 整点 Unix 毫秒、已到生效时间）才切换。
 旧表不迁移、不回填、不删。读接口按切换时间拼接，保持原 JSON 格式。
 生产部署工作流已配置两个 SQLite Durable Object 绑定。未设置 `MONITOR_PACKED_FROM` 时仍走旧写入；切换不需要换 D1、回填或删除旧历史。
+本仓库生产部署的分界为 **2026-12-13 04:00 UTC（UTC+8 12:00）**。分界值固定，后续部署不得移动或清除。Fork 默认不设此值。
 
 ## 验收
 - Node 22.13+：`node --test test/monitor-packed-preview.test.js`。

@@ -81,8 +81,8 @@ jobs:
           tag = "v1"
           new_sqlite_classes = ["MetricsBroadcaster"]
 
-          # Provision monitoring buffers and shared realtime snapshot without
-          # changing the existing D1 binding or activating packed storage.
+          # Provision the monitoring buffers and shared realtime snapshot
+          # without changing the existing D1 binding.
           [[durable_objects.bindings]]
           name = "MONITOR_BUFFER"
           class_name = "MonitorBuffer"
@@ -110,6 +110,13 @@ jobs:
           sed -i "s|SECRET_PLACEHOLDER|${{ secrets.API_SECRET }}|g" wrangler.toml
           sed -i "s|USER_NAME_PLACEHOLDER|${{ secrets.API_USER_NAME }}|g" wrangler.toml
           sed -i "s|CORS_ORIGINS_PLACEHOLDER|${{ secrets.CORS_ALLOWED_ORIGINS }}|g" wrangler.toml
+
+          # Only this deployment is approved to switch. Keep the original cutover
+          # on all later deploys; a cutback adds MONITOR_PACKED_UNTIL instead.
+          if [ "$GITHUB_REPOSITORY" = "trizomx/Fable-Dog-Monitor" ]; then
+            # 2026-12-13 04:00 UTC (12:00 UTC+8)
+            printf '%s\n' 'MONITOR_PACKED_FROM = "1797134400000"' >> wrangler.toml
+          fi
 
           echo "✅ wrangler.toml 已生成"
 
