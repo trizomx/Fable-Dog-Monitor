@@ -1,5 +1,12 @@
 {
 	"publicNotice": {
+		"traffic_pool_gap_name": "流量池",
+		"traffic_pool_gap": "自然月流量缺少採樣",
+		"traffic_pool_gap_summary": "{{from}} 至 {{to}}（UTC+8）缺少採樣，用量可能偏低，請核實。",
+		"traffic_pool_gap_from": "缺採樣起點（UTC+8）",
+		"traffic_pool_gap_to": "缺採樣終點（UTC+8）",
+		"traffic_pool_gap_review_label": "影響",
+		"traffic_pool_gap_review": "用量可能偏低，請核實。",
 		"backToList": "返回通知列表",
 		"showTimeDetails": "展開 {{name}} 的時間詳情",
 		"hideTimeDetails": "收合 {{name}} 的時間詳情",

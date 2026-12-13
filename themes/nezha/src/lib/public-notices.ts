@@ -94,13 +94,14 @@ export function formatNoticeWallTime(at: Date, timeZone?: string) {
 }
 
 export type NoticeEvent = {
-	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "expiry_online" | "billing" | "cloudflare" | typeof renewalNoticeKinds[number];
+	id: string; name: string; kind: "offline" | "resource" | "traffic" | "expiry" | "expiry_online" | "billing" | "cloudflare" | "traffic_pool_gap" | typeof renewalNoticeKinds[number];
 	phase: "notice" | "recovery"; started_at: number; read?: boolean; pinned?: boolean;
 	metric?: string; usage_percent?: number; expires_on?: string; price?: number; currency?: string; billing_cycle?: string;
 	expire_at_ms?: number; expire_timezone?: string;
 	renewal_from_date?: string; renewal_to_date?: string;
 	renewal_from_ms?: number; renewal_to_ms?: number;
 	renewal_from_timezone?: string; renewal_to_timezone?: string;
+	gap_from?: number; gap_to?: number;
 	offline_at?: number; alert_value?: number; alert_threshold?: number; alert_metrics?: NoticeAlertMetric[];
 };
 
@@ -115,6 +116,16 @@ export function readNoticeLedger(value: unknown) {
 		if (typeof e.id !== "string" || typeof e.name !== "string" || !e.name.trim() ||
 			(guestDot ? e.read !== undefined : typeof e.read !== "boolean") ||
 			typeof e.started_at !== "number" || !Number.isSafeInteger(e.started_at) || e.started_at <= 0 || e.started_at > 8.64e15) return [];
+		if (e.kind === "traffic_pool_gap") {
+			if (e.phase !== "notice" || e.name !== "Traffic pool" ||
+				typeof e.gap_from !== "number" || !Number.isSafeInteger(e.gap_from) || e.gap_from <= 0 ||
+				typeof e.gap_to !== "number" || !Number.isSafeInteger(e.gap_to) ||
+				e.gap_from >= e.gap_to || e.gap_to > e.started_at) return [];
+			return [{id:e.id,name:e.name,kind:e.kind,phase:"notice",started_at:e.started_at,
+				gap_from:e.gap_from,gap_to:e.gap_to,
+				...(typeof e.read === "boolean" ? {read:e.read} : {}),
+				...(typeof e.pinned === "boolean" ? {pinned:e.pinned} : {})}];
+		}
 		if (isRenewalNoticeKind(e.kind)) {
 			const date = (s:unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
 			const instant = (ms:unknown): ms is number => typeof ms === "number" && Number.isSafeInteger(ms) && ms > 0 && ms <= 8.64e15;

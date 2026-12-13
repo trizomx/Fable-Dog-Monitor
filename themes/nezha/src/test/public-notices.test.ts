@@ -118,3 +118,14 @@ it("accepts a clean CF reset event as an unread recovery", () => {
 	const config = {version:1,more:false,events:[event],unread:1};
 	expect(readNoticeLedger(config)?.events).toEqual([event]);
 });
+
+it("reads only validated public fields of a monthly traffic pool gap", () => {
+	const gap={id:"traffic-pool-gap:hash",name:"Traffic pool",kind:"traffic_pool_gap",phase:"notice",
+		started_at:1_800_000_000_000,gap_from:1_799_998_000_000,gap_to:1_799_999_000_000};
+	const value={version:1,more:false,mode:"guest-dot",events:[] as unknown[]};
+	expect(readNoticeLedger({...value,events:[{...gap,poolId:"hidden",nodeName:"private"}]})?.events).toEqual([gap]);
+	for (const invalid of [{...gap,gap_to:gap.gap_from},{...gap,gap_to:gap.started_at+1},
+		{...gap,gap_from:"bad"},{...gap,name:"private"},{...gap,phase:"recovery"}]) {
+		expect(readNoticeLedger({...value,events:[invalid]})?.events).toEqual([]);
+	}
+});

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { formatNoticeExpiry } from "@/lib/expiry";
 import { fetchNoticePage, markDashboardNoticeRead, monitorOrigin } from "@/lib/monitor-api";
-import { cloudflareUsageSeverity, formatNoticeBilling, isCloudflareNoticeMetric, isRenewalNoticeKind, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
+import { cloudflareUsageSeverity, formatNoticeBilling, formatNoticeWallTime, isCloudflareNoticeMetric, isRenewalNoticeKind, parseSeen, readNoticeLedger, readPublicNotices, type NoticeEvent } from "@/lib/public-notices";
 import { safeLocalStorage } from "@/lib/storage";
 import { CloudflareUsagePane, useCloudflareUsageSnapshot } from "./CloudflareUsagePane";
 import { StructuredNoticeDetails } from "./StructuredNoticeDetails";
@@ -212,7 +212,11 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, guestDetails =
 		const amount = [billing?.amount, billing?.period].filter(Boolean).join(" / ");
 		const expiryLabel = formatNoticeExpiry(item.expires_on, item.expire_at_ms, item.expire_timezone);
 		let summary: string;
-		if (item.kind === "cloudflare" && item.usage_percent !== undefined) {
+		if (item.kind === "traffic_pool_gap" && item.gap_from !== undefined && item.gap_to !== undefined) {
+			const from=formatNoticeWallTime(new Date(item.gap_from), "Asia/Shanghai").dateTime;
+			const to=formatNoticeWallTime(new Date(item.gap_to), "Asia/Shanghai").dateTime;
+			summary=t("publicNotice.traffic_pool_gap_summary", {from,to});
+		} else if (item.kind === "cloudflare" && item.usage_percent !== undefined) {
 			// Avoid rounding 69.99% or 89.99% into a different color band.
 			const percent = percentFormat.format(Math.floor(item.usage_percent * 10) / 10);
 			if (isCloudflareNoticeMetric(item.metric)) {
@@ -267,7 +271,8 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, guestDetails =
 								? `${t("publicNotice.cfUsagePreviousQuery")}: ${formatCloudflareQueryTime(timestamp, locale, {exact:true,zone:usageZone,showOffset:true})}`
 								: undefined;
 							const clickable = timestamp && canOpenDetails(item);
-							const detailLabel = item.kind === "cloudflare" ? t(recovered ? "publicNotice.recovery_cloudflare" : "publicNotice.cfAlertTitle") : t("publicNotice.showTimeDetails", {name:item.name});
+							const name=item.kind === "traffic_pool_gap" ? t("publicNotice.traffic_pool_gap_name") : item.name;
+							const detailLabel = item.kind === "cloudflare" ? t(recovered ? "publicNotice.recovery_cloudflare" : "publicNotice.cfAlertTitle") : t("publicNotice.showTimeDetails", {name});
 							return <li key={item.id} className={`relative grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-2.5 px-4 py-3 ${isUnread ? "bg-foreground/[0.045]" : ""}`} data-notice-kind={recovered ? "recovery" : item.kind} data-notice-state={isUnread ? "unread" : undefined}>
 								{clickable && (
 									<button type="button" aria-label={`${detailLabel}, ${usageTimeLabel ?? timeText}`} title={usageTimeLabel} data-notice-row-trigger=""
@@ -280,7 +285,7 @@ function NoticePopover({ items, unread, more, signedIn, guestDot, guestDetails =
 									<div className="flex min-w-0 items-baseline justify-between gap-2">
 										<div className="flex min-w-0 items-center gap-1.5">
 											{item.pinned && <Pin aria-label={t("publicNotice.pinned")} className="size-3 shrink-0" />}
-											<span title={item.name} className="truncate text-sm leading-5 font-semibold tracking-[-0.015em]">{item.name}</span>
+											<span title={name} className="truncate text-sm leading-5 font-semibold tracking-[-0.015em]">{name}</span>
 											{isUnread && <span className="inline-flex h-4 min-w-7 shrink-0 items-center justify-center rounded-[4px] bg-foreground/[0.07] px-[5px] text-center text-[10px] leading-none font-medium text-foreground/80">{t("publicNotice.unreadLabel")}</span>}
 										</div>
 										{timestamp && <time className="shrink-0 whitespace-nowrap text-[11px] leading-4 tabular-nums text-muted-foreground" dateTime={timestamp.toISOString()} title={usageTimeLabel} aria-label={usageTimeLabel}>{timeText}</time>}

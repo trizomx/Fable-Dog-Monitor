@@ -40,6 +40,10 @@ test('limits, gaps, resets, and distinct two-period balances',()=>{
  const diagnostic={};
  assert.equal(windowUsage([row(5,110,210),row(26,120,260)],month+5*MIN,diagnostic),null);
  assert.deepEqual(diagnostic,{code:'sampleGap',from:month+5*MIN,to:month+26*MIN});
+ const missing=[];
+ assert.deepEqual(windowUsage([row(0,100,200),row(5,110,210),row(45,230,650),row(50,235,658)],month,null,missing),
+  {rx:15,tx:18});
+ assert.deepEqual(missing,[{from:month+5*MIN,to:month+45*MIN}]);
  assert.equal(windowUsage([row(-1,100,200),row(5,110,210),row(15,2,260)],month),null);
  assert.deepEqual(windowUsage([row(-1,100,200),row(5,110,210),row(15,2,3)],month),{rx:12,tx:13});
  assert.deepEqual(windowUsage([row(0,100,200),row(5,130,230)],month),{rx:30,tx:30});
@@ -230,6 +234,22 @@ test('a node registered mid-month starts at its first observed counters, not its
  }
 });
 
+test('raw neighboring samples prevent false gaps from ten-minute downsampling',async t=>{
+ const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+ t.after(()=>mf.dispose());const db=await mf.getD1Database('DB');
+ await (await import("../src/database/schema.js?pool-neighbor-gap")).initDatabase(db);
+ const n={id:ids[0],timestamp:month-60*MIN,history_partition_id:7,traffic_limit:250,traffic_calc_type:'dl',reset_day:15};
+ await db.prepare("INSERT INTO servers(id,name,is_hidden,history_partition_id,timestamp) VALUES (?,'Existing','0',?,?)").bind(n.id,n.history_partition_id,n.timestamp).run();
+ for(const [m,raw] of [[-1,100],[5,110],[20,120],[29,129]]){
+  const at=month+m*MIN;
+  await db.prepare('INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx,net_rx_monthly,net_tx_monthly) VALUES (?,?,?,?,?,?,?)')
+   .bind(buildHistoryId(7,at),n.id,at,raw*G,300*G,0,0).run();
+ }
+ const v=await calculateTrafficPool(db,{members:[n.id]},new Map([[n.id,n]]),month+30*MIN);
+ assert.deepEqual(v.monthlyWindow,window(250*G,29*G,monthEnd));
+ assert.equal(v.monthlyGaps,undefined);
+});
+
 test('pruning keeps 31-day month boundary only for public pool members',async t=>{
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
  t.after(()=>mf.dispose());const db=await mf.getD1Database('DB');
@@ -344,19 +364,41 @@ test('scheduled pool snapshots: no manual initialization, globally leased, incre
  unblockCorrection();
  assert.equal(await correcting,false);
  assert.equal((await saved()).results[pool.id].result.monthlyUsed,30*G);
- // Post-correction gap: fresh billing remains current, monthly is as-of only.
+ await DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('site_options',?)")
+  .bind(JSON.stringify({show_tf:'true',public_notice_enabled:'true'})).run();
+ // Post-correction gap: omit just the unknown increment, keep correction and resume from first report.
  const afterGap=month+76*MIN;
  await write(ids[0],1,afterGap,153,123);
  await write(ids[1],2,afterGap,185,265);
  assert.equal(await refreshDueTrafficPools(env,afterGap+MIN),true);
  const mixed=(await publicTrafficPools(DB,config.cards,afterGap+MIN)).get(ids[0]);
- assert.deepEqual(mixed,{available:false,reason:'history',billingWindow:window(750*G,388*G,next),
-  lastKnownMonthlyWindow:{...window(750*G,30*G,monthEnd),asOf:month+54*MIN}});
+ assert.equal(mixed.available,true);
+ assert.equal(mixed.monthlyHasGaps,true);
+ assert.equal(mixed.monthlyRatio,720/750);
+ assert.equal(mixed.billingRatio,362/750);
+ const incomplete=(await saved()).results[pool.id];
+ const gap={from:month+54*MIN,to:afterGap};
+ assert.deepEqual(incomplete.result.monthlyGaps,[gap]);
+ const notices=async()=>(await DB.prepare("SELECT detail FROM fable_notice_events WHERE kind='traffic_pool_gap'").all()).results
+  .map(row=>JSON.parse(row.detail));
+ assert.deepEqual(await notices(),[{gap_from:gap.from,gap_to:gap.to}]);
+ assert.deepEqual(incomplete.lastGoodMonthly,{...window(750*G,30*G,monthEnd),asOf:month+54*MIN});
+ const later=afterGap+11*MIN;
+ await write(ids[0],1,later,155,125);
+ await write(ids[1],2,later,187,267);
+ assert.equal(await refreshDueTrafficPools(env,later+MIN),true);
+ const resumed=(await saved()).results[pool.id].result;
+ assert.equal(resumed.monthlyUsed,34*G);
+ assert.equal(resumed.billingUsed,392*G);
+ assert.deepEqual(resumed.monthlyGaps,[gap]);
+ assert.deepEqual(await notices(),[{gap_from:gap.from,gap_to:gap.to}]);
+ assert.equal(resumed.approximate,true);
  const pastPublicAge=afterGap+25*60*MIN;
+ assert.equal(await refreshDueTrafficPools(env,pastPublicAge),true);
  assert.equal((await publicTrafficPools(DB,config.cards,pastPublicAge)).get(ids[0]).lastKnownMonthlyWindow,undefined);
  Date.now=()=>pastPublicAge;
  let adminView=await (await trafficPoolAdminActions.list_link_traffic_pools({env,data:{action:'list_link_traffic_pools'}})).json();
- assert.deepEqual(adminView.results[pool.id].lastKnownMonthlyWindow,mixed.lastKnownMonthlyWindow);
+ assert.deepEqual(adminView.results[pool.id].lastKnownMonthlyWindow,incomplete.lastGoodMonthly);
  await DB.prepare('UPDATE servers SET "interface"=? WHERE id=?').bind('changed',ids[0]).run();
  assert.equal((await publicTrafficPools(DB,config.cards,afterGap+MIN)).get(ids[0]).lastKnownMonthlyWindow,undefined);
  adminView=await (await trafficPoolAdminActions.list_link_traffic_pools({env,data:{action:'list_link_traffic_pools'}})).json();

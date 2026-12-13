@@ -1,5 +1,12 @@
 {
 	"publicNotice": {
+		"traffic_pool_gap_name": "Traffic pool",
+		"traffic_pool_gap": "Calendar-month traffic data gap",
+		"traffic_pool_gap_summary": "No samples from {{from}} to {{to}} (UTC+8). Usage may be understated; please verify.",
+		"traffic_pool_gap_from": "Gap start (UTC+8)",
+		"traffic_pool_gap_to": "Gap end (UTC+8)",
+		"traffic_pool_gap_review_label": "Impact",
+		"traffic_pool_gap_review": "Usage may be understated; please verify.",
 		"backToList": "Back to notifications",
 		"showTimeDetails": "Show time details for {{name}}",
 		"hideTimeDetails": "Hide time details for {{name}}",

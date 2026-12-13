@@ -1,3 +1,4 @@
+import { publishedTrafficPool } from './trafficPoolGapPolicy.js';
 import { NO_AUTO_RENEWAL } from '../renewal/store.js';
 import { ensureServerExpiryColumns } from '../../database/updateDatabase.js';
 import { shiftExpiryDays } from '../../shared/expiry-schedule.js';
@@ -23,7 +24,8 @@ export function ensureEventLog(db) {
       renewal_from_date TEXT, renewal_from_ms INTEGER, renewal_from_timezone TEXT,
       renewal_to_date TEXT, renewal_to_ms INTEGER, renewal_to_timezone TEXT
     )`),
-    db.prepare('CREATE INDEX IF NOT EXISTS idx_fable_notice_events_order ON fable_notice_events(is_deleted,is_pinned DESC,occurred_at DESC,id DESC)')
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_fable_notice_events_order ON fable_notice_events(is_deleted,is_pinned DESC,occurred_at DESC,id DESC)'),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_fable_notice_pool_gap ON fable_notice_events(server_id,occurred_at) WHERE kind='traffic_pool_gap'")
   ]).then(async () => {
     const {results} = await db.prepare('PRAGMA table_info(fable_notice_events)').all();
     const fields = new Set(results.map(row => row.name));
@@ -193,6 +195,10 @@ function detailView(row) {
   let d;
   try { d = JSON.parse(row.detail); } catch { return {}; }
   if (!d || typeof d !== 'object') return {};
+  if (row.kind === 'traffic_pool_gap' && Number.isSafeInteger(d.gap_from) && Number.isSafeInteger(d.gap_to) &&
+      d.gap_from>0 && d.gap_from<d.gap_to && d.gap_to<=row.occurred_at) {
+    return {gap_from:d.gap_from, gap_to:d.gap_to};
+  }
   if (row.kind === 'cloudflare' && Number.isInteger(d.threshold) && d.threshold >= 1 && d.threshold <= 100) return {alert_threshold:d.threshold};
   if (row.kind === 'offline' && Number.isSafeInteger(d.offline_at) && d.offline_at > 0 && d.offline_at <= row.occurred_at) {
     return {offline_at:d.offline_at};
@@ -213,7 +219,8 @@ const renewalKind = `e.kind IN ('renewal_manual','renewal_auto','renewal_undo')`
 const visibleEvent = (administrator = false) => `e.is_hidden = 0 AND e.is_archived = 0 AND (
       (${renewalKind} AND ${administrator ? '1' : '0'}) OR
       (e.kind = 'cloudflare' AND json_extract(st.value,'$.cloudflare_usage_rule.publicNotice') = 1) OR
-      (e.kind != 'cloudflare' AND NOT (${renewalKind}) AND s.is_hidden = '0' AND trim(s.name) != ''))
+      (e.kind = 'traffic_pool_gap' AND COALESCE(json_extract(st.value,'$.show_tf'),'true')='true' AND ${publishedTrafficPool('e.server_id')}) OR
+      (e.kind NOT IN ('cloudflare','traffic_pool_gap') AND NOT (${renewalKind}) AND s.is_hidden = '0' AND trim(s.name) != ''))
       AND json_extract(st.value,'$.public_notice_enabled') = 'true'
       AND (e.expires_on IS NULL OR COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true')
       AND (e.kind != 'expiry_online' OR COALESCE(json_extract(st.value,'$.notification_delivery.publicAlerts.expiry'),'') != '')`;
@@ -224,7 +231,7 @@ export async function listNoticeEvents(db, view, page = 0) {
   await ensureEventLog(db);
   const admin = view === 'management' || view === 'archive';
   const visible = visibleEvent(view === 'signed-in');
-  const {results} = await db.prepare(`SELECT e.*, CASE WHEN e.kind = 'cloudflare' THEN 'Cloudflare' ELSE COALESCE(s.name,e.server_id) END AS name,
+  const {results} = await db.prepare(`SELECT e.*, CASE WHEN e.kind = 'cloudflare' THEN 'Cloudflare' WHEN e.kind = 'traffic_pool_gap' THEN 'Traffic pool' ELSE COALESCE(s.name,e.server_id) END AS name,
       COALESCE(json_extract(st.value,'$.show_price'),'true') = 'true' AS show_price
     ${LIVE_EVENTS} ${admin ? (view === 'archive' ? 'AND e.is_archived = 1' : 'AND e.is_archived = 0') : 'AND ' + visible}
     ORDER BY e.is_pinned DESC, e.occurred_at DESC, CASE WHEN e.phase = 'recovery' THEN 0 ELSE 1 END, e.id DESC

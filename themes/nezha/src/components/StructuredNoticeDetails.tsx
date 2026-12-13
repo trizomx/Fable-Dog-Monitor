@@ -28,6 +28,8 @@ export function StructuredNoticeDetails({
 	const recovered = item.phase === "recovery";
 	const noticeTime = formatNoticeWallTime(at);
 	const isCloudflare = item.kind === "cloudflare";
+	const isPoolGap = item.kind === "traffic_pool_gap";
+	const name = isPoolGap ? t("publicNotice.traffic_pool_gap_name") : item.name;
 	const isRenewal = isRenewalNoticeKind(item.kind);
 	const cfReset = isCloudflare ? cloudflareUsageResetAt(at.toISOString().slice(0,10)) : null;
 	const needsManualAction = item.kind === "expiry_online";
@@ -58,16 +60,24 @@ export function StructuredNoticeDetails({
 		: item.kind === "billing" ? t("publicNotice.detailBillingTitle")
 		: t(`publicNotice.${recovered ? "recovery_" : ""}${item.kind}`);
 	return <section data-notice-time-details="" data-structured-notice={item.kind}
-		aria-label={item.name} className="max-h-[min(55vh,24rem)] overflow-y-auto px-4 py-4">
+		aria-label={name} className="max-h-[min(55vh,24rem)] overflow-y-auto px-4 py-4">
 		<div className="flex items-center gap-2.5">
 			<span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dotColor}`} />
-			<h3 className="min-w-0 break-words text-base leading-5 font-semibold">{item.name}</h3>
+			<h3 className="min-w-0 break-words text-base leading-5 font-semibold">{name}</h3>
 		</div>
 		<div className="mt-2.5 flex items-center gap-2 text-[13px] leading-5 font-medium text-foreground/80">
 			<Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" /><span>{summary}</span>
 		</div>
 		<dl className="mt-3 space-y-2.5 border-t border-border/70 pt-3 text-xs">
-			{isRenewal ? <>
+			{isPoolGap && item.gap_from !== undefined && item.gap_to !== undefined ? <>
+				<Field name={t("publicNotice.traffic_pool_gap_from")}>
+					{formatNoticeWallTime(new Date(item.gap_from), "Asia/Shanghai").dateTime}
+				</Field>
+				<Field name={t("publicNotice.traffic_pool_gap_to")}>
+					{formatNoticeWallTime(new Date(item.gap_to), "Asia/Shanghai").dateTime}
+				</Field>
+				<Field name={t("publicNotice.traffic_pool_gap_review_label")}>{t("publicNotice.traffic_pool_gap_review")}</Field>
+			</> : isRenewal ? <>
 				<Field name={t("publicNotice.renewalPreviousExpiry")}>
 					{formatNoticeExpiry(item.renewal_from_date, item.renewal_from_ms, item.renewal_from_timezone) || "—"}
 				</Field>

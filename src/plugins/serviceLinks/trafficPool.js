@@ -1,3 +1,4 @@
+import { publishTrafficPoolGapNotice } from "../../features/publicNotices/trafficPoolGap.js";
 import { getHistoryIdRange } from '../../database/indexOptimization.js';
 import { normalizeTrafficResetObservation, normalizeTrafficRecurrence, normalizeTrafficResetSchedule,
  supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset } from '../../shared/traffic-reset-schedule.js';
@@ -63,7 +64,16 @@ function trafficDelta(a,b,atBoundary){
  if(!atBoundary&&dr<=0&&dt<=0&&(rx||tx))return {rx,tx};
  return null;
 }
-export function windowUsage(samples,boundary,diagnostic){
+function recentGapRanges(gaps){
+ const merged=[];
+ for(const gap of gaps.filter(g=>bytes(g?.from)&&bytes(g?.to)&&g.to>g.from).sort((a,b)=>a.from-b.from||a.to-b.to)){
+  const previous=merged.at(-1);
+  if(previous&&gap.from<=previous.to)previous.to=Math.max(previous.to,gap.to);
+  else merged.push({from:gap.from,to:gap.to});
+ }
+ return merged.slice(-12);
+}
+export function windowUsage(samples,boundary,diagnostic,skippedGaps){
  const stop=(code,from,to)=>{
   if(diagnostic)Object.assign(diagnostic,{code,...(bytes(from)?{from}:{}),...(bytes(to)?{to}:{})});
   return null;
@@ -82,7 +92,14 @@ export function windowUsage(samples,boundary,diagnostic){
  }
  for(let j=start;j<points.length;j++){
   const a=points[j-1],b=points[j];
-  if(b.timestamp<=a.timestamp||b.timestamp-a.timestamp>GAP)return stop('sampleGap',a.timestamp,b.timestamp);
+  if(b.timestamp<=a.timestamp)return stop('sampleGap',a.timestamp,b.timestamp);
+  if(b.timestamp-a.timestamp>GAP){
+   if(!skippedGaps)return stop('sampleGap',a.timestamp,b.timestamp);
+   // Don't assume counter continuity across a real outage. Start a new
+   // baseline at b, retaining all usage already earned on either side.
+   skippedGaps.push({from:Math.max(boundary,a.timestamp),to:b.timestamp});
+   continue;
+  }
   const delta=trafficDelta(a,b,j===after);
   if(!delta)return stop('counterRollback',a.timestamp,b.timestamp);
   rx+=delta.rx;tx+=delta.tx;
@@ -119,6 +136,35 @@ async function sampleMonth(db,node,start,end,archive,firstBucket=start-STEP){
  SELECT ${sample} AS point FROM bucket ORDER BY low`)
   .bind(from,to,STEP,end,end,prefix,prefix,node.id,...(archive?[node.id]:[])).all();
  return results.flatMap(r=>r.point?[JSON.parse(r.point)]:[]);
+}
+async function addGapBoundaryPoints(db,node,points,archive){
+ // The normal scan retains only the last sample in a 10-minute bucket.
+ // Seek the earliest usable row after each apparent break so a late bucket
+ // endpoint cannot manufacture a gap, and the notice uses actual endpoints.
+ // Cap extra indexed seeks per node to protect D1 on old, sparse histories.
+ let remaining=16;
+ const firstAfter=async (a,b)=>{
+  const {startId,endId}=getHistoryIdRange(node.history_partition_id,a+1,b-1);
+  const pick=table=>db.prepare(`SELECT timestamp,net_rx,net_tx,boot_time FROM ${table}
+   WHERE id BETWEEN ? AND ? AND server_id=? AND timestamp>? AND timestamp<?
+   AND net_rx IS NOT NULL AND net_tx IS NOT NULL AND net_rx>=0 AND net_tx>=0
+   ORDER BY id LIMIT 1`).bind(startId,endId,node.id,a,b).first();
+  const current=await pick('metrics_history');
+  if(!archive)return current;
+  const old=await pick('metrics_history_old');
+  return old&&(!current||old.timestamp<current.timestamp)?old:current;
+ };
+ const enriched=points.slice(0,1);
+ for(const b of points.slice(1)){
+  while(remaining>0&&b.timestamp-enriched.at(-1).timestamp>GAP){
+   remaining--;
+   const first=await firstAfter(enriched.at(-1).timestamp,b.timestamp);
+   if(!first)break;
+   enriched.push(first);
+  }
+  enriched.push(b);
+ }
+ return enriched;
 }
 const quotaWindow=(quota,used,nextResetAt)=>({quota,used,remaining:Math.max(0,quota-used),
  ...(nextResetAt?{nextResetAt}:{})});
@@ -176,17 +222,20 @@ async function naturalUsage(db,n,latest,month,archive,anchor=null,checkpoint=nul
  }
  const start=cached?.start??first?.timestamp??month.start;
  samples??=await sampleMonth(db,n,start,latest.timestamp+1,archive);
- const points=cached?[cached.point,...samples]:first?[first,...samples.filter(x=>x.timestamp>start)]:samples;
+ const sampled=cached?[cached.point,...samples]:first?[first,...samples.filter(x=>x.timestamp>start)]:samples;
+ const points=await addGapBoundaryPoints(db,n,sampled,archive);
  const base=cached?.point.timestamp??start;
- const add=delta=>delta&&({rx:(cached?.rx??0)+delta.rx,tx:(cached?.tx??0)+delta.tx});
- const diagnostic={};
- const usage=points.at(-1)?.timestamp===latest.timestamp?add(windowUsage(points,base,diagnostic)):null;
+ const add=(delta,gaps)=>delta&&({rx:(cached?.rx??0)+delta.rx,tx:(cached?.tx??0)+delta.tx,
+  gaps:recentGapRanges([...(cached?.gaps??[]),...gaps])});
+ const diagnostic={},gaps=[];
+ const usage=points.at(-1)?.timestamp===latest.timestamp?add(windowUsage(points,base,diagnostic,gaps),gaps):null;
  if(!usage&&!diagnostic.code)Object.assign(diagnostic,{code:'latestSampleMismatch',to:latest.timestamp});
  // Do not finalize the open or previous bucket. Its tail can still change and
  // replacing it preserves the exact same gap/reset calculation as the full scan.
  const cutoff=start+Math.max(0,Math.floor((latest.timestamp-start)/STEP)-1)*STEP;
  const closed=points.filter(x=>x.timestamp<cutoff);
- const closedUsage=closed.at(-1)?.timestamp>=start?add(windowUsage(closed,base)):null;
+ const closedGaps=[];
+ const closedUsage=closed.at(-1)?.timestamp>=start?add(windowUsage(closed,base,null,closedGaps),closedGaps):null;
  return {usage,checkpoint:closedUsage?{epoch,start,point:closed.at(-1),...closedUsage}:cached,...(!usage?{diagnostic}:{})};
 }
 export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=null,checkpoints=null,nextCheckpoints=null){
@@ -194,7 +243,7 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
  const correction=activeCorrection(storedCorrection,pool,rows,month);
  const legacy=!!correction&&correction.version!==2;
  const needsDirections=legacy&&pool.members.some(id=>rows.get(id)?.traffic_calc_type==='max');
- const monthlyByNode=[];
+ const monthlyByNode=[], monthlyGaps=[];
  let quota=0,bill=0,natural=legacy?correction.used:0,bounds=null,approximate=false,capture=now;
  let billingOK=true,monthlyOK=!needsDirections,billingResetAt=null,scheduleIssue=null;
  let monthlyDiagnostic=needsDirections?{code:'directionRequired'}:null;
@@ -245,7 +294,8 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
     else {
      natural+=charge;
      if(!legacy)monthlyByNode.push({id,rx:currRx,tx:currTx});
-     approximate||=!sameWindow;
+     monthlyGaps.push(...(usage.gaps??[]));
+     approximate||=!sameWindow||monthlyGaps.length>0;
     }
    }
   }
@@ -254,14 +304,15 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
  if(!bytes(quota)||quota<=0)return unavailable('quota');
  billingOK&&=bytes(bill)&&!scheduleIssue;
  monthlyOK&&=bytes(natural);
- if(billingOK&&monthlyOK&&billingResetAt)return {...poolSummary(quota,bill,natural,billingResetAt,month.next,approximate,capture),monthlyByNode};
+ const estimated=monthlyOK&&monthlyGaps.length?{monthlyGaps:recentGapRanges(monthlyGaps)}:{};
+ if(billingOK&&monthlyOK&&billingResetAt)return {...poolSummary(quota,bill,natural,billingResetAt,month.next,approximate,capture),monthlyByNode,...estimated};
  return {
   ...(scheduleIssue?scheduleUnavailable(scheduleIssue):unavailable(monthlyOK&&billingOK?'schedule':'history')),
   capturedAt:capture,
   ...(needsDirections?{correctionIssue:'directionRequired'}:{}),
   ...(monthlyDiagnostic?{monthlyDiagnostic}:{}),
   ...(billingOK?{billingWindow:quotaWindow(quota,bill,billingResetAt)}:{}),
-  ...(monthlyOK?{monthlyWindow:quotaWindow(quota,natural,month.next),monthlyByNode}:{})
+  ...(monthlyOK?{monthlyWindow:quotaWindow(quota,natural,month.next),monthlyByNode,...estimated}:{})
  };
 }
 async function load(db){
@@ -370,7 +421,7 @@ async function handle({env,data}){
  }else if(data.action==='refresh_link_traffic_pool'){
   const item=p.pools.find(x=>x.id===data.id);
   if(!item)return fail(404,'流量池不存在');
-  if(!await refreshPool(db,p,item,Date.now(),false))return fail(409,'流量池设置已变化，请重新打开后刷新。');
+  if(!await refreshPool(env,db,p,item,Date.now(),false))return fail(409,'流量池设置已变化，请重新打开后刷新。');
  }else return fail(404,'不支持的操作');
  const current=await load(db);
  return current?response(200,await adminView(db,current)):fail(404,'插件已卸载');
@@ -379,6 +430,7 @@ function matchesSignature(stored,sig){
  return stored&&JSON.stringify(stored.signature)===JSON.stringify(sig);
 }
 function verifiedMonthlyWindow(result,now){
+ if(result?.monthlyGaps?.length)return null;
  const monthly=result?.available?quotaWindow(result.quota,result.monthlyUsed,result.monthlyResetAt):result?.monthlyWindow;
  if(!monthly)return null;
  return onlyCurrentMonthly({...monthly,asOf:result.capturedAt},now);
@@ -388,7 +440,7 @@ function onlyCurrentMonthly(value,now){
  return value&&value.nextResetAt===month.next&&bytes(value.asOf)&&value.asOf>=month.start&&value.asOf<=now&&
   bytes(value.quota)&&value.quota>0&&bytes(value.used)&&value.remaining===Math.max(0,value.quota-value.used)?value:null;
 }
-async function refreshPool(db,p,item,now,automatic){
+async function refreshPool(env,db,p,item,now,automatic){
  const op=crypto.randomUUID(),at='$.trafficPools.results.'+JSON.stringify(item.id);
  const opPath='$.trafficPools.ops.'+JSON.stringify(item.id);
  const tickPath='$.trafficPools.autoTick';
@@ -432,7 +484,14 @@ async function refreshPool(db,p,item,now,automatic){
  const stored=await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?)),?)
    WHERE key=? AND json_extract(value,'$.trafficPools.revision')=? AND json_extract(value,?)=?${automatic?" AND json_extract(value,'$.enabled')=1":'' }`)
   .bind(at,JSON.stringify(snapshot),opPath,KEY,p.state.revision,opPath+'.id',op).run();
- return !!stored.meta.changes;
+ if(!stored.meta.changes)return false;
+ // Report only recently closed gaps for the current committed snapshot.
+ // D1 enforces idempotency even across manual refresh, cron and deletion.
+ for(const gap of (result.monthlyGaps??[]).filter(gap=>gap.to>=now-2*HOUR).slice(-2)){
+  await publishTrafficPoolGapNotice(env,{poolId:item.id,from:gap.from,to:gap.to,monthStart:snapshot.monthStart},now)
+   .catch(()=>false);
+ }
+ return true;
 }
 export async function refreshDueTrafficPools(env,now=Date.now()){
  const db=env.DB.withSession?.('first-primary')||env.DB,p=await load(db);
@@ -449,7 +508,7 @@ export async function refreshDueTrafficPools(env,now=Date.now()){
    resets.some(reset=>reset<=now&&reset>(prev.attemptedAt??0));
  });
  due.sort((a,b)=>(p.state.results?.[a.id]?.attemptedAt??0)-(p.state.results?.[b.id]?.attemptedAt??0));
- return due.length?refreshPool(db,p,due[0],now,true):false;
+ return due.length?refreshPool(env,db,p,due[0],now,true):false;
 }
 export const trafficPoolAdminActions=Object.fromEntries(['list_link_traffic_pools','set_link_traffic_pools','refresh_link_traffic_pool','set_link_traffic_pool_visibility','set_link_traffic_pool_monthly_usage'].map(a=>[a,handle]));
 export async function publicTrafficPools(db,cards,now=Date.now()){
@@ -472,7 +531,10 @@ export async function publicTrafficPools(db,cards,now=Date.now()){
     const billing=r.available?quotaWindow(r.quota,r.billingUsed,r.billingResetAt):r.billingWindow;
     const monthly=r.available?quotaWindow(r.quota,r.monthlyUsed,r.monthlyResetAt):r.monthlyWindow;
     if(billing&&(!billing.nextResetAt||billing.nextResetAt>now))summary.billingWindow=billing;
-    if(monthly?.nextResetAt>now)summary.monthlyWindow=monthly;
+    if(monthly?.nextResetAt>now){
+     summary.monthlyWindow=monthly;
+     if(r.monthlyGaps?.length)summary.monthlyHasGaps=true;
+    }
    }
    // Historical reference only, with the same public TTL and privacy checks.
    const lastKnownMonthly=!summary.monthlyWindow&&!r?.correctionIssue&&onlyCurrentMonthly(stored.lastGoodMonthly,now);
@@ -483,6 +545,7 @@ export async function publicTrafficPools(db,cards,now=Date.now()){
   if(!(r.capturedAt>=now-24*HOUR)){out.set(card.nodeId,unavailable('refresh'));continue;}
   const {quota,billingUsed,monthlyUsed,remaining,nextResetAt,approximate}=r;
   out.set(card.nodeId,{available:true,remaining,nextResetAt,approximate,
+    ...(r.monthlyGaps?.length?{monthlyHasGaps:true}:{}),
    billingRatio:Math.max(0,quota-billingUsed)/quota,monthlyRatio:Math.max(0,quota-monthlyUsed)/quota,
    ...(p.showPoolDetails?{details:{quota,billingUsed,monthlyUsed,used:r.used,locked:r.locked,
     billingResetAt:r.billingResetAt,monthlyResetAt:r.monthlyResetAt,limiting:r.limiting}}:{})});

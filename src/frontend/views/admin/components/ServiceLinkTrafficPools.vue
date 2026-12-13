@@ -35,6 +35,12 @@
    </p>
    <p v-else-if="monthlyCorrections[pool.id]">旧版只校正了总量；请核对账单后按上、下行重新填写。</p>
    <p v-if="results[pool.id]?.monthlyDiagnostic">{{monthlyIssue(results[pool.id].monthlyDiagnostic)}}</p>
+   <div v-if="results[pool.id]?.monthlyGaps?.length">
+    <p>缺失时段未计入用量，恢复后继续累计。自然月用量可能偏低，请核实。</p>
+    <ul><li v-for="gap in results[pool.id].monthlyGaps" :key="gap.from + ':' + gap.to">
+     {{dateCN.format(gap.from)}} 至 {{dateCN.format(gap.to)}}（北京时间）
+    </li></ul>
+   </div>
    <div v-if="correctionDraft?.id===pool.id" class="monthly-correction">
      <fieldset v-for="member in correctionDraft.nodes" :key="member.id" :disabled="busy">
        <legend>{{nodes.find(n=>n.id===member.id)?.name || '节点不可用'}}</legend>

@@ -37,3 +37,13 @@ test("renewal notice details show midnight for the old date and keep the new exa
 	expect(screen.getByText("2026-12-02 00:00:00")).toBeTruthy();
 	expect(screen.getByText("2027-01-02 05:04:05")).toBeTruthy();
 });
+
+test("monthly traffic gap notice renders both UTC+8 timestamps and verification hint", () => {
+	render(<StructuredNoticeDetails {...props} item={{
+		id:"traffic-pool-gap:test",name:"Traffic pool",kind:"traffic_pool_gap",phase:"notice",
+		gap_from:instant-5460000,gap_to:instant-1800000,
+	}} />);
+	expect(screen.getByText("2027-01-02 03:33:05")).toBeTruthy();
+	expect(screen.getByText("2027-01-02 04:34:05")).toBeTruthy();
+	expect(screen.getByText("publicNotice.traffic_pool_gap_review")).toBeTruthy();
+});
