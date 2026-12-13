@@ -1,3 +1,4 @@
+import { refreshDueTrafficPools } from './plugins/serviceLinks/trafficPool.js';
 import { handleThemeSyncWebhook, refreshScheduledThemeSync, THEME_SYNC_WEBHOOK_PATH } from "./plugins/themeSync/index.js";
 import { MonitorSnapshot as _MonitorSnapshot } from './durable/MonitorSnapshot.js';
 import { MonitorBuffer as _MonitorBuffer } from './durable/MonitorBuffer.js';
@@ -576,6 +577,9 @@ export default {
       const siteSettings = await loadSiteSettings(env.DB, {
         forceRefresh: !!env.METRICS_BROADCASTER && minute % 2 === 0
       });
+      ctx.waitUntil(refreshDueTrafficPools(env,now.getTime()).catch(() => {
+        console.warn('[ServiceLinks] Could not refresh scheduled traffic pools');
+      }));
       await checkOfflineNodes(env.DB, { siteSettings });
       await checkResourceAlerts(env, { siteSettings });
       ctx.waitUntil(advanceSubscriptionQuotas(env,now.getTime()).catch(() => {

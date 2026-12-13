@@ -8,7 +8,7 @@ import {generateToken} from '../src/middleware/auth.js';
 import {clearSiteSettingsCache} from '../src/utils/settings.js';
 import {SERVICE_LINKS_PACKAGE} from '../src/plugins/serviceLinks/package.js';
 import {KOMARI_COMPAT_PACKAGE} from '../src/plugins/komariCompat/package.js';
-import {calendarMonth,poolSummary,normalizeTrafficPools,windowUsage,calculateTrafficPool} from '../src/plugins/serviceLinks/trafficPool.js';
+import {calendarMonth,poolSummary,normalizeTrafficPools,windowUsage,calculateTrafficPool,refreshDueTrafficPools,trafficPoolAdminActions,publicTrafficPools} from '../src/plugins/serviceLinks/trafficPool.js';
 import {loadUsage,parseUserinfo} from '../src/plugins/serviceLinks/subscriptions.js';
 const ids=['00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002'];
 const pool={id:'00000000-0000-4000-8000-000000000003',name:'本地示例池',members:ids,cards:[ids[0]]};
@@ -236,4 +236,104 @@ test('pruning keeps 31-day month boundary only for public pool members',async t=
   .bind(JSON.stringify({enabled:true,trafficPools:{pools:[{members:[ids[0]]}]}})).run();
  await pruneHistory(db,endpoint);
  assert.deepEqual((await db.prepare('SELECT server_id,timestamp FROM metrics_history').all()).results,[{server_id:ids[0],timestamp:prior}]);
+});
+
+test('scheduled pool snapshots: no manual initialization, globally leased, incremental, stale-safe and read-only',async t=>{
+ const realNow=Date.now;
+ t.after(()=>{Date.now=realNow});
+ const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+ t.after(()=>mf.dispose());
+ const DB=await mf.getD1Database('DB'),env={DB};
+ const key='plugin:service-links:policy';
+ await (await import("../src/database/schema.js?pool-auto")).initDatabase(DB);
+ await seed(DB);
+ const one={...pool,members:[ids[0]]};
+ const unbound={...pool,id:'00000000-0000-4000-8000-000000000004',members:[ids[1]],cards:[]};
+ const config={enabled:false,cards:[{nodeId:ids[0]}],trafficPools:{revision:'initial',pools:[one,unbound],results:{}}};
+ const row=async()=>((await DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first()).value);
+ const saved=async()=>JSON.parse(await row()).trafficPools;
+ await DB.prepare('INSERT INTO settings(key,value) VALUES (?,?)').bind(key,JSON.stringify(config)).run();
+ const initial=await row();
+ assert.equal(await refreshDueTrafficPools(env,now),false);
+ assert.equal(await row(),initial);
+ await DB.prepare("UPDATE settings SET value=json_set(value,'$.enabled',json('true')) WHERE key=?").bind(key).run();
+ const before=await row();
+ assert.deepEqual((await publicTrafficPools(DB,config.cards,now)).get(ids[0]),{available:false,reason:'refresh'});
+ assert.equal(await row(),before);
+ const attempts=await Promise.all([refreshDueTrafficPools(env,now),refreshDueTrafficPools(env,now)]);
+ assert.deepEqual(attempts.sort(),[false,true]);
+ let snapshots=(await saved()).results;
+ assert.ok(!snapshots[unbound.id]);
+ assert.equal(snapshots[one.id].result.remaining,150*G);
+ assert.ok(snapshots[one.id].checkpoints[ids[0]]);
+ const newPoint=month+34*MIN;
+ const write=async (id,part,at,rx,used)=>DB.prepare(`INSERT INTO metrics_history(id,server_id,timestamp,net_rx,net_tx,net_rx_monthly,net_tx_monthly,
+   agent_version,traffic_reset_key,traffic_period_started_at_ms,traffic_next_reset_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+   .bind(buildHistoryId(part,at),id,at,rx*G,(part===1?318:378)*G,used*G,30*G,'1.1.5p','15|00:00:00|UTC',bill,next).run();
+ await write(ids[0],1,newPoint,140,110);
+ await write(ids[1],2,newPoint,170,250);
+ assert.equal(await refreshDueTrafficPools(env,now+10*MIN),true);
+ snapshots=(await saved()).results;
+ assert.equal(snapshots[one.id].result.monthlyUsed,40*G);
+ assert.equal(snapshots[one.id].result.billingUsed,110*G);
+ assert.equal(snapshots[one.id].result.remaining,140*G);
+ // Stale member doesn't erase an otherwise compatible still-valid balance.
+ assert.equal(await refreshDueTrafficPools(env,now+20*MIN),true);
+ const stale=(await saved()).results[one.id];
+ assert.equal(stale.result.capturedAt,newPoint);
+ assert.equal(stale.result.remaining,140*G);
+ assert.equal(await refreshDueTrafficPools(env,now+21*MIN),false);
+ assert.equal((await publicTrafficPools(DB,config.cards,next+1)).get(ids[0]).available,false);
+ // Configuration flips while a refresh is in progress. Stopped operation
+ // cannot write to the new revision. Production settings/correction clears
+ // the operation in the same atomic D1 update.
+ Date.now=()=>now+22*MIN;
+ let resume, reached;
+ const locked=new Promise(r=>{reached=r}), proceed=new Promise(r=>{resume=r});
+ const heldDB={prepare(query){
+   if(!query.includes('SELECT id,traffic_limit'))return DB.prepare(query);
+   return {bind:(...args)=>({all:async()=>{reached();await proceed;return DB.prepare(query).bind(...args).all();}})};
+ }};
+ const pending=refreshDueTrafficPools({DB:heldDB},Date.now());
+ await locked;
+ const replacement={...pool,members:ids};
+ const response=await trafficPoolAdminActions.set_link_traffic_pools({env,data:{action:'set_link_traffic_pools',pools:[replacement]}});
+ assert.equal(response.status,200);
+ resume();
+ assert.equal(await pending,false);
+ assert.deepEqual((await saved()).results,{});
+ // No old provider/monthly values are re-used after member set changes.
+ assert.equal(await refreshDueTrafficPools(env,now+23*MIN),true);
+ assert.equal((await saved()).results[pool.id].result.reason,'freshness');
+ // Seed two members for a healthy cold multi-node computation.
+ const restart=month+44*MIN;
+ await write(ids[0],1,restart,147,117);
+ await write(ids[1],2,restart,179,259);
+ assert.equal(await refreshDueTrafficPools(env,now+25*MIN),true);
+ assert.equal((await saved()).results[pool.id].result.available,true);
+ assert.equal((await saved()).results[pool.id].result.billingUsed,376*G);
+ // A real administrator correction supersedes a refresh holding the old
+ // correction. Even the already-started calculation cannot overwrite it.
+ await write(ids[0],1,month+54*MIN,150,120);
+ await write(ids[1],2,month+54*MIN,182,262);
+ Date.now=()=>now+35*MIN;
+ let unblockCorrection, startedCorrection;
+ const correctionStarted=new Promise(r=>{startedCorrection=r});
+ const correctionUnblocked=new Promise(r=>{unblockCorrection=r});
+ const correctionDB={prepare(query){
+   if(!query.includes('SELECT id,traffic_limit'))return DB.prepare(query);
+   return {bind:(...args)=>({all:async()=>{startedCorrection();await correctionUnblocked;return DB.prepare(query).bind(...args).all();}})};
+ }};
+ const correcting=refreshDueTrafficPools({DB:correctionDB},Date.now());
+ await correctionStarted;
+ const correction=await trafficPoolAdminActions.set_link_traffic_pool_monthly_usage({env,data:{action:'set_link_traffic_pool_monthly_usage',
+  id:pool.id,usageByNode:[{id:ids[0],rx:20*G,tx:0},{id:ids[1],rx:10*G,tx:0}]}});
+ assert.equal(correction.status,200);
+ unblockCorrection();
+ assert.equal(await correcting,false);
+ assert.equal((await saved()).results[pool.id].result.monthlyUsed,30*G);
+ const rolled=monthEnd+MIN;
+ assert.equal((await publicTrafficPools(DB,config.cards,rolled)).get(ids[0]).available,false);
+ assert.equal(await refreshDueTrafficPools(env,rolled),true);
+ assert.equal((await saved()).results[pool.id].monthStart,monthEnd);
 });

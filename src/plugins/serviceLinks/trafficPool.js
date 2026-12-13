@@ -4,6 +4,7 @@ import { normalizeTrafficResetObservation, normalizeTrafficRecurrence, normalize
 
 const KEY='plugin:service-links:policy', ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const HOUR=3600000, STEP=600000, GAP=2*STEP, OFFSET=8*HOUR;
+const POOL_REFRESH_MS=STEP, POOL_LEASE_MS=3*60000;
 const response=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const fail=(s,message)=>response(s,{message,error:message});
 const unavailable=reason=>({available:false,reason});
@@ -101,8 +102,9 @@ async function inventory(db,ids){
   FROM servers WHERE is_hidden='0' AND id IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all();
  return new Map(results.map(r=>[r.id,r]));
 }
-async function sampleMonth(db,node,start,end,archive){
- const prefix=getHistoryIdRange(node.history_partition_id).startId, from=start-STEP;
+async function sampleMonth(db,node,start,end,archive,firstBucket=start-STEP){
+ if(firstBucket>=end)return [];
+ const prefix=getHistoryIdRange(node.history_partition_id).startId, from=firstBucket, to=Math.min(firstBucket+STEP,end);
  const query=table=>`(SELECT json_object('timestamp',timestamp,'net_rx',net_rx,'net_tx',net_tx,'boot_time',boot_time)
    FROM ${table} WHERE id BETWEEN bucket.low AND bucket.high AND server_id=? ORDER BY id DESC LIMIT 1)`;
  const sample=archive?`COALESCE(${query('metrics_history')},${query('metrics_history_old')})`:query('metrics_history');
@@ -111,18 +113,31 @@ async function sampleMonth(db,node,start,end,archive){
  ),bucket AS(SELECT ?+CAST(substr(strftime('%Y%m%d%H%M%S',a/1000,'unixepoch'),3) AS INTEGER) AS low,
  ?+CAST(substr(strftime('%Y%m%d%H%M%S',(b-1)/1000,'unixepoch'),3) AS INTEGER) AS high FROM windows)
  SELECT ${sample} AS point FROM bucket ORDER BY low`)
-  .bind(from,start,STEP,end,end,prefix,prefix,node.id,...(archive?[node.id]:[])).all();
+  .bind(from,to,STEP,end,end,prefix,prefix,node.id,...(archive?[node.id]:[])).all();
  return results.flatMap(r=>r.point?[JSON.parse(r.point)]:[]);
 }
 const quotaWindow=(quota,used,nextResetAt)=>({quota,used,remaining:Math.max(0,quota-used),
  ...(nextResetAt?{nextResetAt}:{})});
 const completePeriod=(r,latest,now)=>r&&r.start>0&&r.start<=latest.timestamp&&r.next>now;
+async function getLiveQuotaSamples(db,nodes,now){
+ const inputs=[];
+ for(const n of nodes){
+  const {startId,endId}=getHistoryIdRange(n.history_partition_id,now-GAP,now+1000);
+  inputs.push(n.id,startId,endId);
+ }
+ const fields=['timestamp','net_rx','net_tx','boot_time','net_rx_monthly','net_tx_monthly','agent_version',
+  'traffic_reset_key','traffic_period_started_at_ms','traffic_next_reset_at_ms'];
+ const {results}=await db.prepare(`WITH wanted(server_id,lo,hi) AS (VALUES ${nodes.map(()=>'(?,?,?)').join(',')})
+  SELECT wanted.server_id AS id,(SELECT json_object(${fields.map(k=>"'"+k+"',m."+k).join(',')})
+   FROM metrics_history m WHERE m.id BETWEEN wanted.lo AND wanted.hi AND m.server_id=wanted.server_id
+   ORDER BY m.id DESC LIMIT 1) AS point FROM wanted`).bind(...inputs).all();
+ return new Map(results.flatMap(({id,point})=>{
+  const latest=point&&JSON.parse(point);
+  return latest&&latest.timestamp<=now&&latest.timestamp>=now-STEP?[[id,latest]]:[];
+ }));
+}
 async function getLiveQuotaSample(db,n,now){
- const {startId,endId}=getHistoryIdRange(n.history_partition_id,now-GAP,now+1000);
- const latest=await db.prepare(`SELECT timestamp,net_rx,net_tx,boot_time,net_rx_monthly,net_tx_monthly,agent_version,
-  traffic_reset_key,traffic_period_started_at_ms,traffic_next_reset_at_ms FROM metrics_history
-  WHERE id BETWEEN ? AND ? AND server_id=? ORDER BY id DESC LIMIT 1`).bind(startId,endId,n.id).first();
- return latest&&latest.timestamp<=now&&latest.timestamp>=now-STEP?latest:null;
+ return (await getLiveQuotaSamples(db,[n],now)).get(n.id);
 }
 const monthlySignature=n=>[n.id,n.history_partition_id,n.timestamp,n.net_interface,n.traffic_calc_type];
 function activeCorrection(c,pool,rows,month){
@@ -137,22 +152,38 @@ function activeCorrection(c,pool,rows,month){
  }))return null;
  return c;
 }
-async function naturalUsage(db,n,latest,month,archive,anchor=null){
- // New nodes count from their first observation, not the OS's lifetime
- // counter. Only nodes registered in this month qualify for that zero base.
+async function naturalUsage(db,n,latest,month,archive,anchor=null,checkpoint=null){
+ const epoch=JSON.stringify([month.start,monthlySignature(n),anchor?.timestamp,anchor?.net_rx,anchor?.net_tx,anchor?.boot_time]);
+ let cached=checkpoint?.epoch===epoch&&checkpoint.point.timestamp<=latest.timestamp?checkpoint:null;
+ let samples;
+ if(cached){
+  const lastBucket=cached.start+Math.floor((cached.point.timestamp-cached.start)/STEP)*STEP;
+  const tail=await sampleMonth(db,n,cached.start,latest.timestamp+1,archive,lastBucket);
+  if(JSON.stringify(tail[0])===JSON.stringify(cached.point))samples=tail.slice(1);
+  else cached=null;
+ }
  let first=anchor;
- if(!first&&n.timestamp>=month.start&&n.timestamp<=latest.timestamp){
+ // New nodes begin at their first observation rather than their lifetime count.
+ if(!cached&&!first&&n.timestamp>=month.start&&n.timestamp<=latest.timestamp){
   const {startId,endId}=getHistoryIdRange(n.history_partition_id,n.timestamp,latest.timestamp);
   first=await db.prepare(`SELECT timestamp,net_rx,net_tx,boot_time FROM metrics_history WHERE id BETWEEN ? AND ?
     AND server_id=? AND timestamp>=? ORDER BY id LIMIT 1`).bind(startId,endId,n.id,n.timestamp).first();
   if(!first)return null;
  }
- const start=first?.timestamp??month.start;
- const samples=await sampleMonth(db,n,start,latest.timestamp+1,archive);
- const points=first?[first,...samples.filter(x=>x.timestamp>start)]:samples;
- return points.at(-1)?.timestamp===latest.timestamp?windowUsage(points,start):null;
+ const start=cached?.start??first?.timestamp??month.start;
+ samples??=await sampleMonth(db,n,start,latest.timestamp+1,archive);
+ const points=cached?[cached.point,...samples]:first?[first,...samples.filter(x=>x.timestamp>start)]:samples;
+ const base=cached?.point.timestamp??start;
+ const add=delta=>delta&&({rx:(cached?.rx??0)+delta.rx,tx:(cached?.tx??0)+delta.tx});
+ const usage=points.at(-1)?.timestamp===latest.timestamp?add(windowUsage(points,base)):null;
+ // Do not finalize the open or previous bucket. Its tail can still change and
+ // replacing it preserves the exact same gap/reset calculation as the full scan.
+ const cutoff=start+Math.max(0,Math.floor((latest.timestamp-start)/STEP)-1)*STEP;
+ const closed=points.filter(x=>x.timestamp<cutoff);
+ const closedUsage=closed.at(-1)?.timestamp>=start?add(windowUsage(closed,base)):null;
+ return {usage,checkpoint:closedUsage?{epoch,start,point:closed.at(-1),...closedUsage}:cached};
 }
-export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=null){
+export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=null,checkpoints=null,nextCheckpoints=null){
  const month=calendarMonth(now),single=pool.members.length===1;
  const correction=activeCorrection(storedCorrection,pool,rows,month);
  const legacy=!!correction&&correction.version!==2;
@@ -160,6 +191,11 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
  const monthlyByNode=[];
  let quota=0,bill=0,natural=legacy?correction.used:0,bounds=null,approximate=false,capture=now;
  let billingOK=true,monthlyOK=!needsDirections,billingResetAt=null,scheduleIssue=null;
+ const nodes=pool.members.map(id=>rows.get(id));
+ if(nodes.some(n=>!n?.history_partition_id))return unavailable('members');
+ // Fail cheaply for offline/missing members before any monthly scans.
+ const live=await getLiveQuotaSamples(db,nodes,now);
+ if(live.size!==nodes.length)return unavailable('freshness');
  const archive=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metrics_history_old'").first();
  for(const [i,id] of pool.members.entries()){
   const n=rows.get(id);
@@ -167,8 +203,7 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
   const limit=Math.round(numeric(n.traffic_limit)*1024**3),mode=n.traffic_calc_type;
   if(!bytes(limit)||limit<=0||!modes.has(mode))return unavailable('quota');
   const configured=rule(n);
-  const latest=await getLiveQuotaSample(db,n,now);
-  if(!latest)return unavailable('freshness');
+  const latest=live.get(id);
   const observed=configured?.support(latest.agent_version)?normalizeTrafficResetObservation(latest):null;
   const r=observed?.key===configured?.key?observed:null;
   const periodOK=completePeriod(r,latest,now);
@@ -185,7 +220,9 @@ export async function calculateTrafficPool(db,pool,rows,now,storedCorrection=nul
   else billingOK=false;
   if(monthlyOK){
    const sameWindow=!correction&&periodOK&&r.start===month.start&&bytes(used);
-   const usage=sameWindow?{rx,tx}:await naturalUsage(db,n,latest,month,archive,correction?.anchors[i]);
+   const reconstructed=sameWindow?{usage:{rx,tx}}:await naturalUsage(db,n,latest,month,archive,correction?.anchors[i],checkpoints?.[id]);
+   const {usage,checkpoint}=reconstructed??{};
+   if(checkpoint&&nextCheckpoints)nextCheckpoints[id]=checkpoint;
    if(!usage)monthlyOK=false;
    else {
     const currRx=(correction?.anchors[i]?.usedRx??0)+usage.rx;
@@ -217,7 +254,7 @@ async function load(db){
  const row=await db.prepare('SELECT value FROM settings WHERE key=?').bind(KEY).first();
  if(!row)return null;
  const p=JSON.parse(row.value),state=p.trafficPools||{};
- return {cards:p.cards||[],pools:normalizeTrafficPools(state.pools??[])||[],state,showPoolDetails:p.showPoolDetails===true};
+ return {enabled:p.enabled===true,cards:p.cards||[],pools:normalizeTrafficPools(state.pools??[])||[],state,showPoolDetails:p.showPoolDetails===true};
 }
 function redactAmbiguousCorrection(result,correction,month){
  if(!result||correction?.version===2||correction?.monthStart!==month.start||
@@ -309,23 +346,77 @@ async function handle({env,data}){
  }else if(data.action==='refresh_link_traffic_pool'){
   const item=p.pools.find(x=>x.id===data.id);
   if(!item)return fail(404,'流量池不存在');
-  const now=Date.now(),op=crypto.randomUUID();
-  const opPath='$.trafficPools.ops.'+JSON.stringify(item.id);
-  // Supersede only an older refresh of this pool; no time-based cooldown.
-  const hold=await db.prepare(`UPDATE settings SET value=json_set(value,?,?)
-   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=?`)
-   .bind(opPath,op,KEY,p.state.revision).run();
-  if(!hold.meta.changes)return fail(409,'流量池设置已变化，请重新打开后刷新。');
-  const rows=await inventory(db,item.members);
-  let result;
-  try{result=await calculateTrafficPool(db,item,rows,now,p.state.monthlyCorrections?.[item.id])}catch{result=unavailable('history')}
-  const sig=item.members.map(id=>rows.has(id)?signature(rows.get(id)):null),at='$.trafficPools.results.'+JSON.stringify(item.id);
-  await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?)),?)
-   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=? AND json_extract(value,?)=?`)
-   .bind(at,JSON.stringify({result,signature:sig}),opPath,KEY,p.state.revision,opPath,op).run();
+  if(!await refreshPool(db,p,item,Date.now(),false))return fail(409,'流量池设置已变化，请重新打开后刷新。');
  }else return fail(404,'不支持的操作');
  const current=await load(db);
  return current?response(200,adminView(current)):fail(404,'插件已卸载');
+}
+function matchesSignature(stored,sig){
+ return stored&&JSON.stringify(stored.signature)===JSON.stringify(sig);
+}
+function availableWindows(r,now){
+ if(!r||!(r.capturedAt>=now-24*HOUR))return 0;
+ const b=r.available?r.billingResetAt:r.billingWindow?.nextResetAt;
+ const m=r.available?r.monthlyResetAt:r.monthlyWindow?.nextResetAt;
+ return Number(b>now||!!(!r.available&&r.billingWindow&&!b))+Number(m>now);
+}
+async function refreshPool(db,p,item,now,automatic){
+ const op=crypto.randomUUID(),at='$.trafficPools.results.'+JSON.stringify(item.id);
+ const opPath='$.trafficPools.ops.'+JSON.stringify(item.id);
+ const tickPath='$.trafficPools.autoTick';
+ const tick=Math.floor(now/60000);
+ // Automatic jobs share one lease claim per UTC minute globally. Manual refresh
+ // may supersede an older operation for the same pool, just as before.
+ const condition=automatic?` AND json_extract(value,'$.enabled')=1
+   AND COALESCE(json_extract(value,?),-1)<?
+   AND COALESCE(json_extract(value,?||'.until'),0)<=?`:'';
+ const claim=[opPath,JSON.stringify({id:op,until:now+POOL_LEASE_MS}),...(automatic?[tickPath,tick]:[])];
+ const value=automatic?'?,json(?),?,?':'?,json(?)';
+ const hold=await db.prepare(`UPDATE settings SET value=json_set(value,${value})
+   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=?${condition}`)
+  .bind(...claim,KEY,p.state.revision,...(automatic?[tickPath,tick,opPath,now]:[])).run();
+ if(!hold.meta.changes)return false;
+ // A correction may have committed after discovery but before the claim.
+ const claimed=await load(db);
+ if(claimed?.state.revision!==p.state.revision||claimed.state.ops?.[item.id]?.id!==op)return false;
+ const rows=await inventory(db,item.members);
+ const sig=item.members.map(id=>rows.has(id)?signature(rows.get(id)):null);
+ const old=claimed.state.results?.[item.id],compatible=matchesSignature(old,sig);
+ const checkpoints=automatic&&compatible?{...old.checkpoints}:{};
+ let result;
+ try{result=await calculateTrafficPool(db,item,rows,now,claimed.state.monthlyCorrections?.[item.id],checkpoints,checkpoints)}
+ catch{result=unavailable('history')}
+ const preserve=automatic&&compatible&&!result.available&&
+  availableWindows(old.result,now)>availableWindows(result,now);
+ const failures=result.available?0:Math.min((compatible?old.failures??0:0)+1,5);
+ // Missing historical baselines are expensive and often permanent. Retry
+ // separately from cheap freshness failures. Manual refresh ignores cooldown.
+ const historyDelay=Math.min(6,2**failures)*HOUR;
+ const hasMonthly=result.available||!!result.monthlyWindow;
+ const delay=result.available?POOL_REFRESH_MS:['history','schedule'].includes(result.reason)&&!hasMonthly?historyDelay:
+  Math.min(60*60000,60000*2**failures);
+ const snapshot={result:preserve?old.result:result,signature:sig,checkpoints,failures,nextAttemptAt:now+delay,attemptedAt:now,monthStart:calendarMonth(now).start};
+ const stored=await db.prepare(`UPDATE settings SET value=json_remove(json_set(value,?,json(?)),?)
+   WHERE key=? AND json_extract(value,'$.trafficPools.revision')=? AND json_extract(value,?)=?${automatic?" AND json_extract(value,'$.enabled')=1":'' }`)
+  .bind(at,JSON.stringify(snapshot),opPath,KEY,p.state.revision,opPath+'.id',op).run();
+ return !!stored.meta.changes;
+}
+export async function refreshDueTrafficPools(env,now=Date.now()){
+ const db=env.DB.withSession?.('first-primary')||env.DB,p=await load(db);
+ if(!p?.enabled||!p.state.revision)return false;
+ const knownCards=new Set(p.cards.map(c=>c.nodeId));
+ const due=p.pools.filter(item=>{
+  // Unattached pools remain manually refreshable in admin.
+  if(!item.cards.some(id=>knownCards.has(id))||(p.state.ops?.[item.id]?.until??0)>now)return false;
+  const prev=p.state.results?.[item.id];
+  if(!prev)return true;
+  const r=prev.result, resets=[r?.billingResetAt??r?.billingWindow?.nextResetAt,
+   r?.monthlyResetAt??r?.monthlyWindow?.nextResetAt];
+  return prev.monthStart!==calendarMonth(now).start||(prev.nextAttemptAt??0)<=now||
+   resets.some(reset=>reset<=now&&reset>(prev.attemptedAt??0));
+ });
+ due.sort((a,b)=>(p.state.results?.[a.id]?.attemptedAt??0)-(p.state.results?.[b.id]?.attemptedAt??0));
+ return due.length?refreshPool(db,p,due[0],now,true):false;
 }
 export const trafficPoolAdminActions=Object.fromEntries(['list_link_traffic_pools','set_link_traffic_pools','refresh_link_traffic_pool','set_link_traffic_pool_visibility','set_link_traffic_pool_monthly_usage'].map(a=>[a,handle]));
 export async function publicTrafficPools(db,cards,now=Date.now()){
