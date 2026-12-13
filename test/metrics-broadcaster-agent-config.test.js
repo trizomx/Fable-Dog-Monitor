@@ -1659,6 +1659,20 @@ test('the actual Agent WSS handler warms the preview even with no viewers', asyn
   ]}]);
 });
 
+test('an adjusted missing pair blocks an older measured rate in the same bucket', async () => {
+  const {TrafficPreview} = await import('../src/utils/trafficPreview.js');
+  const now = 3_000_001_500;
+  const good = ts => ({ ts, data:{ net_out_speed:1, net_in_speed:2 } });
+  const missing = { ts:now+250, data:{ net_out_speed:3, net_in_speed:0 }, trafficPairValid:false };
+  for (const samples of [[good(now-10),missing], [missing,good(now-10)]]) {
+    const p = new TrafficPreview(2);
+    for (const sample of samples) p.record('a',[sample],now);
+    assert.deepEqual(p.read(['a'],now)[0].points,[[now,null,null]]);
+    p.record('a',[good(now+500)],now+500);
+    assert.deepEqual(p.read(['a'],now+500)[0].points,[[now+500,1,2]]);
+  }
+});
+
 test('an already-forwarded HTTP batch warms the preview when the last viewer has left', async () => {
   const b=makeBroadcaster();
   const ts=Date.now()-100;
@@ -1668,4 +1682,14 @@ test('an already-forwarded HTTP batch warms the preview when the last viewer has
   assert.equal((await result.json()).skipped,true);
   assert.deepEqual(b._getLatestReportUpdates(['idle-http']),[]);
   assert.deepEqual(b.trafficPreview.read(['idle-http'],Date.now()),[{serverId:'idle-http',points:[[ts,1,2]]}]);
+});
+
+test('small clock lead uses receipt time only for the preview without moving the real sample', () => {
+  const b=makeBroadcaster(), now=Date.now(), id='slightly-fast-clock';
+  b._cacheLatestReportUpdates([{serverId:id,samples:[
+    {ts:now+250,payload:{net_in_speed:5,net_out_speed:7}},
+    {ts:now+1200,payload:{net_in_speed:90,net_out_speed:99}}
+  ]}],now);
+  assert.deepEqual(b.trafficPreview.read([id],now),[{serverId:id,points:[[now,7,5]]}]);
+  assert.equal(b._getLatestReportUpdates([id])[0].samples[0].ts,now+250);
 });
