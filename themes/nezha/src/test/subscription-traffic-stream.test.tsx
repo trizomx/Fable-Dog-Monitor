@@ -8,7 +8,8 @@ import { WebSocketContext } from "@/context/websocket-context";
 import { WebSocketProvider } from "@/context/websocket-provider";
 import { CaliLinkTrafficChart } from "@/features/servers/cali-link-traffic-chart";
 import type { NezhaServer } from "@/types/nezha-api";
-import { HomeDashCollapse } from "@/features/servers/cali-homedash-collapse";
+import type { LivelineProps } from "liveline";
+import type { TrafficSample } from "@/lib/link-traffic-feed";
 import ServiceLinkCards from "@/features/servers/service-link-cards";
 import { useServiceLinks } from "@/features/servers/use-service-links";
 import type { MonitorSample, MonitorUpdate } from "@/lib/monitor-api";
@@ -17,6 +18,12 @@ vi.mock("@/context/site-config", () => ({
 	useSiteConfig: () => ({ authorization: false, historySession: 1, frontend_ws_timeout_minutes: 0 }),
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+const plot = vi.hoisted(() => vi.fn());
+vi.mock("liveline", () => ({
+	Liveline: (props: LivelineProps) => { plot(props); return <canvas />; },
+}));
+const lastPlot = (): LivelineProps => plot.mock.lastCall?.[0];
 
 const a = "10000000-0000-4000-8000-000000000001";
 const b = "10000000-0000-4000-8000-000000000002";
@@ -50,15 +57,6 @@ async function open(
 	}
 	vi.stubGlobal("WebSocket", Socket);
 	vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-	const ctx = new Proxy({
-		createLinearGradient: () => ({ addColorStop() {} }),
-		measureText: () => ({ width: 12 }),
-	}, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) });
-	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
-	vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(65);
-	vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(180);
-	const paint = vi.spyOn(HomeDashCollapse.prototype, "setData");
-	const restore = vi.spyOn(HomeDashCollapse.prototype, "switchData");
 	const ids = updates.map(update => update.serverId);
 	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
 		const url = new URL(input);
@@ -87,13 +85,12 @@ async function open(
 	await tick(90);
 	const chart = container.querySelector("canvas")!;
 	expect(chart).toBeTruthy();
-	const engine = paint.mock.contexts[0] as unknown as {
-		reveal: number; loading: boolean; displayWindowSecs: number; displayRows: { value: number; time: number }[]; drawnPoints: number[][] | null; data: { value: number; time: number }[];
-	};
 	return {
-		chart, engine, restore,
+		chart,
+		get engine() { return lastPlot(); },
 		connect: () => act(() => socket.onopen?.()),
-		speeds: () => engine.data.map(row => row.value),
+		speeds: () => client.getQueriesData<TrafficSample[]>({ queryKey: ["subscription-traffic"] })
+			.flatMap(([, samples]) => samples?.map(row => row.speed * 8 / 1_000_000) ?? []),
 		metrics: () => [...container.querySelectorAll(".link-metric strong")].map(item => item.textContent),
 		batch: async (serverId: string, ...samples: MonitorSample[]) => {
 			const data = JSON.stringify({ type: "batchUpdate", updates: [{ serverId, samples }] });
@@ -114,6 +111,7 @@ async function open(
 
 afterEach(() => {
 	cleanup();
+	plot.mockClear();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -123,7 +121,8 @@ const boot = [{ serverId: a, samples: [sample(t - 2_000, 2), sample(t, 4)] }];
 
 test("history-only denial does not drop an authorized live batch", async () => {
 	const page = await open(boot, false, 403);
-	expect(page.speeds()).toEqual([2, 4]);
+	await tick(600);
+	expect(page.engine.data.map(point => point.value)).toEqual([2, 4]);
 	expect(page.metrics()).toEqual(["0.00", "4.00"]);
 });
 
@@ -134,7 +133,7 @@ test("real socket preserves intermediate peaks and does not reuse a half-report 
 	expect(page.metrics()).toEqual(["0.00", "6.00"]);
 	await page.batch(a, { ts: Date.now(), data: { net_in_speed: 9 } });
 	expect(page.speeds()).toEqual([2, 4, 12, 999, 6]);
-	expect(page.metrics()).toEqual(["—", "—"]);
+	expect(page.metrics()).toEqual(["0.00", "6.00"]);
 	await page.batch(a, sample(Date.now(), 0));
 	expect(page.speeds()).toEqual([2, 4, 12, 999, 6, 0]);
 	expect(page.metrics()).toEqual(["0.00", "0.00"]);
@@ -147,12 +146,14 @@ test.each([true, false])("asynchronous reports expire individually without rewri
 	], partial);
 	expect(page.speeds()).toEqual(partial ? [1, 11, 12, 22, 23, 33] : [11, 12, 22, 23, 33]);
 	await tick(7_000);
-	expect(page.metrics()).toEqual(partial ? ["0.00", "30.00"] : ["—", "—"]);
+	expect(page.metrics()).toEqual(["0.00", "33.00"]);
 	expect(page.speeds().slice(-1)).toEqual([33]);
 	await page.batch(a, sample(Date.now(), 50));
 	expect(page.speeds().slice(-1)).toEqual([partial ? 50 : 33]);
+	expect(page.metrics()).toEqual(["0.00", "33.00"]);
 	await page.batch(b, sample(Date.now(), 2));
 	expect(page.speeds().slice(-1)).toEqual([52]);
+	expect(page.metrics()).toEqual(["0.00", "52.00"]);
 });
 
 test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
@@ -164,26 +165,26 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 		await tick(100);
 		expect(page.engine.loading).toBe(false);
 		await tick(1_200);
-		expect(page.engine.reveal).toBe(1);
-		expect(page.restore).not.toHaveBeenCalled();
+		expect(page.engine.loading).toBe(false);
+		expect(page.engine.instantReveal).toBe(false);
 		await page.suspend(delay);
-		if (delay > 600_000) expect(page.engine.drawnPoints).toBeNull();
+		if (delay > 600_000) expect(page.engine.data).toHaveLength(0);
 		else expect(page.chart.closest("[hidden]")).toBeNull();
 		await page.batch(a, sample(Date.now(), 6));
 		if (delay > 600_000) {
 			expect(page.speeds()).toEqual([6]);
-			expect(page.engine.drawnPoints).toBeNull();
+			expect(page.engine.data).toHaveLength(0);
 			await page.batch(a, sample(Date.now(), 7));
 			expect(page.speeds()).toEqual([6, 7]);
 			await tick(3_100);
-			expect(page.engine.drawnPoints).not.toBeNull();
-			expect(page.restore).toHaveBeenCalledTimes(1);
+			expect(page.engine.data.length).toBeGreaterThanOrEqual(2);
+			expect(page.engine.instantReveal).toBe(true);
 		} else {
-			expect(page.restore).not.toHaveBeenCalled();
+			expect(page.engine.instantReveal).toBe(false);
 		}
 		expect(document.querySelector("canvas")).toBe(page.chart);
 		expect(page.chart.closest("[hidden]")).toBeNull();
-		expect(page.engine.reveal).toBe(1);
+		expect(page.engine.loading).toBe(false);
 	},
 );
 
@@ -198,14 +199,14 @@ test("a 5 s reporting cadence plus browser batching never flashes an empty speed
 	expect(page.metrics()).toEqual(["0.00", "6.00"]);
 	for (const speed of [8, 10]) {
 		await tick(5_000 - (Date.now() - at));
-		expect(page.metrics()[1]).not.toBe("—");
+		expect(page.metrics()[1]).toBe(speed === 8 ? "6.00" : "8.00");
 		at = Date.now();
 		await page.batch(a, sample(at, speed));
 		expect(page.metrics()[1]).toBe(speed.toFixed(2));
 	}
 	await tick(8_001);
-	expect(page.metrics()).toEqual(["—", "—"]);
-	expect(page.engine.drawnPoints).not.toBeNull();
+	expect(page.metrics()).toEqual(["0.00", "10.00"]);
+	expect(page.engine.data.length).toBeGreaterThanOrEqual(2);
 	expect(page.speeds()).toEqual([2, 4, 6, 8, 10]);
 });
 
@@ -217,7 +218,7 @@ test("cold start reveals one seeded curve when a late history response follows l
 	await page.batch(a, sample(Date.now(), 6));
 	expect(page.metrics()).toEqual(["0.00", "6.00"]);
 	expect(page.engine.loading).toBe(true);
-	expect(page.speeds()).toEqual([]);
+	expect(page.engine.data).toHaveLength(0);
 
 	await act(async () => finishHistory(Response.json([
 		{ timestamp: t - 6_000, net_in_speed: 125_000_000, net_out_speed: 0 },
@@ -225,9 +226,9 @@ test("cold start reveals one seeded curve when a late history response follows l
 	])));
 	await tick(100);
 	expect(page.metrics()).toEqual(["0.00", "6.00"]);
-	expect(page.speeds()).toEqual([1000, 1, 2, 4, 6]);
+	expect(page.engine.data.map(point => point.value)).toEqual([1000, 1, 2, 4, 6]);
 	expect(page.engine.loading).toBe(false);
-	expect(page.restore).not.toHaveBeenCalled();
+	expect(page.engine.instantReveal).toBe(false);
 	expect(document.querySelector("canvas")).toBe(page.chart);
 });
 
@@ -236,11 +237,11 @@ test("a cold subscription with old live readings waits for the first fresh batch
 	page.connect();
 	expect(page.metrics()).toEqual(["0.00", "4.00"]);
 	expect(page.engine.loading).toBe(true);
-	expect(page.speeds()).toEqual([]);
+	expect(page.engine.data).toHaveLength(0);
 	await page.batch(a, sample(Date.now(), 6));
 	expect(page.speeds()).toEqual([2, 4, 6]);
 	expect(page.engine.loading).toBe(false);
-	expect(page.restore).not.toHaveBeenCalled();
+	expect(page.engine.instantReveal).toBe(false);
 	expect(document.querySelector("canvas")).toBe(page.chart);
 });
 
@@ -248,7 +249,7 @@ test("cold-start waiting falls back to real points when no fresh batch arrives",
 	const page = await open([{ serverId: a, samples: [sample(t - 7_000, 2), sample(t - 4_000, 4)] }]);
 	await tick(500);
 	expect(page.engine.loading).toBe(true);
-	expect(page.speeds()).toEqual([]);
+	expect(page.engine.data).toHaveLength(0);
 	await tick(800);
 	expect(page.speeds()).toEqual([2, 4]);
 	expect(page.engine.loading).toBe(false);
@@ -260,12 +261,12 @@ test("history and the fresh report grace run together instead of waiting twice",
 	const page = await open([{ serverId: a, samples: [sample(t - 7_000, 2), sample(t - 4_000, 4)] }], false, 200, () => pending);
 	await tick(1_350);
 	expect(page.engine.loading).toBe(true);
-	expect(page.speeds()).toEqual([]);
+	expect(page.engine.data).toHaveLength(0);
 	await act(async () => finishHistory(Response.json([
 		{ timestamp: t - 8_000, net_in_speed: 125_000, net_out_speed: 0 },
 	])));
 	await tick(100);
-	expect(page.speeds()).toEqual([1, 2, 4]);
+	expect(page.engine.data.map(point => point.value)).toEqual([1, 2, 4, 4]);
 	expect(page.engine.loading).toBe(false);
 });
 
@@ -275,7 +276,7 @@ test("a fresh sample from one node cannot release a strict subscription early", 
 		{ serverId: b, samples: [sample(t - 6_000, 1), sample(t - 3_000, 3)] },
 	]);
 	expect(page.metrics()).toEqual(["0.00", "7.00"]);
-	expect(page.speeds()).toEqual([]);
+	expect(page.engine.data).toHaveLength(0);
 	await page.batch(b, sample(Date.now(), 5));
 	expect(page.speeds().slice(-1)[0]).toBe(9);
 	expect(page.engine.loading).toBe(false);
@@ -291,7 +292,7 @@ test("a stalled startup history request times out and falls back to live reports
 	}));
 	page.connect();
 	await tick(4_700);
-	expect(page.speeds()).toEqual([]);
+	expect(page.engine.data).toHaveLength(0);
 	expect(aborted).toBe(false);
 	await tick(850);
 	expect(aborted).toBe(true);
@@ -302,138 +303,7 @@ test("a stalled startup history request times out and falls back to live reports
 
 test("subscription integration uses the original fixed 30-second display window", async () => {
 	const page = await open(boot);
-	expect(page.engine.displayWindowSecs).toBe(30);
-});
-
-async function fixedProjectionFixture() {
-	await open(boot);
-	let wall = t / 1_000;
-	const canvas = document.createElement("canvas");
-	const chart = new HomeDashCollapse(canvas, {
-		autoStart: false, nowSeconds: () => wall, displayWindowSecs: 180,
-	}) as HomeDashCollapse & {
-		drawnPoints: [number, number][];
-		data: { time: number; value: number }[];
-		rangeMin: number;
-		rangeMax: number;
-		reveal: number;
-		displayWindowSecs: number;
-	};
-	const initial = [
-		{ time: wall - 205, download: 1 },
-		{ time: wall - 143, download: 2 },
-		{ time: wall - 81, download: 1.5 },
-	];
-	// The last old real sample is retained among the two left neighbours.
-	const oldX = () => chart.drawnPoints[2][0];
-	const checkOrder = () => expect(chart.drawnPoints.every((point, i, all) =>
-		i === 0 || point[0] >= all[i - 1][0])).toBe(true);
-	const receive = () => {
-		const rows = [...initial, { time: wall, download: 5 }];
-		chart.setData(rows);
-		// The logical Y window can still follow the reported cadence.
-		chart.setOptions({ windowSecs: 205 });
-		expect(chart.data.map(row => row.time)).toEqual(rows.map(row => row.time));
-		expect(chart.data.map(row => row.value)).toEqual(rows.map(row => row.download));
-	};
-	chart.setData(initial);
-	chart.setOptions({ loading: false, windowSecs: 155 });
-	return { chart, oldX, receive, checkOrder, advance: (s: number) => { wall += s; } };
-}
-
-test("a live point during first collapse does not reproject the existing line", async () => {
-	const { chart, oldX, receive, checkOrder, advance } = await fixedProjectionFixture();
-	chart.render(500);
-	const x = oldX();
-	advance(.15);
-	receive();
-	chart.render(650);
-	expect(oldX()).toBe(x);
-	expect(chart.reveal).toBeLessThan(1);
-	checkOrder();
-
-	let frame = 650;
-	while (chart.reveal < 1 && frame < 2000) {
-		frame += 16.67;
-		advance(.01667);
-		chart.render(frame);
-	}
-	expect(chart.reveal).toBe(1);
-	expect(oldX()).toBe(x);
-	advance(.01667);
-	chart.render(frame + 16.67);
-	expect(oldX()).toBeLessThan(x);
-	expect(oldX()).toBeGreaterThan(x - .05);
-	checkOrder();
-});
-
-test("after collapse, a jittery 60 second feed appends without an arrival or catch-up jump", async () => {
-	const { chart, oldX, receive, checkOrder, advance } = await fixedProjectionFixture();
-	for (let i = 0; i < 70; i++) {
-		chart.render(i * 16.67);
-		advance(.01667);
-	}
-	expect(chart.reveal).toBe(1);
-	const before = oldX();
-	receive();
-	chart.render(70 * 16.67);
-	const delta = oldX() - before;
-	expect(delta).toBeLessThan(0);
-	expect(delta).toBeGreaterThan(-.05);
-	expect(chart.displayWindowSecs).toBe(180);
-	const after = oldX();
-	advance(.420);
-	chart.render(70 * 16.67 + 420);
-	// Only ordinary wall-clock scrolling during the old 420 ms catch-up window.
-	expect(Math.abs(oldX() - after)).toBeLessThan(.5);
-	checkOrder();
-});
-
-test("a 30-second display keeps the previous real point as spline context without changing scale", async () => {
-	await open(boot);
-	const wall = t / 1000;
-	const canvas = document.createElement("canvas");
-	const chart = new HomeDashCollapse(canvas, {
-		autoStart: false, nowSeconds: () => wall,
-	}) as HomeDashCollapse & { drawnPoints: [number, number][]; displayWindowSecs: number };
-	const initial = [
-		{ time: wall - 95, download: 1 },
-		{ time: wall - 34, download: 2 },
-	];
-	chart.switchData(initial);
-	chart.setOptions({ windowSecs: 155 });
-	chart.render(0);
-	const olderX = chart.drawnPoints[1][0];
-	chart.setData([...initial, { time: wall, download: 8 }]);
-	chart.render(16);
-	expect(chart.displayWindowSecs).toBe(30);
-	expect(chart.drawnPoints[1][0]).toBe(olderX);
-	expect(chart.drawnPoints[2][0]).toBeGreaterThan(olderX);
-	expect(chart.drawnPoints[2][0]).toBeLessThan(canvas.clientWidth);
-});
-
-test("a settled Halo curve eases its visible tip independently of the raw peak", async () => {
-	await open(boot);
-	const wall = t / 1_000;
-	const canvas = document.createElement("canvas");
-	const chart = new HomeDashCollapse(canvas, {
-		autoStart: false, nowSeconds: () => wall,
-	}) as HomeDashCollapse & { displayValue: number; rangeMin: number; rangeMax: number; reveal: number };
-	const old = [{ time: wall - 6, download: 20 }, { time: wall - 3, download: 20 }];
-	const recent = [...old, { time: wall, download: 189 }];
-	const display = (rows: typeof old) => rows.map(row => ({ ...row, time: row.time * 1000 }));
-	chart.setOptions({ displayRows: display(old) });
-	chart.switchData(old);
-	chart.render(0);
-	expect(chart.reveal).toBe(1);
-	expect(chart.displayValue).toBe(20);
-	chart.setData(recent);
-	chart.setOptions({ displayRows: display(recent) });
-	chart.render(16.67, 16.67);
-	const visibleRange = chart.rangeMax - chart.rangeMin || 1;
-	const gap = Math.min(169 / visibleRange, 1);
-	const expected = 20 + 169 * (.08 + (1 - gap) * .2);
-	expect(chart.displayValue).toBeCloseTo(expected, 8);
+	expect(page.engine.window).toBe(30);
 });
 
 test("the Halo display holds fresh speeds every three seconds without adding real reports", async () => {
@@ -442,16 +312,16 @@ test("the Halo display holds fresh speeds every three seconds without adding rea
 	await tick(3_001);
 	await tick(3_001);
 	await tick(3_001);
-	expect(page.metrics()).toEqual(["—", "—"]);
-	expect(page.engine.displayRows.length).toBeGreaterThanOrEqual(5);
-	expect(page.engine.displayRows.slice(2).every(row => row.value === 4)).toBe(true);
+	expect(page.metrics()).toEqual(["0.00", "4.00"]);
+	expect(page.engine.data.length).toBeGreaterThanOrEqual(5);
+	expect(page.engine.data.slice(2).every(row => row.value === 4)).toBe(true);
 	expect(page.speeds()).toEqual([2, 4]);
-	const times = page.engine.displayRows.slice(2).map(row => row.time);
+	const times = page.engine.data.slice(2).map(row => row.time);
 	expect(times[1] - times[0]).toBeCloseTo(3, 2);
 	expect(times[2] - times[1]).toBeCloseTo(3, 2);
 	await tick(74_000);
-	expect(page.engine.displayRows.every(row => row.time <= (t + 45_000) / 1000)).toBe(true);
-	expect(page.engine.drawnPoints).toBeNull();
+	expect(page.engine.data.every(row => row.time <= (t + 45_000) / 1000)).toBe(true);
+	expect(page.engine.data).toHaveLength(0);
 	expect(page.speeds()).toEqual([2, 4]);
 });
 
@@ -467,18 +337,15 @@ test("a refreshed shared preview restores a sleeping canvas without replaying fi
 		}) as unknown as NezhaServer;
 	const chart = (node: NezhaServer, when: number, speed: number) =>
 		<QueryClientProvider client={client}><CaliLinkTrafficChart
-			label="resume-fixture" haloMembers={[node]} resumeAfterGap displayScope="resume-test"
+			label="resume-fixture" haloMembers={[node]} displayScope="resume-test"
 			points={[{ at: new Date(when).toISOString(), speed:speed * 125_000 }]}
 		/></QueryClientProvider>;
 	const hidden = vi.spyOn(document,"hidden","get");
 	const ui = render(chart(state(t,1,true), t, 1));
 	await tick(1_900);
 	const canvas = ui.container.querySelector("canvas")!;
-	const calls = vi.mocked(HomeDashCollapse.prototype.setData).mock.contexts;
-	const e=calls[calls.length-1] as unknown as {
-		reveal:number; displayRows:{time:number;value:number}[]; drawnPoints:unknown[]|null;
-	};
-	expect(e.reveal).toBe(1);
+	expect(lastPlot().loading).toBe(false);
+	expect(lastPlot().instantReveal).toBe(false);
 	hidden.mockReturnValue(true);
 	act(()=>document.dispatchEvent(new Event("visibilitychange")));
 	await tick(120_000);
@@ -487,10 +354,11 @@ test("a refreshed shared preview restores a sleeping canvas without replaying fi
 	hidden.mockReturnValue(false);
 	act(()=>document.dispatchEvent(new Event("visibilitychange")));
 	await tick(150);
-	expect(e.displayRows.length).toBeLessThan(4);
+	expect(lastPlot().data.length).toBeLessThan(4);
 	ui.rerender(chart(state(now,22,true),now,22));
 	await tick(150);
-	expect(e.displayRows.filter(p=>p.time >= (Date.now()-32_000)/1000).length).toBeGreaterThanOrEqual(9);
-	expect(e.reveal).toBe(1);
+	expect(lastPlot().data.filter(p=>p.time >= (Date.now()-32_000)/1000).length).toBeGreaterThanOrEqual(9);
+	expect(lastPlot().instantReveal).toBe(true);
+	expect(lastPlot().loading).toBe(false);
 	expect(ui.container.querySelector("canvas")).toBe(canvas);
 });

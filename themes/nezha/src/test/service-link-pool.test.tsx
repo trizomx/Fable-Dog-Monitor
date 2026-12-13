@@ -26,7 +26,7 @@ test("decodes real public-link response and ignores a bad secondary window", () 
 
 test("draws the confirmed billing window and not an empty or synthetic month ring", () => {
 	const {container}=render(<ServiceLinkPoolQuota pool={{available:false,reason:"history",billingWindow}} />);
-	expect(container.querySelector("[data-window=billing]")?.textContent).toContain("100.0");
+	expect(container.querySelector("[data-window=billing]")?.textContent).toBe("100.0GiB");
 	expect(container.querySelector("[data-window=billing]")?.getAttribute("title")).toContain("100.0 GiB / 250.0 GiB");
 	expect(container.querySelector("[data-window=monthly]")).toBeNull();
 	expect(container.querySelectorAll(".link-ring-cycle-fill")).toHaveLength(1);
@@ -35,11 +35,27 @@ test("draws the confirmed billing window and not an empty or synthetic month rin
 	expect(container.querySelector("details")).toBeNull();
 });
 
+test("single-ring details open only with sharing enabled and show only the confirmed window", async () => {
+	const pool=readServiceLinkPool({available:false,billingWindow,showDetails:true});
+	const {container}=render(<><button>Elsewhere</button><ServiceLinkPoolQuota pool={pool!} /></>);
+	const details=container.querySelector("details")!;
+	expect(details.open).toBe(false);
+	fireEvent.click(details.querySelector("summary")!);
+	expect(details.open).toBe(true);
+	expect(details.querySelector("[data-detail-window=billing]")?.textContent).toContain("100.0 GiB / 250.0 GiB");
+	expect(details.querySelector("[data-detail-window=monthly]")).toBeNull();
+	await waitFor(() => {
+		fireEvent.click(container.querySelector("button")!);
+		expect(details.open).toBe(false);
+	});
+	expect(readServiceLinkPool({available:false,showDetails:true})).toEqual({available:false});
+});
+
 test("shows independently available monthly reading and preserves a true zero billing sample", () => {
 	const verified=readServiceLinkPool({available:false,billingWindow:{...billingWindow,used:0,remaining:250*GiB},monthlyWindow});
 	const {container,rerender}=render(<ServiceLinkPoolQuota pool={verified!} />);
 	expect(container.querySelector("[data-window=billing]")?.getAttribute("title")).toContain("0.0 GiB / 250.0 GiB");
-	expect(container.querySelector("[data-window=monthly]")?.textContent).toContain("50.0");
+	expect(container.querySelector("[data-window=monthly]")?.textContent).toBe("50.0GiB");
 	expect(container.textContent).not.toContain("≈");
 	expect(container.querySelectorAll("[data-window]")).toHaveLength(2);
 	expect(container.querySelector(".link-pool-segments")).toBeNull();

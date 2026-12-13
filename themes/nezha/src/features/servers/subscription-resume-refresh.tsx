@@ -16,10 +16,12 @@ function reloadDashboard() {
 export function SubscriptionResumeRefresh({
 	links,
 	nodes,
+	hasHeldReadout,
 	reload = reloadDashboard,
 }: {
 	links: readonly (ServiceLink | StandaloneSubscriptionLink)[];
 	nodes: ReadonlyMap<string, NezhaServer>;
+	hasHeldReadout?: (link: StandaloneSubscriptionLink) => boolean;
 	reload?: () => void;
 }) {
 	const { t } = useTranslation();
@@ -34,7 +36,8 @@ export function SubscriptionResumeRefresh({
 	});
 
 	const getMissingRates = () => eligibleSubscriptions().filter(({ link, members }) =>
-		!subscriptionTraffic(members.map(() => undefined), link.allowPartialOnline, members, Date.now()).rates,
+		!hasHeldReadout?.(link) &&
+		!subscriptionTraffic(members.map(() => undefined), link.allowPartialOnline, members, Date.now()).readoutRates,
 	).map(({ link }) => link.id);
 	const missingRates = useEffectEvent(getMissingRates);
 	const reloadIfStillEligible = useEffectEvent((ids: string[]) => {

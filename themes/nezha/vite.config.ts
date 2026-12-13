@@ -13,7 +13,7 @@ const buildNumber = process.env.GITHUB_WORKFLOW === "Build Nezha theme"
 	: "";
 export default defineConfig({
 	base: "./",
-	publicDir: false,
+	publicDir: fileURLToPath(new URL("./public", import.meta.url)),
 	plugins: [react()],
 	define: {
 		"import.meta.env.VITE_GIT_HASH": JSON.stringify(revision.slice(0, 7)),

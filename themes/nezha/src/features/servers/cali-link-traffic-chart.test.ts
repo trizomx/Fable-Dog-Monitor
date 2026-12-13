@@ -1,8 +1,8 @@
-import { heldTrafficTime } from "./cali-homedash-collapse.js";
 import { describe, expect, it } from "vitest";
 import {
 	mergeTrafficSamples,
 	trafficWindowSecs,
+	trafficPlotRange,
 } from "./cali-link-traffic-chart";
 
 const now = 1_800_000_000_000;
@@ -40,16 +40,16 @@ describe("Cali traffic sample continuity", () => {
 	});
 });
 
-describe("Fable suspension and resume", () => {
-	it("keeps the chart clock live while fresh", () => {
-		expect(heldTrafficTime(201, 30, 194, 200)).toBe(201);
+describe("Liveline raw peak isolation", () => {
+	it("keeps the existing 3 Mbps reference for a low range", () => {
+		expect(trafficPlotRange(rows(12, 3), 1, now)).toEqual({ min: 0.76, max: 3.24 });
 	});
-	it("retains the old plot when a tab is backgrounded", () => {
-		expect(heldTrafficTime(400, 30, 194, 200)).toBeCloseTo(206.6);
+	it("keeps a peak from an intermediate real report even if the tip is now low", () => {
+		const raw = [...rows(12), { time: now - 8_000, download: 189 }, ...rows(3)];
+		expect(trafficPlotRange(raw, 3, now)).toEqual({ min: -22.68, max: 211.68 });
 	});
-	it("retains at least two samples at a 60-second cadence", () => {
-		const clock = heldTrafficTime(400, 150, 140, 200);
-		expect(clock - 150 * 0.985).toBeLessThan(140);
-		expect(clock).toBeGreaterThanOrEqual(200);
+	it("does not use old points outside the logical peak window", () => {
+		const raw = [{ time: now - 300_000, download: 189 }, ...rows(45, 15, 9, 3)];
+		expect(trafficPlotRange(raw, 1, now)).toEqual({ min: 0.76, max: 3.24 });
 	});
 });

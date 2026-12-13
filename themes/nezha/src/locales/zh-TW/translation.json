@@ -176,6 +176,7 @@
 		"down": "下載",
 		"trend": "即時流量趨勢",
 		"loading": "正在載入服務",
+		"awaitingRate": "等待資料",
 		"unavailable": "暫時無法讀取鏈路資料",
 		"empty": "沒有可顯示的公開鏈路"
 	},

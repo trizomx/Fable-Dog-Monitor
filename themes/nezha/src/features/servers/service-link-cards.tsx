@@ -5,6 +5,7 @@ import {
 	useContext,
 	useEffect,
 	useMemo,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -19,7 +20,7 @@ import {
 	type ServiceLink,
 	type StandaloneSubscriptionLink,
 } from "@/lib/monitor-api";
-import { subscriptionTraffic, subscriptionTrafficHistory } from "@/lib/subscription-traffic-history";
+import { confirmedTrafficOffline, subscriptionTraffic, subscriptionTrafficHistory } from "@/lib/subscription-traffic-history";
 import type { NezhaServer } from "@/types/nezha-api";
 
 import "./cali-link-cards.css";
@@ -27,6 +28,7 @@ import { ServiceLinkPoolQuota } from "./service-link-pool";
 import { ServiceLinkSubscriptionQuota } from "./service-link-subscription-quota";
 import { SubscriptionResumeRefresh } from "./subscription-resume-refresh";
 import type { ServiceLinksQuery } from "./use-service-links";
+import { useHeldLinkReadout } from "./use-held-link-readout";
 import { ServiceLinksLoading } from "./service-links-loading";
 import { createLinkCollapseGroup, LinkCollapseGroup } from "./link-collapse-group";
 
@@ -50,14 +52,19 @@ function resetInDays(day: number | undefined, now: Date) {
 }
 
 function Metric({ label, value }: { label: string; value: number | null }) {
+	const { t } = useTranslation();
 	return (
 		<div className="link-metric">
 			<span className="link-metric-label">{label}</span>
 			<span className="link-metric-value">
-				<strong>
-					{value === null ? "—" : ((value * 8) / 1_000_000).toFixed(2)}
-				</strong>
-				<small>Mbps</small>
+				{value === null ? (
+					<span className="link-metric-pending">{t("serviceLinks.awaitingRate")}</span>
+				) : (
+					<>
+						<strong>{((value * 8) / 1_000_000).toFixed(2)}</strong>
+						<small>Mbps</small>
+					</>
+				)}
 			</span>
 		</div>
 	);
@@ -207,7 +214,9 @@ function LinkCard({
 				? resetInDays(quota?.resetDay, now)
 				: null;
 	const presentation = link.presentation;
-	const offline = presentation?.sourceOffline === true || (server.online === false && Date.parse(last_active) > 0);
+	const offline = presentation?.sourceOffline === true || confirmedTrafficOffline(server);
+	const currentReadout = subscriptionTraffic([undefined], false, [server], Date.now()).readoutRates;
+	const displayRates = useHeldLinkReadout(currentReadout, !offline, server.id);
 	const warning = presentation?.warning;
 	const badge = offline ? "offline" : warning;
 	const name = link.name ?? server.name;
@@ -289,11 +298,11 @@ function LinkCard({
 				<div className="link-metrics">
 					<Metric
 						label={t("serviceLinks.up")}
-						value={online && Number.isFinite(up) ? up : null}
+						value={displayRates?.up ?? null}
 					/>
 					<Metric
 						label={t("serviceLinks.down")}
-						value={online && Number.isFinite(down) ? down : null}
+						value={displayRates?.down ?? null}
 					/>
 				</div>
 				<div className={warning ? `link-chart is-loss-${warning}` : "link-chart"}>
@@ -356,7 +365,11 @@ async function fetchSubscriptionHistory(id: string, signal: AbortSignal) {
 	}
 }
 
-function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; nodes: ReadonlyMap<string, NezhaServer> }) {
+function SubscriptionCard({ link, nodes, noteReadout }: {
+	link: StandaloneSubscriptionLink;
+	nodes: ReadonlyMap<string, NezhaServer>;
+	noteReadout: (link: StandaloneSubscriptionLink, held: boolean) => void;
+}) {
 	const {t} = useTranslation();
 	const {authorization, historySession} = useSiteConfig();
 	const queryClient = useQueryClient();
@@ -380,7 +393,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		error instanceof ApiError && [401, 403, 404].includes(error.status));
 	const historyRows = histories.map((query, i) => members[i] && !denied[i] ? query.data : undefined);
 	const now = Date.now();
-	const { samples, live, rates, expiresAt } = subscriptionTraffic(
+	const { samples, live, rates, expiresAt, readoutRates } = subscriptionTraffic(
 		historyRows, link.allowPartialOnline, members, now,
 	);
 	// An aggregate cache cannot be decomposed if one member loses access.
@@ -449,10 +462,16 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	}, [canAwaitLive, rates, ready, seedFromHistory, showTrend]);
 	const expiry = link.subscription.available ? link.subscription.expiresAt : undefined;
 	const days = expiry === undefined ? null : Math.max(0, Math.ceil((expiry - Date.now()) / 86_400_000));
-	const offline = !rates && link.serviceNodeIds.some(id => {
-		const node = nodes.get(id);
-		return node?.online === false && Date.parse(node.last_active) > 0;
-	});
+	const offline = !rates && members.some(confirmedTrafficOffline);
+	const contributors = JSON.stringify(link.allowPartialOnline ?
+		members.flatMap(node => node && !confirmedTrafficOffline(node) ? [node.id] : []) :
+		link.serviceNodeIds);
+	const displayRates = useHeldLinkReadout(readoutRates, !offline && members.every(Boolean), contributors);
+	const hasDisplayRates = displayRates !== null;
+	useLayoutEffect(() => {
+		noteReadout(link, hasDisplayRates);
+		return () => noteReadout(link, false);
+	}, [hasDisplayRates, link, noteReadout]);
 	const plotScope = JSON.stringify([...key, members.map(member => member?.id ?? null)]);
 	return <article className={offline ? "link-card is-offline" : "link-card"} data-subscription-card="">
 		<header>
@@ -470,8 +489,8 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		</header>
 		{link.serviceNodeIds.length > 0 && <div className="link-body">
 			<div className="link-metrics">
-				<Metric label={t("serviceLinks.up")} value={rates?.up ?? null} />
-				<Metric label={t("serviceLinks.down")} value={rates?.down ?? null} />
+				<Metric label={t("serviceLinks.up")} value={displayRates?.up ?? null} />
+				<Metric label={t("serviceLinks.down")} value={displayRates?.down ?? null} />
 			</div>
 			<div className="link-chart">
 				{/* Keep the canvas mounted across readout timeouts. The display
@@ -479,7 +498,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
 					<CaliLinkTrafficChart key={plotScope} displayScope={plotScope}
 						points={curvePoints} haloMembers={members} haloPartial={link.allowPartialOnline} awaitingSeed={awaitingSeed}
-						resumeAfterGap countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
+						countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>
 			{offline && <span className="link-offline-empty">—</span>}
@@ -497,10 +516,19 @@ export default function ServiceLinkCards({
 	const { t } = useTranslation();
 	const { authorization, historySession } = useSiteConfig();
 	const [collapseGroup] = useState(createLinkCollapseGroup);
+	const heldReadouts = useRef(new Set<string>());
+	const subscriptionScope = useCallback((link: StandaloneSubscriptionLink) =>
+		JSON.stringify([historySession ?? 0, authorization, link.id, link.allowPartialOnline, link.serviceNodeIds]),
+	[authorization, historySession]);
+	const noteReadout = useCallback((link: StandaloneSubscriptionLink, held: boolean) => {
+		const scope = subscriptionScope(link);
+		if (held) heldReadouts.current.add(scope); else heldReadouts.current.delete(scope);
+	}, [subscriptionScope]);
+	const hasHeldReadout = (link: StandaloneSubscriptionLink) => heldReadouts.current.has(subscriptionScope(link));
 	const nodes = new Map(servers.map((server) => [server.id, server]));
 	const cards = (query.data ?? []).flatMap((link) => {
 		if (link.kind === "subscription") {
-			return [<SubscriptionCard key={JSON.stringify([historySession ?? 0, authorization, link.id, link.allowPartialOnline, link.serviceNodeIds])} link={link} nodes={nodes} />];
+			return [<SubscriptionCard key={subscriptionScope(link)} link={link} nodes={nodes} noteReadout={noteReadout} />];
 		}
 		const server = nodes.get(link.node.uuid);
 		return server
@@ -526,7 +554,7 @@ export default function ServiceLinkCards({
 				</p>
 			) : (
 				<>
-					<SubscriptionResumeRefresh links={query.data ?? []} nodes={nodes} />
+					<SubscriptionResumeRefresh links={query.data ?? []} nodes={nodes} hasHeldReadout={hasHeldReadout} />
 					<LinkCollapseGroup.Provider value={collapseGroup}>
 						<div className="link-cards">{cards}</div>
 					</LinkCollapseGroup.Provider>

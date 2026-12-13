@@ -159,6 +159,15 @@ function mount(children: React.ReactNode, entry = "/", client = new QueryClient(
 beforeEach(() => {
 	TestSocket.connections = [];
 	vi.stubGlobal("WebSocket", TestSocket);
+	vi.stubGlobal("ResizeObserver", class {
+		observe() {}
+		disconnect() {}
+	});
+	vi.stubGlobal("matchMedia", () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	}));
 	window.localStorage.clear();
 });
 

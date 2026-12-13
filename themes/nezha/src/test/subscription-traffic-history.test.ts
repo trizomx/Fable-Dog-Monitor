@@ -77,6 +77,34 @@ describe("subscription report freshness", () => {
 		expect(subscriptionTraffic([history[0], []], false, [missing, current(-1, 4)], t).rates).toBeNull();
 	});
 
+	test("a scoped preview is fresh readout only, never a chart or freshness input", () => {
+		const node = { ...current(-25, 7, 5), trafficPreview: [[t - 4_000, 3, 13]] as const };
+		const observed = subscriptionTraffic([[]], false, [node], t);
+		expect(observed.readoutRates).toEqual({ at: pts(-4, 16).at, up: 3, down: 13 });
+		expect(observed.rates).toBeNull();
+		expect(observed.samples).toEqual([pts(-25, 7)]);
+		expect(subscriptionTraffic([[]], false, [node], t + 4_001).readoutRates).toBeNull();
+		expect(subscriptionTraffic([[]], false, [{ ...node, online: false }], t).readoutRates).toBeNull();
+	});
+
+	test("an equal-time missing pair or a newer raw pair wins over preview", () => {
+		const node = { ...current(-2, 7, 5), trafficPreview: [[t - 3_000, 3, 13]] as const };
+		expect(subscriptionTraffic([[]], false, [node], t).readoutRates?.down).toBe(7);
+		const previewMissing = { ...node, trafficPreview: [[t - 2_000, null, null]] as const };
+		expect(subscriptionTraffic([[]], false, [previewMissing], t).readoutRates).toBeNull();
+		const rawMissing = { ...node, trafficReports: [{ at: t - 2_000, rates: null }],
+			trafficPreview: [[t - 2_000, 3, 13]] as const };
+		expect(subscriptionTraffic([[]], false, [rawMissing], t).readoutRates).toBeNull();
+	});
+
+	test("allows a fresh subtotal only if the missing member is confirmed offline", () => {
+		const node = current(-1, 7);
+		const missing = { ...current(-1, 4), trafficReports: [{ at: t - 1_000, rates: null }] };
+		expect(subscriptionTraffic([[], []], true, [node, missing], t).readoutRates).toBeNull();
+		expect(subscriptionTraffic([[], []], true, [node, undefined], t).readoutRates).toBeNull();
+		expect(subscriptionTraffic([[], []], true, [node, { ...missing, online: false }], t).readoutRates?.down).toBe(7);
+	});
+
 	test("an out-of-window or future report never supplies the current speed", () => {
 		const result = subscriptionTraffic([[row(-601, 100), row(-1, 2), row(1, 200)]], false,
 			[current(-1, 7)], t);

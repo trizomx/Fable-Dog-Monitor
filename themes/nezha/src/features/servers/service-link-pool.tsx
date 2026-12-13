@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, type SyntheticEvent, useEffect, useRef } from "react";
+import { type CSSProperties, type ReactNode, type SyntheticEvent, Fragment, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ServiceLinkPool, ServiceLinkPoolWindow } from "@/lib/monitor-api";
 
@@ -33,9 +33,10 @@ function PartialPool({pool}: {pool: Extract<ServiceLinkPool,{available:false}>})
 	const windows: [Cycle, ServiceLinkPoolWindow][] = [];
 	if (pool.billingWindow) windows.push(["billing", pool.billingWindow]);
 	if (pool.monthlyWindow) windows.push(["monthly", pool.monthlyWindow]);
+	const onToggle = usePoolDetailsDismissal();
 	if (windows.length===0) return <span className="link-pool-unknown" title={t("serviceLinks.pool.unavailable")}>—</span>;
 
-	return <div className="link-usage" data-pool-partial="">
+	const rings = <>
 		<div className="link-usage-text">
 			{windows.map(([cycle,window])=>{
 				const [balance,balanceUnit]=size(window.remaining);
@@ -44,12 +45,25 @@ function PartialPool({pool}: {pool: Extract<ServiceLinkPool,{available:false}>})
 				const reset=window.nextResetAt!==undefined ? ` · ${t("serviceLinks.pool.next")}: ${new Date(window.nextResetAt).toLocaleString()}` : "";
 				const title=`${label} · ${t("serviceLinks.remaining")}: ${balance} ${balanceUnit} · ${t("serviceLinks.pool.used")}: ${size(window.used).join(" ")} / ${size(window.quota).join(" ")}${reset}`;
 				return <span key={cycle} className="link-usage-value" title={title} data-window={cycle}>
-					<small>{label} {t("serviceLinks.pool.used")}</small><strong>{used}</strong><small>{unit}</small>
+					<strong>{used}</strong><small>{unit}</small>
 				</span>;
 			})}
 		</div>
 		<PoolRings ratios={windows.map(([cycle,window])=>[cycle, window.remaining/window.quota])} />
-	</div>;
+	</>;
+	if (!pool.showDetails) return <div className="link-usage" data-pool-partial="">{rings}</div>;
+	return <details className="link-pool-details" data-pool-partial="" onToggle={onToggle}>
+		<summary className="link-usage" aria-label={t("serviceLinks.pool.details")}>{rings}</summary>
+		<dl className="link-pool-breakdown">
+			{windows.map(([cycle,window])=><Fragment key={cycle}>
+				<div data-detail-window={cycle}><dt>{t(`serviceLinks.pool.${cycle}`)}</dt><dd>{size(window.used).join(" ")} / {size(window.quota).join(" ")}</dd></div>
+				<div><dt>{t("serviceLinks.remaining")}</dt><dd>{size(window.remaining).join(" ")}</dd></div>
+				{window.nextResetAt!==undefined&&<div>
+					<dt>{t("serviceLinks.pool.next")}</dt><dd>{new Date(window.nextResetAt).toLocaleString()}</dd>
+				</div>}
+			</Fragment>)}
+		</dl>
+	</details>;
 }
 
 function usePoolDetailsDismissal() {

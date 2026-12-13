@@ -141,6 +141,7 @@ export type ServiceLinkPool = {
 	reason?: string;
 	billingWindow?: ServiceLinkPoolWindow;
 	monthlyWindow?: ServiceLinkPoolWindow;
+	showDetails?: true;
 } | {
 	available: true;
 	remaining: number;
@@ -205,6 +206,7 @@ export function readServiceLinkPool(value: unknown): ServiceLinkPool | undefined
 		...(typeof pool.reason === "string" ? {reason: pool.reason} : {}),
 		...(billingWindow ? {billingWindow} : {}),
 		...(monthlyWindow ? {monthlyWindow} : {}),
+		...(pool.showDetails === true && (billingWindow || monthlyWindow) ? {showDetails: true as const} : {}),
 	};
 }
 

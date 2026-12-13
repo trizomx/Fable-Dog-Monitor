@@ -176,6 +176,7 @@
 		"down": "下载",
 		"trend": "实时流量趋势",
 		"loading": "正在加载服务",
+		"awaitingRate": "等待数据",
 		"unavailable": "暂时无法读取链路数据",
 		"empty": "没有可显示的公开链路"
 	},

@@ -1,14 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Liveline, type LivelinePoint } from "liveline";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { LinkCollapseGroup } from "./link-collapse-group";
-import { HALO_SAMPLE_MS, HALO_VISIBLE_MS, haloDisplayStep, haloPlotSamples, haloPreviewSeed, haloTrafficReading } from "@/lib/halo-traffic-display";
+import { HALO_SAMPLE_MS, HALO_VISIBLE_MS, haloDisplayStep, haloPreviewSeed, haloTrafficReading } from "@/lib/halo-traffic-display";
 import type { NezhaServer } from "@/types/nezha-api";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
 import { TRAFFIC_HISTORY_MS, TRAFFIC_MAX_POINTS } from "@/lib/monitor-metrics";
-import {
-	HomeDashCollapse,
-	type TrafficChartRow,
-} from "./cali-homedash-collapse.js";
 
 export type { TrafficSample } from "@/lib/link-traffic-feed";
 
@@ -38,12 +35,14 @@ export function mergeTrafficSamples(
 		.map(([, point]) => point);
 }
 
-export function trafficWindowSecs(rows: TrafficChartRow[], now = Date.now()) {
+type TrafficChartRow = { time: number; download: number };
+
+export function trafficWindowSecs(rows: TrafficChartRow[], now: number) {
 	if (rows.length < 2) return 30;
 	const last = rows[rows.length - 1].time;
 	const prev = rows[rows.length - 2].time;
-	// Preserve Cali's 30-second window for frequent reports, but leave time
-	// for both real samples to stay visible at Fable's slower report intervals.
+	// Preserve the 30-second logical peak lookback for frequent reports, but
+	// allow it to span both real samples at Fable's slower report intervals.
 	// A fast catch-up point must not instantly replace a wider existing span.
 	const recentGaps = rows
 		.slice(-4)
@@ -65,6 +64,35 @@ function chartRows(samples: TrafficSample[]) {
 	});
 }
 
+const TRACK_PADDING = { top: 4, right: 0, bottom: 2, left: 4 };
+const SCALE_FUTURE_RATIO = 0.015;
+
+// Keep the existing raw-data peak/3 Mbps baseline independent of Liveline's
+// 30-second display window. Repeated held display values cannot choose a peak.
+export function trafficPlotRange(raw: TrafficChartRow[], value: number, now: number) {
+	if (raw.length < 2) return undefined;
+	const latest = raw[raw.length - 1].time;
+	const previous = raw[raw.length - 2].time;
+	const span = Math.max(trafficWindowSecs(raw, now), (latest - previous + 2000) / (1000 * (1 - SCALE_FUTURE_RATIO))) * 1000;
+	const lastTime = Math.min(Math.max(now, latest), Math.max(latest, previous + span * (1 - SCALE_FUTURE_RATIO) - 1000), latest + span * 0.22);
+	const right = lastTime + span * SCALE_FUTURE_RATIO;
+	const visible = raw.filter(row => row.time >= right - span - 2000 && row.time <= right);
+	if (visible.length < 2) return undefined;
+	const peak = raw.reduce((max, row) => row.time >= latest - span ? Math.max(max, row.download) : max, 0);
+	const reference = peak <= 3 ? 3 : 0;
+	let min = reference;
+	let max = reference;
+	for (const row of visible) {
+		min = Math.min(min, row.download);
+		max = Math.max(max, row.download);
+	}
+	// A valid plot value can arrive before the raw history batch does.
+	min = Math.min(min, value);
+	max = Math.max(max, value);
+	const padding = (max - min) * 0.12 || 0.2;
+	return { min: min - padding, max: max + padding };
+}
+
 function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
 	return warning === "bad" ? (dark ? "#e06a60" : "#c34238")
 		: warning === "warn" ? (dark ? "#e0a33a" : "#b27a17")
@@ -78,7 +106,6 @@ export function CaliLinkTrafficChart({
 	haloPartial = false,
 	awaitingSeed = false,
 	restoreCurve = false,
-	resumeAfterGap = false,
 	countPlaceholderTime = false,
 	label,
 	warning,
@@ -89,7 +116,6 @@ export function CaliLinkTrafficChart({
 	haloPartial?: boolean;
 	awaitingSeed?: boolean;
 	restoreCurve?: boolean;
-	resumeAfterGap?: boolean;
 	countPlaceholderTime?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
@@ -118,13 +144,16 @@ export function CaliLinkTrafficChart({
 			const rows = member?.trafficPreview;
 			return rows?.length ? JSON.stringify(rows) : "";
 		}).join("|");
-		if (newestPreviewRef.current !== fingerprint) {
-			newestPreviewRef.current = fingerprint;
-			const now = Date.now();
-			const visible = displayRef.current.filter(point => Date.parse(point.at) >= now - HALO_VISIBLE_MS);
-			if (fingerprint && (reseedOnResume.current || visible.length < 2))
-				applySnapshot.current?.();
-		}
+		const previewChanged = newestPreviewRef.current !== fingerprint;
+		newestPreviewRef.current = fingerprint;
+		const cutoff = Date.now() - HALO_VISIBLE_MS;
+		const recent = (sample: TrafficSample) => Date.parse(sample.at) >= cutoff;
+		const shortDisplay = displayRef.current.filter(recent).length < 2;
+		// A history cache can fill one commit after the history gate opens.
+		// Re-seed a too-short plot in that commit rather than waiting another tick.
+		if ((previewChanged && fingerprint && (reseedOnResume.current || shortDisplay)) ||
+			(shortDisplay && !awaitingSeed && points.filter(recent).length >= 2))
+			applySnapshot.current?.();
 	}, [points, haloMembers, haloPartial, awaitingSeed]);
 	useEffect(() => {
 		if (!useHalo || awaitingSeed) return;
@@ -142,7 +171,10 @@ export function CaliLinkTrafficChart({
 				const seed = usePreview
 					? mergeTrafficSamples(current.points.filter(point => Date.parse(point.at) < Date.parse(preview[0].at)), preview, now)
 					: current.points;
-				const next = haloDisplayStep(restoring ? [] : previous, seed, reading, now, warmStart);
+				const recoverShortPlot = replace && !restoring &&
+					previous.filter(row => Date.parse(row.at) >= now - HALO_VISIBLE_MS).length < 2 &&
+					seed.filter(row => Date.parse(row.at) >= now - HALO_VISIBLE_MS).length >= 2;
+				const next = haloDisplayStep(restoring || recoverShortPlot ? [] : previous, seed, reading, now, warmStart);
 				return next.length === previous.length &&
 					next.every((row, index) => row.at === previous[index].at && row.speed === previous[index].speed)
 					? previous : next;
@@ -175,171 +207,118 @@ export function CaliLinkTrafficChart({
 			document.removeEventListener("visibilitychange", visibilityChanged);
 		};
 	}, [useHalo, awaitingSeed]);
-	const requestReveal = useRef<(() => void) | null>(null);
-	const target = useRef<HTMLCanvasElement>(null);
-	const chart = useRef<HomeDashCollapse | null>(null);
-	const currentWarning = useRef(warning);
-	const input = useRef<TrafficChartRow[]>([]);
-	const rawInput = useRef<TrafficChartRow[]>([]);
-	const hasRevealed = useRef(false);
-	const placeholderStartedAt = useRef(0);
-	const restoreOnMount = useRef(restoreCurve);
-	const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-	useEffect(() => {
-		const canvas = target.current;
-		if (!canvas) return;
-		let inst: HomeDashCollapse;
-		try {
-			// Use Cali's 30-second display axis, independent of report cadence.
-			inst = new HomeDashCollapse(canvas, { autoStart: false });
-		} catch {
-			return;
-		}
-		chart.current = inst;
-		placeholderStartedAt.current = performance.now();
-		hasRevealed.current = false;
-		const root = document.documentElement;
-		const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-		let onscreen = !("IntersectionObserver" in window);
-		const startReveal = () => {
-			if (revealTimer.current !== null) clearTimeout(revealTimer.current);
-			revealTimer.current = null;
-			if (input.current.length < 2) return;
-			hasRevealed.current = true;
-			inst.setOptions({ loading: false });
-		};
-		const membership = !restoreOnMount.current && group
-			? group.register(startReveal) : null;
-		requestReveal.current = () => {
-			const visible = onscreen && !document.hidden && !media.matches && !hasRevealed.current;
-			const ready = input.current.length >= 2 && !hasRevealed.current;
-			const grouped = membership?.update(visible, ready);
-			if (!ready || media.matches || grouped || revealTimer.current !== null) return;
-			const delay = countPlaceholderTime
-				? Math.max(0, 500 - (performance.now() - placeholderStartedAt.current)) : 500;
-			if (delay > 0) revealTimer.current = setTimeout(startReveal, delay);
-			else startReveal();
-		};
-		const updateTheme = () => {
-			const dark = root.classList.contains("dark");
-			inst.setOptions({
-				theme: dark ? "dark" : "light",
-				color: linkCurveColor(dark, currentWarning.current),
-			});
-			if (media.matches) inst.render(performance.now());
-		};
-		const updatePlayback = () => {
-			requestReveal.current?.();
-			if (!onscreen || document.hidden || media.matches) {
-				inst.stop();
-				if (onscreen && !document.hidden && media.matches) {
-					const rows = input.current;
-					if (revealTimer.current !== null) clearTimeout(revealTimer.current);
-					revealTimer.current = null;
-					hasRevealed.current ||= rows.length >= 2;
-					inst.switchData(rawInput.current);
-					inst.setOptions({
-						loading: rows.length < 2,
-					});
-					inst.render(performance.now());
-				}
-			} else inst.start();
-		};
-		const themeObserver = new MutationObserver(updateTheme);
-		themeObserver.observe(root, {
-			attributes: true,
-			attributeFilter: ["class"],
-		});
-		const intersection =
-			"IntersectionObserver" in window
-				? new IntersectionObserver((entries) => {
-						onscreen = entries[0]?.isIntersecting === true;
-						updatePlayback();
-					})
-				: null;
-		const resize =
-			"ResizeObserver" in window
-				? new ResizeObserver(() => {
-						if (media.matches || !onscreen) inst.render(performance.now());
-					})
-				: null;
-		resize?.observe(canvas);
-		intersection?.observe(canvas);
-		document.addEventListener("visibilitychange", updatePlayback);
-		media.addEventListener("change", updatePlayback);
-		updateTheme();
-		updatePlayback();
-		return () => {
-			themeObserver.disconnect();
-			intersection?.disconnect();
-			resize?.disconnect();
-			document.removeEventListener("visibilitychange", updatePlayback);
-			media.removeEventListener("change", updatePlayback);
-			if (revealTimer.current !== null) clearTimeout(revealTimer.current);
-			revealTimer.current = null;
-			requestReveal.current = null;
-			membership?.remove();
-			chart.current = null;
-			inst.destroy();
-		};
-	}, [group, countPlaceholderTime]);
-
-	useEffect(() => {
-		currentWarning.current = warning;
-		const inst = chart.current;
-		if (!inst) return;
-		inst.setOptions({ color: linkCurveColor(document.documentElement.classList.contains("dark"), warning) });
-		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) inst.render(performance.now());
-	}, [warning]);
-
 	const raw = useMemo(() => chartRows(points), [points]);
-	useEffect(() => {
-		chart.current?.setOptions({ windowSecs: trafficWindowSecs(raw) });
-	}, [raw]);
+	const target = useRef<HTMLDivElement>(null);
+	const startedAt = useRef(0);
+	const [dark, setDark] = useState(false);
+	const [visible, setVisible] = useState(false);
+	const [reduced, setReduced] = useState(false);
+	const [phase, setPhase] = useState<"loading" | "animated" | "restored">(
+		restoreCurve ? "restored" : "loading",
+	);
+	const now = Date.now();
+	const rows = (useHalo ? chartRows(display) : raw).filter(row => row.time <= now);
+	const firstVisible = rows.findIndex(row => row.time >= now - HALO_VISIBLE_MS);
+	const ready = firstVisible >= 0 && rows.length - firstVisible >= 2 &&
+		(!awaitingSeed || phase !== "loading");
+	// Keep nearby real points for the native spline's off-edge context;
+	// they do not make a stale window ready or change its raw-data scale.
+	const series: LivelinePoint[] = ready ? rows.slice(Math.max(0, firstVisible - 2))
+		.map(row => ({ time: row.time / 1000, value: row.download })) : [];
+	const value = series[series.length - 1]?.value ?? 0;
+	const membership = useRef<ReturnType<NonNullable<typeof group>["register"]> | null>(null);
+	const start = useRef<() => void>(() => {});
+	start.current = () => {
+		if (visible && ready) setPhase(current => current === "loading" ? "animated" : current);
+	};
 
 	useEffect(() => {
-		const rows = useHalo ? chartRows(haloPlotSamples(display)) : raw;
-		const usable = useHalo ? rows.filter(row => row.time >= Date.now() - HALO_VISIBLE_MS) : rows;
-		rawInput.current = raw;
-		// setData([]) lets the engine unwind to reveal=0 while hidden. After
-		// an established curve loses its window, resume it, not the intro.
-		const resuming = resumeAfterGap && hasRevealed.current && input.current.length < 2;
-		input.current = usable;
-		const inst = chart.current;
-		if (!inst) return;
-		inst.setData(raw);
-		inst.setOptions({ displayRows: useHalo ? rows : undefined });
-		if (
-			(usable.length >= 2 && (resuming || (restoreOnMount.current && !hasRevealed.current))) ||
-			window.matchMedia("(prefers-reduced-motion: reduce)").matches
-		) {
-			hasRevealed.current ||= usable.length >= 2;
-			inst.switchData(raw);
-			inst.setOptions({ loading: usable.length < 2 });
-			inst.render(performance.now());
-			return;
-		}
-		if (usable.length < 2) {
-			requestReveal.current?.();
-			return;
-		}
-		if (hasRevealed.current) {
-			inst.setOptions({ loading: false });
-		} else {
-			requestReveal.current?.();
-		}
-	}, [raw, display, useHalo, resumeAfterGap, countPlaceholderTime]);
+		const element = target.current;
+		if (!element) return;
+		startedAt.current = performance.now();
+		const root = document.documentElement;
+		const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+		let onscreen = !("IntersectionObserver" in window);
+		const updatePlayback = () => {
+			setVisible(onscreen && !document.hidden);
+			setReduced(motion.matches);
+		};
+		const updateTheme = () => setDark(root.classList.contains("dark"));
+		const themeObserver = new MutationObserver(updateTheme);
+		themeObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
+		const observer = "IntersectionObserver" in window ? new IntersectionObserver(entries => {
+			onscreen = entries[0]?.isIntersecting === true;
+			updatePlayback();
+		}) : null;
+		observer?.observe(element);
+		document.addEventListener("visibilitychange", updatePlayback);
+		motion.addEventListener("change", updatePlayback);
+		updatePlayback();
+		updateTheme();
+		return () => {
+			observer?.disconnect();
+			themeObserver.disconnect();
+			document.removeEventListener("visibilitychange", updatePlayback);
+			motion.removeEventListener("change", updatePlayback);
+		};
+	}, []);
 
-	// The animated loading wave is not a traffic sample and has no chart label.
-	const accessible = (useHalo ? haloPlotSamples(display).filter(row => Date.parse(row.at) >= Date.now() - HALO_VISIBLE_MS) : points).length >= 2;
+	useEffect(() => {
+		membership.current = !restoreCurve && group ? group.register(() => start.current()) : null;
+		return () => {
+			membership.current?.remove();
+			membership.current = null;
+		};
+	}, [group, restoreCurve]);
+
+	useEffect(() => {
+		const eligible = visible && !reduced && phase === "loading";
+		const grouped = membership.current?.update(eligible, ready);
+		if (phase !== "loading") {
+			if (phase === "animated" && (!ready || reduced)) setPhase("restored");
+			return;
+		}
+		if (ready && (reduced || restoreCurve)) {
+			setPhase("restored");
+			return;
+		}
+		if (!eligible || !ready || grouped) return;
+		const delay = countPlaceholderTime ? Math.max(0, 500 - (performance.now() - startedAt.current)) : 500;
+		const timer = setTimeout(() => start.current(), delay);
+		return () => clearTimeout(timer);
+	}, [countPlaceholderTime, group, phase, ready, reduced, restoreCurve, visible]);
+
 	return (
-		<canvas
+		<div
 			ref={target}
 			className="link-traffic-canvas"
-			role={accessible ? "img" : undefined}
-			aria-label={accessible ? label : undefined}
-			aria-hidden={!accessible || undefined}
-		/>
+			style={{ height: "100%" }}
+			role={ready ? "img" : undefined}
+			aria-label={ready ? label : undefined}
+			aria-hidden={!ready || undefined}
+		>
+			<Liveline
+				data={ready && phase !== "loading" ? series : []}
+				value={value}
+				displayRange={trafficPlotRange(raw, value, now)}
+				theme={dark ? "dark" : "light"}
+				color={linkCurveColor(dark, warning)}
+				window={30}
+				grid={false}
+				badge={false}
+				badgeTail={false}
+				momentum={false}
+				pulse={false}
+				scrub={false}
+				cursor="default"
+				fill
+				quietLine
+				lineWidth={1.5}
+				padding={TRACK_PADDING}
+				loading={phase === "loading" && !reduced}
+				suspended={!visible}
+				instantReveal={phase === "restored"}
+			/>
+		</div>
 	);
 }

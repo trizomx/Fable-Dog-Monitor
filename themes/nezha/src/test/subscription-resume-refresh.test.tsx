@@ -31,11 +31,11 @@ function sleep(ms: number) {
 	act(() => { vi.advanceTimersByTime(ms); });
 }
 
-function mount() {
+function mount(hasHeldReadout?: () => boolean) {
 	const original = { ...node, last_active: new Date(Date.now()).toISOString() };
 	const reload = vi.fn();
 	const dashboard = (current = original, enabled = true) => <SubscriptionResumeRefresh
-		links={enabled ? [link] : []} nodes={new Map([["a", current]])} reload={reload}
+		links={enabled ? [link] : []} nodes={new Map([["a", current]])} reload={reload} hasHeldReadout={hasHeldReadout}
 	/>;
 	const {rerender, unmount} = render(dashboard());
 	return { reload, unmount, update: (updated?: NezhaServer, enabled?: boolean) => rerender(dashboard(updated, enabled)) };
@@ -94,4 +94,14 @@ test("fresh data received during the pending toast suppresses the unnecessary re
 	sleep(900);
 	expect(reload).not.toHaveBeenCalled();
 	expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("held readout cancels the subscription-only reload after a foreground return", () => {
+	const { reload } = mount(() => true);
+	setHidden(true);
+	sleep(12_000);
+	setHidden(false);
+	sleep(1_500);
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(reload).not.toHaveBeenCalled();
 });

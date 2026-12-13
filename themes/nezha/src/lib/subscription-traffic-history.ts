@@ -110,7 +110,35 @@ export function subscriptionTraffic(
 		if (raw) live.push(point);
 	}
 	const current = now === undefined ? null : sumAt(latestLive, now, allowPartial);
-	return { samples, live, rates: current?.rates ?? null, expiresAt: current?.until };
+	// Keep original chart/as-of inputs unchanged. Only readouts can use the
+	// shared preview between the page snapshot and the next complete report.
+	const displayLive = latestLive.slice();
+	if (now !== undefined) {
+		for (let i = 0; i < displayLive.length; i++) {
+			const node = nodes[i];
+			if (!node?.online) continue;
+			for (const [at, up, down] of node.trafficPreview ?? []) {
+				const known = displayLive[i];
+				if (!Number.isSafeInteger(at) || at <= 0 || at > now || at + minReadoutAgeMs < now ||
+					(known && (at < known.at || (at === known.at && (known.rates === null || (up !== null && down !== null)))))) continue;
+				const rates = up !== null && down !== null && up >= 0 && down >= 0 &&
+					Number.isFinite(up + down) ? { up, down } : null;
+				displayLive[i] = { at, rates, until: at + minReadoutAgeMs, live: true };
+			}
+		}
+	}
+	// Cali only excludes confirmed offline members in partial mode. A
+	// temporarily missing direction cannot replace a coherent total with an
+	// incomplete subtotal. The card decides whether it may retain its pair.
+	const contributing = allowPartial ? displayLive.filter((_, index) =>
+		!confirmedTrafficOffline(nodes[index])) : displayLive;
+	const display = now === undefined || !nodes.every(Boolean) || nodes.length !== histories.length
+		? null : sumAt(contributing, now, false);
+	return { samples, live, rates: current?.rates ?? null, expiresAt: current?.until, readoutRates: display?.rates ?? null };
+}
+
+export function confirmedTrafficOffline(node?: NezhaServer) {
+	return node?.online === false && Date.parse(node.last_active) > 0;
 }
 
 export function subscriptionTrafficHistory(histories: readonly unknown[], allowPartial: boolean) {
