@@ -4,9 +4,9 @@
 
 ## 安装与管理
 
-- [发行版 1.1.5q](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5q)
-- [管理脚本 1.1.5q](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5q/fable-dog-agent.sh)
-- [SHA-256 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5q/SHA256SUMS)
+- [发行版 1.1.5r](https://github.com/trizomx/Fable-Dog-Monitor/releases/tag/agent-v1.1.5r)
+- [管理脚本 1.1.5r](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5r/fable-dog-agent.sh)
+- [SHA-256 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5r/SHA256SUMS)
 
 支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils flock`。其他系统、架构和普通用户安装仍使用原版入口。
 
@@ -21,6 +21,8 @@
 从 1.1.5j 起可在后台试迁和下发同部署的上报地址，详见[迁移说明](../docs/agent-endpoint-migration.md)。
 
 从 1.1.5l 起，官方脚本安装的 Linux 节点首次运行 NextTrace 监控任务时会检测依赖，缺少才按需下载固定版本，校验后存到 Agent 数据目录。详见[监控说明](../docs/service-monitoring.md#nexttracemtr延迟)。
+
+从 1.1.5r 起，Linux Agent 可在后台支持并启用分批存储、且节点允许离线补报时，恢复后补报监控结果。普通指标继续沿用现有补报逻辑。详见[监控分批落库](../docs/monitor-packed-preview.md)。
 
 ## 发布和独立更新索引
 
