@@ -253,7 +253,8 @@ class HomeDashCollapse {
     this.frame=this.frame.bind(this);
     if(autoStart)this.start();
   }
-  setOptions({color,theme,loading,windowSecs}={}) {
+  setOptions({color,theme,loading,windowSecs,displayRows}={}) {
+    if(displayRows!==undefined)this.displayRows=displayRows.map(r=>({time:r.time/1000,value:r.download}));
     if(Number.isFinite(windowSecs)&&windowSecs>=AUTHOR.windowSecs)this.windowSecs=windowSecs;
     if(color!==undefined){if(this.switchMorph)this.switchMorph.color=color;else this.color=color;}
     if(theme!==undefined)this.theme=theme;
@@ -271,6 +272,7 @@ class HomeDashCollapse {
     if(!this.switchMorph)this.color=color;
     this.loading=false;this.loadingBlend=0;this.reveal=1;
     this.rangeInitialized=false;this.smoothedValue=this.value;
+    this.displayValue=this.displayRows?.at(-1)?.value;
   }
   setData(rows) {
     // original 37992 uses last 60 and download only, never fabricates data
@@ -356,7 +358,8 @@ class HomeDashCollapse {
       for(const key of ['line','fillTop','fillBottom'])pal[key]=mixRGBA(oldPalette[key],newPalette[key],colorT);
       if(colorT>=1){this.color=transition.color;this.switchMorph=null;}
     }else this.displayColor=this.color;
-    const valid=this.data.length>=2;
+    const renderData=this.displayRows??this.data;
+    const valid=renderData.length>=2;
     const target=+(!this.loading&&valid);
     this.loadingBlend=frameLerp(this.loadingBlend,+this.loading,AUTHOR.loadingBlendAlpha,dt);
     if(this.loadingBlend<.01)this.loadingBlend=0;
@@ -364,8 +367,10 @@ class HomeDashCollapse {
     this.reveal=frameLerp(this.reveal,target,target?AUTHOR.revealInAlpha:AUTHOR.revealOutAlpha,dt);
     if(Math.abs(this.reveal-target)<.005)this.reveal=target;
     const u=this.reveal, q=this.loadingBlend;
-    const visibleSeries=(!this.loading&&valid)?this.data:(u>.005?this.lastValid:[]);
+    const visibleSeries=(!this.loading&&valid)?
+      (this.data.length>=2?this.data:renderData):(!this.displayRows&&u>.005?this.lastValid:[]);
     if(visibleSeries.length<2) {
+      if(this.displayRows)this.drawnPoints=null;
       if(!this.initialRevealDone)this.introClock=null;
       if(q>.01)drawLoadingWave(ctx,w,h,pad,pal,ms,q);
       if(1-q>.01) {
@@ -400,7 +405,11 @@ class HomeDashCollapse {
     const cursor=this.displayTime(wall,u,!this.loading&&!transition&&valid);
     const viewRight=cursor+this.displayWindowSecs*AUTHOR.futureRatio;
     const viewLeft=viewRight-this.displayWindowSecs;
-    const visible=visibleSeries.filter(row=>row.time<=viewRight);
+    const visible=(this.displayRows??visibleSeries).filter(row=>row.time<=viewRight);
+    if(this.displayRows&&visible.filter(row=>row.time>=viewLeft-2).length<2) {
+      this.drawnPoints=null;
+      eraseLeft(ctx,w,h,pad.left);return;
+    }
     const first=visible.findIndex(row=>row.time>=viewLeft-2);
     // Match Cali's off-screen spline context under the left fade. With no
     // in-window samples keep the last pair for the already drawn trailing edge.
@@ -434,7 +443,12 @@ class HomeDashCollapse {
       return simulated+(y-simulated)*revealAtX(u,x,pad.left,chartW);
     };
     const newestDrawn=selected.at(-1);
-    const displayedValue=newestDrawn.time===latest?this.smoothedValue:newestDrawn.value;
+    const plotValue=newestDrawn.value;
+    if(this.displayRows) {
+      this.displayValue=frameLerp(this.displayValue??plotValue,plotValue,lerpAlpha,dt);
+    }
+    const displayedValue=this.displayRows?this.displayValue:
+      (newestDrawn.time===latest?this.smoothedValue:plotValue);
     const points=selected.map((row,i)=>{
       const x=toX(row.time);
       return [x,morph(actualY(i===selected.length-1?displayedValue:row.value),x)];

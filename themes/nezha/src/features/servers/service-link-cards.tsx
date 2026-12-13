@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useSiteConfig } from "@/context/site-config";
 import { WebSocketContext } from "@/context/websocket-context";
+import { haloTrafficReading } from "@/lib/halo-traffic-display";
 import { ApiError } from "@/lib/http";
 import {
 	fetchLinkTrafficHistory,
@@ -299,6 +300,9 @@ function LinkCard({
 					{online && (
 						<CaliLinkTrafficChart
 							points={samples}
+							haloMembers={[server]}
+							displayScope={JSON.stringify(key)}
+							awaitingSeed={history.isLoading && !hasCachedCurve.current}
 							restoreCurve={hasCachedCurve.current}
 							label={t("serviceLinks.trend")}
 							warning={warning}
@@ -434,7 +438,8 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 	const curvePoints = awaitingSeed ? noTrendSamples : chartSamples;
 	const ready = curvePoints.length >= 2;
 	const seedFromHistory = !rates && canAwaitLive && ready && (historyOnlyIntro || (!hadCurve && liveWaitElapsed));
-	const showTrend = (rates !== null && (ready || !hadCurve)) ||
+	const haloReading = haloTrafficReading(members, link.allowPartialOnline, now);
+	const showTrend = (trendStarted && canAwaitLive) || rates !== null || haloReading !== null ||
 		(awaitingSeed && canAwaitLive) || seedFromHistory;
 	useEffect(() => {
 		if (showTrend) setTrendStarted(true);
@@ -448,6 +453,7 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 		const node = nodes.get(id);
 		return node?.online === false && Date.parse(node.last_active) > 0;
 	});
+	const plotScope = JSON.stringify([...key, members.map(member => member?.id ?? null)]);
 	return <article className={offline ? "link-card is-offline" : "link-card"} data-subscription-card="">
 		<header>
 			<div className="link-heading">
@@ -468,10 +474,11 @@ function SubscriptionCard({ link, nodes }: { link: StandaloneSubscriptionLink; n
 				<Metric label={t("serviceLinks.down")} value={rates?.down ?? null} />
 			</div>
 			<div className="link-chart">
-				{/* No live reading is not a fresh mount: hide the chart during
-				    the gap, but keep its reveal state for the next report. */}
+				{/* Keep the canvas mounted across readout timeouts. The display
+				    window drops stale geometry independently of the live numbers. */}
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
-					<CaliLinkTrafficChart points={curvePoints}
+					<CaliLinkTrafficChart key={plotScope} displayScope={plotScope}
+						points={curvePoints} haloMembers={members} haloPartial={link.allowPartialOnline} awaitingSeed={awaitingSeed}
 						resumeAfterGap countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>

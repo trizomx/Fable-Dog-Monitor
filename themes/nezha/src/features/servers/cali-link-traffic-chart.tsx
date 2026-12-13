@@ -1,5 +1,8 @@
-import { useContext, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { LinkCollapseGroup } from "./link-collapse-group";
+import { HALO_SAMPLE_MS, HALO_VISIBLE_MS, haloDisplayStep, haloPlotSamples, haloTrafficReading } from "@/lib/halo-traffic-display";
+import type { NezhaServer } from "@/types/nezha-api";
 import type { TrafficSample } from "@/lib/link-traffic-feed";
 import { TRAFFIC_HISTORY_MS, TRAFFIC_MAX_POINTS } from "@/lib/monitor-metrics";
 import {
@@ -53,6 +56,15 @@ export function trafficWindowSecs(rows: TrafficChartRow[], now = Date.now()) {
 	return Math.min(600, Math.max(30, gap * 2.5, (now - prev) / 1000 + 3));
 }
 
+function chartRows(samples: TrafficSample[]) {
+	return samples.flatMap(({ at, speed }) => {
+		const time = Date.parse(at);
+		return Number.isFinite(time) && Number.isFinite(speed) && speed >= 0
+			? [{ time, download: (speed * 8) / 1_000_000 }]
+			: [];
+	});
+}
+
 function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
 	return warning === "bad" ? (dark ? "#e06a60" : "#c34238")
 		: warning === "warn" ? (dark ? "#e0a33a" : "#b27a17")
@@ -61,6 +73,10 @@ function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
 
 export function CaliLinkTrafficChart({
 	points,
+	haloMembers,
+	displayScope,
+	haloPartial = false,
+	awaitingSeed = false,
 	restoreCurve = false,
 	resumeAfterGap = false,
 	countPlaceholderTime = false,
@@ -68,6 +84,10 @@ export function CaliLinkTrafficChart({
 	warning,
 }: {
 	points: TrafficSample[];
+	displayScope?: string;
+	haloMembers?: readonly (NezhaServer | undefined)[];
+	haloPartial?: boolean;
+	awaitingSeed?: boolean;
 	restoreCurve?: boolean;
 	resumeAfterGap?: boolean;
 	countPlaceholderTime?: boolean;
@@ -75,11 +95,47 @@ export function CaliLinkTrafficChart({
 	warning?: "warn" | "bad" | null;
 }) {
 	const group = useContext(LinkCollapseGroup);
+	const useHalo = haloMembers !== undefined;
+	const queryClient = useQueryClient();
+	const [display, setDisplay] = useState<TrafficSample[]>(() =>
+		displayScope ? queryClient.getQueryData<TrafficSample[]>(["halo-plot", displayScope]) ?? [] : []);
+	useEffect(() => {
+		if (displayScope) {
+			if (display.length) queryClient.setQueryData(["halo-plot", displayScope], display);
+			else queryClient.removeQueries({ queryKey: ["halo-plot", displayScope], exact: true });
+		}
+	}, [display, displayScope, queryClient]);
+	const feed = useRef({ points, haloMembers, haloPartial, awaitingSeed });
+	useEffect(() => {
+		feed.current = { points, haloMembers, haloPartial, awaitingSeed };
+	}, [points, haloMembers, haloPartial, awaitingSeed]);
+	useEffect(() => {
+		if (!useHalo || awaitingSeed) return;
+		const sample = () => {
+			const current = feed.current;
+			if (document.hidden || current.awaitingSeed) return;
+			setDisplay(previous => {
+				const now = Date.now();
+				const reading = haloTrafficReading(current.haloMembers ?? [], current.haloPartial, now);
+				const next = haloDisplayStep(previous, current.points, reading, now);
+				return next.length === previous.length &&
+					next.every((row, index) => row === previous[index]) ? previous : next;
+			});
+		};
+		sample();
+		const timer = window.setInterval(sample, HALO_SAMPLE_MS);
+		document.addEventListener("visibilitychange", sample);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", sample);
+		};
+	}, [useHalo, awaitingSeed]);
 	const requestReveal = useRef<(() => void) | null>(null);
 	const target = useRef<HTMLCanvasElement>(null);
 	const chart = useRef<HomeDashCollapse | null>(null);
 	const currentWarning = useRef(warning);
 	const input = useRef<TrafficChartRow[]>([]);
+	const rawInput = useRef<TrafficChartRow[]>([]);
 	const hasRevealed = useRef(false);
 	const placeholderStartedAt = useRef(0);
 	const restoreOnMount = useRef(restoreCurve);
@@ -137,10 +193,9 @@ export function CaliLinkTrafficChart({
 					if (revealTimer.current !== null) clearTimeout(revealTimer.current);
 					revealTimer.current = null;
 					hasRevealed.current ||= rows.length >= 2;
-					inst.switchData(rows);
+					inst.switchData(rawInput.current);
 					inst.setOptions({
 						loading: rows.length < 2,
-						windowSecs: trafficWindowSecs(rows),
 					});
 					inst.render(performance.now());
 				}
@@ -193,32 +248,34 @@ export function CaliLinkTrafficChart({
 		if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) inst.render(performance.now());
 	}, [warning]);
 
+	const raw = useMemo(() => chartRows(points), [points]);
 	useEffect(() => {
-		const rows = points.flatMap(({ at, speed }) => {
-			const time = Date.parse(at);
-			return Number.isFinite(time) && Number.isFinite(speed) && speed >= 0
-				? [{ time, download: (speed * 8) / 1_000_000 }]
-				: [];
-		});
+		chart.current?.setOptions({ windowSecs: trafficWindowSecs(raw) });
+	}, [raw]);
+
+	useEffect(() => {
+		const rows = useHalo ? chartRows(haloPlotSamples(display)) : raw;
+		const usable = useHalo ? rows.filter(row => row.time >= Date.now() - HALO_VISIBLE_MS) : rows;
+		rawInput.current = raw;
 		// setData([]) lets the engine unwind to reveal=0 while hidden. After
 		// an established curve loses its window, resume it, not the intro.
 		const resuming = resumeAfterGap && hasRevealed.current && input.current.length < 2;
-		input.current = rows;
+		input.current = usable;
 		const inst = chart.current;
 		if (!inst) return;
-		inst.setData(rows);
-		inst.setOptions({ windowSecs: trafficWindowSecs(rows) });
+		inst.setData(raw);
+		inst.setOptions({ displayRows: useHalo ? rows : undefined });
 		if (
-			(rows.length >= 2 && (resuming || (restoreOnMount.current && !hasRevealed.current))) ||
+			(usable.length >= 2 && (resuming || (restoreOnMount.current && !hasRevealed.current))) ||
 			window.matchMedia("(prefers-reduced-motion: reduce)").matches
 		) {
-			hasRevealed.current ||= rows.length >= 2;
-			inst.switchData(rows);
-			inst.setOptions({ loading: rows.length < 2 });
+			hasRevealed.current ||= usable.length >= 2;
+			inst.switchData(raw);
+			inst.setOptions({ loading: usable.length < 2 });
 			inst.render(performance.now());
 			return;
 		}
-		if (rows.length < 2) {
+		if (usable.length < 2) {
 			requestReveal.current?.();
 			return;
 		}
@@ -227,16 +284,17 @@ export function CaliLinkTrafficChart({
 		} else {
 			requestReveal.current?.();
 		}
-	}, [points, resumeAfterGap, countPlaceholderTime]);
+	}, [raw, display, useHalo, resumeAfterGap, countPlaceholderTime]);
 
 	// The animated loading wave is not a traffic sample and has no chart label.
+	const accessible = (useHalo ? haloPlotSamples(display).filter(row => Date.parse(row.at) >= Date.now() - HALO_VISIBLE_MS) : points).length >= 2;
 	return (
 		<canvas
 			ref={target}
 			className="link-traffic-canvas"
-			role={points.length >= 2 ? "img" : undefined}
-			aria-label={points.length >= 2 ? label : undefined}
-			aria-hidden={points.length < 2 || undefined}
+			role={accessible ? "img" : undefined}
+			aria-label={accessible ? label : undefined}
+			aria-hidden={!accessible || undefined}
 		/>
 	);
 }

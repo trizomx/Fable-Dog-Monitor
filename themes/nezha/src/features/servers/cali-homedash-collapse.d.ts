@@ -3,6 +3,7 @@ type Options = {
 	theme?: "light" | "dark";
 	loading?: boolean;
 	windowSecs?: number;
+	displayRows?: TrafficChartRow[];
 };
 export type TrafficChartRow = { time: number; download: number };
 

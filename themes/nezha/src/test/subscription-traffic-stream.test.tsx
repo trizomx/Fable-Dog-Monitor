@@ -86,7 +86,7 @@ async function open(
 	const chart = container.querySelector("canvas")!;
 	expect(chart).toBeTruthy();
 	const engine = paint.mock.contexts[0] as unknown as {
-		reveal: number; loading: boolean; displayWindowSecs: number; data: { value: number; time: number }[];
+		reveal: number; loading: boolean; displayWindowSecs: number; displayRows: { value: number; time: number }[]; drawnPoints: number[][] | null; data: { value: number; time: number }[];
 	};
 	return {
 		chart, engine, restore,
@@ -165,14 +165,16 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 		expect(page.engine.reveal).toBe(1);
 		expect(page.restore).not.toHaveBeenCalled();
 		await page.suspend(delay);
-		if (delay > 600_000) expect(page.chart.closest("[hidden]")).not.toBeNull();
+		if (delay > 600_000) expect(page.engine.drawnPoints).toBeNull();
 		else expect(page.chart.closest("[hidden]")).toBeNull();
 		await page.batch(a, sample(Date.now(), 6));
 		if (delay > 600_000) {
 			expect(page.speeds()).toEqual([6]);
-			expect(page.chart.closest("[hidden]")).not.toBeNull();
+			expect(page.engine.drawnPoints).toBeNull();
 			await page.batch(a, sample(Date.now(), 7));
 			expect(page.speeds()).toEqual([6, 7]);
+			await tick(3_100);
+			expect(page.engine.drawnPoints).not.toBeNull();
 			expect(page.restore).toHaveBeenCalledTimes(1);
 		} else {
 			expect(page.restore).not.toHaveBeenCalled();
@@ -201,7 +203,7 @@ test("a 5 s reporting cadence plus browser batching never flashes an empty speed
 	}
 	await tick(8_001);
 	expect(page.metrics()).toEqual(["—", "—"]);
-	expect(page.chart.closest("[hidden]")).not.toBeNull();
+	expect(page.engine.drawnPoints).not.toBeNull();
 	expect(page.speeds()).toEqual([2, 4, 6, 8, 10]);
 });
 
@@ -406,4 +408,23 @@ test("a 30-second display keeps the previous real point as spline context withou
 	expect(chart.drawnPoints[1][0]).toBe(olderX);
 	expect(chart.drawnPoints[2][0]).toBeGreaterThan(olderX);
 	expect(chart.drawnPoints[2][0]).toBeLessThan(canvas.clientWidth);
+});
+
+test("the Halo display holds fresh speeds every three seconds without adding real reports", async () => {
+	const page = await open(boot);
+	await tick(1_400);
+	await tick(3_001);
+	await tick(3_001);
+	await tick(3_001);
+	expect(page.metrics()).toEqual(["—", "—"]);
+	expect(page.engine.displayRows.length).toBeGreaterThanOrEqual(5);
+	expect(page.engine.displayRows.slice(2).every(row => row.value === 4)).toBe(true);
+	expect(page.speeds()).toEqual([2, 4]);
+	const times = page.engine.displayRows.slice(2).map(row => row.time);
+	expect(times[1] - times[0]).toBeCloseTo(3, 2);
+	expect(times[2] - times[1]).toBeCloseTo(3, 2);
+	await tick(74_000);
+	expect(page.engine.displayRows.every(row => row.time <= (t + 45_000) / 1000)).toBe(true);
+	expect(page.engine.drawnPoints).toBeNull();
+	expect(page.speeds()).toEqual([2, 4]);
 });
