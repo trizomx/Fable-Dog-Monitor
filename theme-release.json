@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "build": 89,
-  "commit": "f1cf75c0c1c225283497415feb630b7b1bf9efb7",
-  "index_sha256": "c599375829a8b3461d43890e15be2232c2edc058213c8277f4b314011bd08750",
-  "theme_url": "https://github.com/trizomx/Fable-Dog-Monitor/tree/f1cf75c0c1c225283497415feb630b7b1bf9efb7"
+  "build": 90,
+  "commit": "2ecc35c48d6b70b192280e6c51bf93785f53c1ca",
+  "index_sha256": "21c93cebd2c8d3822dedfe3b8145aeb23d75604fa0df95626a90395f018d0b21",
+  "theme_url": "https://github.com/trizomx/Fable-Dog-Monitor/tree/2ecc35c48d6b70b192280e6c51bf93785f53c1ca"
 }
