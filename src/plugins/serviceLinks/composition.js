@@ -58,6 +58,17 @@ export function recentPacketLoss(row,now,window=600000) {
   return sent?100*lost/sent:null;
 }
 
+export function recentProbeFailure(row,now) {
+  let reported=0,failed=0;
+  for(const [at,ok] of observations(row)) {
+    if(!between(at,now-600_000,now+30_000)||(ok!==0&&ok!==1)) continue;
+    reported++;
+    if(ok===0) failed++;
+  }
+  // Halo counts failed observations, not missing intervals or packets.
+  return reported?100*failed/reported:null;
+}
+
 function delayColorLevel(latency,rule) {
   const {enabled,referenceMs,redOffsetMs}=rule??{};
   return enabled===true&&between(latency,0,Number.MAX_SAFE_INTEGER)&&
@@ -133,8 +144,10 @@ export async function getLinkHealth(db,cards,now=Date.now(),{presentation=false,
     const evaluated=card.checks.map((check,i)=>evaluateCheck(check,linked[i],beats.get(check.nodeId),now));
     const health=combineChecks(evaluated,card.latencyMode);
     if(!presentation) return [card.nodeId,health];
-    const losses=linked.map(row=>recentPacketLoss(row,now)).filter(n=>n!==null);
-    const visual={warning:curveSeverity(losses.length?Math.max(...losses):null,health.latencyMs,card.latencyColor,card.checks,evaluated),sourceOffline:health.sourceOffline};
+    // Keep measured packet loss and reported probe failure separate. Both
+    // affect presentation, without turning a TCP timeout into lost packets.
+    const impairments=linked.flatMap(row=>[recentPacketLoss(row,now),recentProbeFailure(row,now)]).filter(n=>n!==null);
+    const visual={warning:curveSeverity(impairments.length?Math.max(...impairments):null,health.latencyMs,card.latencyColor,card.checks,evaluated),sourceOffline:health.sourceOffline};
     if(showChecks&&!health.sourceOffline) visual.checks=linked.filter(Boolean).map(row=>({
       nodeName:row.node_name,taskName:row.task_name,latencyMs:latestSuccess(row,now)
     }));

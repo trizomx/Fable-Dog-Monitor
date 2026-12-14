@@ -216,7 +216,7 @@ function LinkCard({
 	const presentation = link.presentation;
 	const offline = presentation?.sourceOffline === true || confirmedTrafficOffline(server);
 	const currentReadout = subscriptionTraffic([undefined], false, [server], Date.now()).readoutRates;
-	const displayRates = useHeldLinkReadout(currentReadout, !offline, server.id);
+	const displayRates = useHeldLinkReadout(currentReadout, !offline, server.id, JSON.stringify(key));
 	const warning = presentation?.warning;
 	const badge = offline ? "offline" : warning;
 	const name = link.name ?? server.name;
@@ -466,13 +466,17 @@ function SubscriptionCard({ link, nodes, noteReadout }: {
 	const contributors = JSON.stringify(link.allowPartialOnline ?
 		members.flatMap(node => node && !confirmedTrafficOffline(node) ? [node.id] : []) :
 		link.serviceNodeIds);
-	const displayRates = useHeldLinkReadout(readoutRates, !offline && members.every(Boolean), contributors);
+	const displayRates = useHeldLinkReadout(
+		readoutRates, !offline && members.every(Boolean),
+		JSON.stringify([link.serviceNodeIds, contributors]),
+		JSON.stringify([monitorOrigin, authorization, historySession, "subscription", link.id]),
+	);
 	const hasDisplayRates = displayRates !== null;
 	useLayoutEffect(() => {
 		noteReadout(link, hasDisplayRates);
 		return () => noteReadout(link, false);
 	}, [hasDisplayRates, link, noteReadout]);
-	const plotScope = JSON.stringify([...key, members.map(member => member?.id ?? null)]);
+	const plotScope = JSON.stringify([...key, members.map(member => member?.id ?? null), denied]);
 	return <article className={offline ? "link-card is-offline" : "link-card"} data-subscription-card="">
 		<header>
 			<div className="link-heading">
@@ -498,7 +502,7 @@ function SubscriptionCard({ link, nodes, noteReadout }: {
 				{(showTrend || trendStarted) && <div className="h-full" hidden={!showTrend}>
 					<CaliLinkTrafficChart key={plotScope} displayScope={plotScope}
 						points={curvePoints} haloMembers={members} haloPartial={link.allowPartialOnline} awaitingSeed={awaitingSeed}
-						countPlaceholderTime restoreCurve={restoreCurve} label={t("serviceLinks.trend")} />
+						countPlaceholderTime restoreCurve={restoreCurve} holdCachedPlot={canReuse} label={t("serviceLinks.trend")} />
 				</div>}
 			</div>
 			{offline && <span className="link-offline-empty">—</span>}

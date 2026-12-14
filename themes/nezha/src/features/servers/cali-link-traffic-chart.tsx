@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Liveline, type LivelinePoint } from "liveline";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { WebSocketContext } from "@/context/websocket-context";
 import { LinkCollapseGroup } from "./link-collapse-group";
 import { HALO_SAMPLE_MS, HALO_VISIBLE_MS, haloDisplayStep, haloPreviewSeed, haloTrafficReading } from "@/lib/halo-traffic-display";
 import type { NezhaServer } from "@/types/nezha-api";
@@ -72,6 +73,7 @@ export function CaliLinkTrafficChart({
 	haloPartial = false,
 	awaitingSeed = false,
 	restoreCurve = false,
+	holdCachedPlot = true,
 	countPlaceholderTime = false,
 	label,
 	warning,
@@ -82,17 +84,21 @@ export function CaliLinkTrafficChart({
 	haloPartial?: boolean;
 	awaitingSeed?: boolean;
 	restoreCurve?: boolean;
+	holdCachedPlot?: boolean;
 	countPlaceholderTime?: boolean;
 	label: string;
 	warning?: "warn" | "bad" | null;
 }) {
 	const group = useContext(LinkCollapseGroup);
+	const { homeSnapshotPending } = useContext(WebSocketContext);
 	const useHalo = haloMembers !== undefined;
 	const queryClient = useQueryClient();
-	const [display, setDisplay] = useState<TrafficSample[]>(() =>
+	const [cachedAtMount] = useState<TrafficSample[]>(() =>
 		displayScope ? queryClient.getQueryData<TrafficSample[]>(["halo-plot", displayScope]) ?? [] : []);
+	const [display, setDisplay] = useState(cachedAtMount);
 	useEffect(() => {
 		if (displayScope) {
+			queryClient.setQueryDefaults(["halo-plot"], { gcTime: 30 * 60_000 });
 			if (display.length) queryClient.setQueryData(["halo-plot", displayScope], display);
 			else queryClient.removeQueries({ queryKey: ["halo-plot", displayScope], exact: true });
 		}
@@ -182,17 +188,38 @@ export function CaliLinkTrafficChart({
 	const [phase, setPhase] = useState<"loading" | "animated" | "restored">(
 		restoreCurve ? "restored" : "loading",
 	);
+	const [, expirePlot] = useState(0);
 	const now = Date.now();
-	const rows = (useHalo ? chartRows(display) : raw).filter(row => row.time <= now);
-	const firstVisible = rows.findIndex(row => row.time >= now - HALO_VISIBLE_MS);
-	const ready = firstVisible >= 0 && rows.length - firstVisible >= 2 &&
-		(!awaitingSeed || phase !== "loading");
+	// Freeze the geometry, not the sample timestamps. Only an in-app home
+	// return with a known authorized plot may show the old viewport briefly.
+	const cachedEnd = Date.parse(cachedAtMount[cachedAtMount.length - 1]?.at ?? "");
+	const allMembersOnline = haloMembers?.length && haloMembers.every(member => member?.online === true);
+	const canFreeze = homeSnapshotPending === true && holdCachedPlot && Boolean(displayScope) &&
+		allMembersOnline && Number.isFinite(cachedEnd) && cachedEnd >= now - 30 * 60_000;
+	const cachedRows = canFreeze ? chartRows(cachedAtMount).filter(row => row.time <= cachedEnd) : [];
+	const frozen = cachedRows.filter(row => row.time >= cachedEnd - HALO_VISIBLE_MS).length >= 2;
+	const plotTime = frozen ? cachedEnd : now;
+	const rows = frozen ? cachedRows : (useHalo ? chartRows(display) : raw).filter(row => row.time <= now);
+	const firstVisible = rows.findIndex(row => row.time >= plotTime - HALO_VISIBLE_MS);
+	const freshPair = firstVisible >= 0 && rows.length - firstVisible >= 2;
+	const ready = freshPair && (frozen || !awaitingSeed || phase !== "loading");
+	const expiry = !frozen && freshPair ? rows[rows.length - 2].time + HALO_VISIBLE_MS + 1 : undefined;
+	useEffect(() => {
+		if (expiry === undefined || !visible) return;
+		const timer = setTimeout(() => expirePlot(tick => tick + 1), Math.max(0, expiry - Date.now()));
+		return () => clearTimeout(timer);
+	}, [expiry, visible]);
 	// Keep nearby real points for the native spline's off-edge context;
 	// they do not make a stale window ready.
 	const series: LivelinePoint[] = ready ? rows.slice(Math.max(0, firstVisible - 2))
 		.map(row => ({ time: row.time / 1000, value: row.download })) : [];
 	const value = series[series.length - 1]?.value ?? 0;
-	const referenceValue = trafficReferenceValue(series);
+	const lastReference = useRef<number | undefined>(undefined);
+	const activeReference = trafficReferenceValue(series);
+	useEffect(() => {
+		if (activeReference !== undefined) lastReference.current = activeReference;
+	}, [activeReference]);
+	const referenceValue = activeReference ?? lastReference.current;
 	const membership = useRef<ReturnType<NonNullable<typeof group>["register"]> | null>(null);
 	const start = useRef<() => void>(() => {});
 	start.current = () => {
@@ -239,13 +266,19 @@ export function CaliLinkTrafficChart({
 	}, [group, restoreCurve]);
 
 	useEffect(() => {
-		const eligible = visible && !reduced && phase === "loading";
+		const eligible = visible && !reduced && phase === "loading" && !frozen;
 		const grouped = membership.current?.update(eligible, ready);
-		if (phase !== "loading") {
-			if (phase === "animated" && (!ready || reduced)) setPhase("restored");
+		if (frozen) {
+			if (phase === "loading") setPhase("animated");
 			return;
 		}
-		if (ready && (reduced || restoreCurve)) {
+		if (phase !== "loading") {
+			// A transient gap is not a second intro. Resume this same canvas
+			// with the native reveal progress, even if reversal is half done.
+			if (phase === "restored" && !ready) setPhase("animated");
+			return;
+		}
+		if (ready && (reduced || restoreCurve || grouped === false)) {
 			setPhase("restored");
 			return;
 		}
@@ -253,7 +286,7 @@ export function CaliLinkTrafficChart({
 		const delay = countPlaceholderTime ? Math.max(0, 500 - (performance.now() - startedAt.current)) : 500;
 		const timer = setTimeout(() => start.current(), delay);
 		return () => clearTimeout(timer);
-	}, [countPlaceholderTime, group, phase, ready, reduced, restoreCurve, visible]);
+	}, [countPlaceholderTime, frozen, group, phase, ready, reduced, restoreCurve, visible]);
 
 	return (
 		<div
@@ -265,7 +298,7 @@ export function CaliLinkTrafficChart({
 			aria-hidden={!ready || undefined}
 		>
 			<Liveline
-				data={ready && phase !== "loading" ? series : []}
+				data={ready && (phase !== "loading" || frozen) ? series : []}
 				value={value}
 				referenceLine={referenceValue === undefined ? undefined : { value: referenceValue }}
 				theme={dark ? "dark" : "light"}
@@ -282,9 +315,10 @@ export function CaliLinkTrafficChart({
 				quietLine
 				lineWidth={1.5}
 				padding={TRACK_PADDING}
-				loading={phase === "loading" && !reduced}
+				loading={!frozen && (phase === "loading" || !ready)}
 				suspended={!visible}
-				instantReveal={phase === "restored"}
+				instantReveal={frozen || (phase === "restored" && ready)}
+				frozenTime={frozen ? cachedEnd / 1_000 : undefined}
 			/>
 		</div>
 	);

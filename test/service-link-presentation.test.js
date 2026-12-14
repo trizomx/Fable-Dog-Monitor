@@ -7,10 +7,24 @@ import { initDatabase } from '../src/database/schema.js';
 import { buildHistoryId } from '../src/database/indexOptimization.js';
 import { KOMARI_COMPAT_PACKAGE, KOMARI_NODES_PATH } from '../src/plugins/komariCompat/package.js';
 import { SERVICE_LINKS_PACKAGE } from '../src/plugins/serviceLinks/package.js';
+import { curveSeverity, recentPacketLoss, recentProbeFailure } from '../src/plugins/serviceLinks/composition.js';
 const visible='00000000-0000-4000-8000-000000000001',blank='00000000-0000-4000-8000-000000000002';
 
+test('Halo failure ratio counts only reported valid samples in the last ten minutes', () => {
+  const now=1_000_000;
+  const row=values=>({checked_at:values.at(-1)?.[0],link_observations:JSON.stringify(values)});
+  assert.equal(recentProbeFailure(null,now),null);
+  assert.equal(recentProbeFailure(row([[now-600_001,0]]),now),null);
+  assert.equal(recentProbeFailure(row([[now-600_001,0],[now-600_000,1],[now-60_000,null],[now-1_000,1]]),now),0);
+  assert.equal(recentProbeFailure(row([[now-600_000,0],[now-1_000,1]]),now),50);
+  assert.equal(recentProbeFailure(row([[now-1_000,1],[now+30_001,0]]),now),0);
+  const tcpFailure=row([[now-1_000,0],[now,1]]);
+  assert.equal(recentPacketLoss(tcpFailure,now),null,'a reported TCP failure is not a packet count');
+  assert.equal(recentProbeFailure(tcpFailure,now),50);
+  assert.equal(recentProbeFailure({...tcpFailure,checked_at:now+1},now),null,'inconsistent history is ignored');
+});
+
 test('Cali link view keeps the standard API and prior link view intact, gates details and applies strict evidence', async t => {
-  const {curveSeverity, recentPacketLoss}=await import('../src/plugins/serviceLinks/composition.js');
   const mf = new Miniflare({ modules:true, script:'export default {fetch(){return new Response()}}', d1Databases:['DB'] });
   t.after(() => mf.dispose());
   const DB=await mf.getD1Database('DB'), env={DB,API_SECRET:'synthetic-recovery-only'}, ctx={waitUntil(){}};
@@ -40,12 +54,16 @@ test('Cali link view keeps the standard API and prior link view intact, gates de
   const send=(checked_at,ok,id=task.id,latency=17,extra={})=>post('/update/monitors',{schema:1,results:[{id,revision:1,checked_at,ok,latency_ms:ok?latency:null,code:ok?'ok':'timeout',...extra}]},
     {Authorization:'Bearer '+env.API_SECRET,'X-Server-ID':blank});
   assert.equal((await card('&checks=1')).health.state,'unknown');
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:null,sourceOffline:false},'missing is not a failure');
   for(const offset of [-180000,-120000,-60000]) assert.equal((await (await send(now+offset,false)).json()).accepted.length,1);
   assert.equal((await card('&checks=1')).health.state,'fault');
-  assert.deepEqual((await card('&checks=2')).presentation,{warning:null,sourceOffline:false},'socket failure is not measured packet loss');
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:'bad',sourceOffline:false},'reported TCP failures color the curve even without packet counters');
   assert.equal('presentation' in await card(''),false);
   assert.equal('health' in await card(''),false);
   assert.equal((await (await send(now-5000,true)).json()).accepted.length,1);
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:'bad',sourceOffline:false},'recent failures still count after one successful probe');
+  // A fresh window with only the latest success isolates the latency-rule cases below.
+  await DB.prepare('UPDATE monitor_results SET link_observations=json_array(json_extract(link_observations,\'$[#-1]\')) WHERE task_id=? AND node_id=?').bind(task.id,blank).run();
   assert.deepEqual((await card('&checks=2')).presentation,{warning:'warn',sourceOffline:false});
   assert.equal((await admin('set_service_links',{showChecks:true})).status,200);
   const shown=(await card('&checks=2')).presentation;

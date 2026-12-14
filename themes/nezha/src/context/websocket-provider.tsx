@@ -40,6 +40,7 @@ const maxRetryDelay = 30_000;
 const requestTimeout = 15_000;
 const resumeStatusGrace = 15_000;
 const visitorHelloTimeout = 3_000;
+const homeRestoreGrace = 8_000;
 
 function retryDelay(attempt: number) {
 	return Math.min(maxRetryDelay, 1000 * 2 ** attempt);
@@ -50,11 +51,19 @@ type CachedSnapshot = {
 	display?: DashboardDisplay;
 };
 
+type ScopedFrame = {
+	scope: string | null;
+	identity: string;
+	data: NezhaWebsocketResponse | null;
+	pending?: boolean;
+};
+
 export function WebSocketProvider({ children }: { children: ReactNode }) {
 	const detailId = useMatch("/server/:id")?.params.id ?? null;
 	const home = !!useMatch("/");
 	const scope = detailId ?? (home ? "all" : null);
 	const config = useSiteConfig();
+	const identity = JSON.stringify([config.authorization, config.historySession]);
 	// Isolate subscribers by route and session; detail pages keep their original feed.
 	const trafficScope = useMemo(
 		() => ({
@@ -83,8 +92,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		authorization: trafficScope.authorization,
 		historySession: trafficScope.historySession,
 		scopes: new Map<string, CachedSnapshot>(),
+		homeFrame: null as NezhaWebsocketResponse | null,
 	});
-	const [frame, setFrame] = useState<NezhaWebsocketResponse | null>(null);
+	const [scopedFrame, setScopedFrame] = useState<ScopedFrame | null>(null);
+	const currentFrame = scopedFrame?.scope === scope && scopedFrame.identity === identity ? scopedFrame : null;
+	const returningHome = !currentFrame && home &&
+		snapshots.current.authorization === config.authorization &&
+		snapshots.current.historySession === config.historySession ? snapshots.current.homeFrame : null;
+	const frame = currentFrame?.data ?? returningHome;
+	const homeSnapshotPending = Boolean(currentFrame?.pending || returningHome);
 	const [frames, setFrames] = useState<NezhaWebsocketResponse[]>([]);
 	const [connected, setConnected] = useState(false);
 	const [visitorFeed, setVisitorFeed] = useState<VisitorFeed>("waiting");
@@ -115,8 +131,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	}, [detailId, frame?.servers, history.data]);
 
 	useEffect(() => {
+		const setFrame = (data: NezhaWebsocketResponse | null, pending = false) =>
+			setScopedFrame({ scope, identity, data, pending });
 		setLoadError(null);
-		setFrame(null);
 		setFrames([]);
 		if (
 			snapshots.current.authorization !== trafficScope.authorization ||
@@ -126,7 +143,24 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				authorization: trafficScope.authorization,
 				historySession: trafficScope.historySession,
 				scopes: new Map(),
+				homeFrame: null,
 			};
+		}
+		const previousHome = home ? snapshots.current.homeFrame : null;
+		let awaitingFreshHome = previousHome !== null;
+		let restoreTimer: number | undefined;
+		const finishHomeRestore = () => {
+			awaitingFreshHome = false;
+			window.clearTimeout(restoreTimer);
+			restoreTimer = undefined;
+		};
+		setFrame(previousHome, awaitingFreshHome);
+		if (awaitingFreshHome) {
+			restoreTimer = window.setTimeout(() => {
+				// Still wait for a current snapshot, but stop presenting old
+				// online status if the return request stalls or fails.
+				if (awaitingFreshHome) setFrame(null);
+			}, homeRestoreGrace);
 		}
 		if (!scope) return;
 		setVisitorFeed(navigator.onLine === false ? null : "waiting");
@@ -162,7 +196,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			window.clearTimeout(publishTimer);
 			window.clearTimeout(statusTimer);
 			publishTimer = statusTimer = undefined;
-			if (!cached) return;
+			if (!cached || awaitingFreshHome) return;
 			const snapshot = projectSnapshot(cached.nodes.values(), cached.display);
 			if (snapshot.now < keepOnlineUntil) {
 				for (const server of snapshot.servers) {
@@ -175,6 +209,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			previouslyOnline = new Set(
 				snapshot.servers.filter((server) => server.online).map(({ id }) => id),
 			);
+			if (home) snapshots.current.homeFrame = snapshot;
 			setFrame(snapshot);
 			const expires = snapshot.servers.reduce(
 				(earliest, server) =>
@@ -383,6 +418,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				snapshotAttempts = 0;
 				setLoadError(null);
 				resumeOnlineStatus();
+				finishHomeRestore();
 				publish();
 				if (nodes.size === 0) {
 					closeSocket();
@@ -396,6 +432,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					[401, 403, 404].includes(cause.status)
 				) {
 					accessDenied = true;
+					finishHomeRestore();
+					if (home) snapshots.current.homeFrame = null;
 					stop();
 					cached = undefined;
 					snapshots.current.scopes.delete(scope!);
@@ -454,6 +492,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		start();
 		return () => {
 			active = false;
+			finishHomeRestore();
 			stop();
 			resume.current = () => {};
 			document.removeEventListener("visibilitychange", onVisibility);
@@ -463,6 +502,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	}, [
 		config.frontend_ws_timeout_minutes,
 		detailId,
+		home,
+		identity,
 		scope,
 		trafficScope,
 		trafficListeners,
@@ -472,12 +513,14 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		<WebSocketContext.Provider
 			value={{
 				lastData: frame,
+				homeSnapshotPending,
 				visitorFeed,
 				connected,
 				messageHistory:
-					frames.length < 30
-						? [...frames, ...seededFrames].slice(0, 30)
-						: frames,
+					!detailId || !currentFrame ? [] :
+						frames.length < 30
+							? [...frames, ...seededFrames].slice(0, 30)
+							: frames,
 				reconnect: () => resume.current(),
 				loadError,
 				subscribeLinkTraffic,

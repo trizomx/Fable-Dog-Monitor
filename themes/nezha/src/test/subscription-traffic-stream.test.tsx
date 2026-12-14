@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
 import { useContext } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { WebSocketContext } from "@/context/websocket-context";
 import { WebSocketProvider } from "@/context/websocket-provider";
@@ -168,7 +168,10 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 		expect(page.engine.loading).toBe(false);
 		expect(page.engine.instantReveal).toBe(false);
 		await page.suspend(delay);
-		if (delay > 600_000) expect(page.engine.data).toHaveLength(0);
+		if (delay > 600_000) {
+			expect(page.engine.data).toHaveLength(0);
+			expect(page.engine.loading).toBe(true);
+		}
 		else expect(page.chart.closest("[hidden]")).toBeNull();
 		await page.batch(a, sample(Date.now(), 6));
 		if (delay > 600_000) {
@@ -178,7 +181,7 @@ test.each([[4_000, 200], [780_000, 200], [780_000, 503]])(
 			expect(page.speeds()).toEqual([6, 7]);
 			await tick(3_100);
 			expect(page.engine.data.length).toBeGreaterThanOrEqual(2);
-			expect(page.engine.instantReveal).toBe(true);
+			expect(page.engine.instantReveal).toBe(false);
 		} else {
 			expect(page.engine.instantReveal).toBe(false);
 		}
@@ -325,7 +328,7 @@ test("the Halo display holds fresh speeds every three seconds without adding rea
 	expect(page.speeds()).toEqual([2, 4]);
 });
 
-test("a refreshed shared preview restores a sleeping canvas without replaying first collapse", async () => {
+test("a refreshed shared preview morphs the same sleeping canvas without waiting for a new intro", async () => {
 	await open(boot);
 	const client = new QueryClient();
 	const state = (latest: number, speed: number, preview: boolean) =>
@@ -358,7 +361,104 @@ test("a refreshed shared preview restores a sleeping canvas without replaying fi
 	ui.rerender(chart(state(now,22,true),now,22));
 	await tick(150);
 	expect(lastPlot().data.filter(p=>p.time >= (Date.now()-32_000)/1000).length).toBeGreaterThanOrEqual(9);
-	expect(lastPlot().instantReveal).toBe(true);
+	expect(lastPlot().instantReveal).toBe(false);
 	expect(lastPlot().loading).toBe(false);
 	expect(ui.container.querySelector("canvas")).toBe(canvas);
+});
+
+test.each([400, 8_100])("long detail return isolates totals and new home traffic (%i ms fetch)", async (waitMs) => {
+	vi.useFakeTimers({ now: t });
+	vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+	class RouteSocket {
+		static OPEN = 1;
+		readyState = 1;
+		close() {}
+		send() {}
+	}
+	vi.stubGlobal("WebSocket", RouteSocket);
+	let homeCalls = 0;
+	let linksCalls = 0;
+	let finishHome: (response: Response) => void = () => { throw Error("no home request"); };
+	const homeResponse = (now: number, latest: number) => Response.json({
+		servers: [a, b].map(id => ({ id, name: id, report_interval: 2 })),
+		latestReportUpdates: [a, b].map(id => ({
+			serverId: id, samples: [sample(now - 2_000, 2), sample(now, latest)],
+		})),
+	});
+	vi.stubGlobal("fetch", async (input: string) => {
+		const url = new URL(input);
+		if (url.pathname === "/api/servers") {
+			if (++homeCalls === 1) return homeResponse(t, 4);
+			return new Promise<Response>(resolve => { finishHome = resolve; });
+		}
+		if (url.pathname === "/api/server")
+			return Response.json({ id: a, name: a, timestamp: t, latestReportUpdates: boot });
+		if (url.pathname === "/compat/komari/api/nodes") {
+			linksCalls++;
+			return Response.json({
+			status: "success", data: [{
+				id: "p_" + "a".repeat(32), name: "subscription", kind: "subscription",
+				serviceNodeIds: [a, b], allowPartialOnline: false, subscription: { available: false },
+			}],
+			});
+		}
+		if (url.pathname === "/api/history/all") return Response.json([]);
+		throw Error(url.pathname);
+	});
+	const homeFrames: (string | undefined)[] = [];
+	function Probe({ home }: { home: boolean }) {
+		const navigate = useNavigate();
+		const { lastData, homeSnapshotPending } = useContext(WebSocketContext);
+		const states = lastData?.servers.map(node => node.online ? "up" : "down").join(",");
+		if (home) homeFrames.push(states);
+		return <>
+			<output data-states={states} data-pending={homeSnapshotPending} />
+			<button onClick={() => navigate(home ? "/server/" + a : "/")}>Go</button>
+			{home && <Dashboard />}
+		</>;
+	}
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { container } = render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter><WebSocketProvider><Routes>
+				<Route path="/" element={<Probe home />} />
+				<Route path="/server/:id" element={<Probe home={false} />} />
+			</Routes></WebSocketProvider></MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const output = () => container.querySelector("output")!;
+	const metrics = () => [...container.querySelectorAll(".link-metric strong")].map(el => el.textContent);
+	const go = () => act(() => container.querySelector("button")!.click());
+	await tick(5); await tick(5); await tick(90);
+	expect(output().dataset.states).toBe("up,up");
+	expect(metrics()).toEqual(["0.00", "8.00"]);
+	const beforeDetail = linksCalls;
+	go();
+	await tick(12 * 60_000);
+	expect(homeCalls).toBe(1);
+	expect(linksCalls).toBe(beforeDetail); // No list polling off the dashboard.
+	expect(client.getQueriesData({ queryKey: ["service-links"] }).some(([, list]) => Boolean(list))).toBe(true);
+	expect(container.querySelector("canvas")).toBeNull();
+
+	homeFrames.length = 0;
+	go();
+	await tick(5); await tick(5); await tick(90);
+	expect(homeCalls).toBe(2);
+	expect(output().dataset.states).toBe("up,up");
+	expect(output().dataset.pending).toBe("true");
+	expect(metrics()).toEqual(["0.00", "8.00"]); // Last authorized numbers, not synthetic points.
+	expect(homeFrames.filter(Boolean)).toEqual(homeFrames.filter(frame => frame === "up,up"));
+
+	await tick(waitMs);
+	if (waitMs > 8_000) {
+		expect(output().dataset.states).toBeUndefined();
+		expect(output().dataset.pending).toBe("false");
+	}
+	act(() => finishHome(homeResponse(Date.now(), 7)));
+	await tick(5); await tick(5); await tick(90);
+	expect(homeCalls).toBe(2);
+	expect(output().dataset.states).toBe("up,up");
+	expect(output().dataset.pending).toBe("false");
+	expect(metrics()).toEqual(["0.00", "14.00"]);
 });

@@ -8,6 +8,7 @@ export type VisitorFeed = number | null | "waiting" | "fallback";
 export interface WebSocketContextType {
 	visitorFeed: VisitorFeed;
 	lastData: NezhaWebsocketResponse | null;
+	homeSnapshotPending?: boolean;
 	connected: boolean;
 	messageHistory: NezhaWebsocketResponse[];
 	reconnect: () => void;

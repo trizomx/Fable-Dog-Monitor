@@ -57,7 +57,7 @@ test('release fixture: actual chain-card API with three active clients on local 
   const cards=nodes.map(nodeId=>({nodeId,checks:[{nodeId,taskId:task.id,latencyThresholdMs:500,lossThresholdPercent:10}]}));
   assert.equal((await admin('set_service_links',{enabled:true,cards,showChecks:true})).status,200);
   for(const node of nodes) {
-    const response=await post('/update/monitors',{schema:1,results:[{id:task.id,revision:task.revision,checked_at:now,
+    const response=await post('/update/monitors',{schema:1,results:[{id:task.id,revision:task.revision,checked_at:now-65_000,
       ok:true,code:'ok',latency_ms:19}]},{Authorization:'Bearer '+mode.API_SECRET,'X-Server-ID':node});
     assert.equal(response.status,200,await response.clone().text());
     assert.equal((await response.json()).accepted.length,1);
@@ -73,6 +73,13 @@ test('release fixture: actual chain-card API with three active clients on local 
   assert.equal(hot,0);
   assert.equal(sharedReads,3);
   console.log('actual HTTP API: 3 concurrent pages, 14 fresh 19ms cards/page, '+sharedReads+' snapshot reads and zero per-node reads');
+  const timedOut=await post('/update/monitors',{schema:1,results:[{id:task.id,revision:task.revision,
+    checked_at:now,ok:false,code:'timeout',latency_ms:null}]},{Authorization:'Bearer '+mode.API_SECRET,'X-Server-ID':nodes[0]});
+  assert.equal((await timedOut.json()).accepted.length,1);
+  const afterTimeout=(await (await req(path)).json()).data;
+  assert.equal(afterTimeout.find(card=>card.node.uuid===nodes[0]).presentation.warning,'bad');
+  assert.ok(afterTimeout.filter(card=>card.node.uuid!==nodes[0]).every(card=>card.presentation.warning===null));
+  assert.equal(sharedReads,4,'the new ratio reuses the existing shared snapshot');
   const sub=await admin('set_link_subscription',{url:'https://quota.fixture.example.com/synthetic',name:'offline fixture',card:{
     published:true,estimateEnabled:true,estimateNodes:[nodes[0]],allowPartialOnline:false,name:'Standalone subscription'
   }});

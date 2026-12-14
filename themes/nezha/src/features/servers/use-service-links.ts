@@ -144,7 +144,9 @@ export function useServiceLinks(enabled: boolean, warmWhenClosed = false, preloa
 				}
 			},
 			retry: false,
-			gcTime: 5 * 60_000,
+			// Route remounts can still use the last authorized list while the normal
+			// active refetch checks current membership and policy.
+			gcTime: 30 * 60_000,
 		}),
 		enabled,
 		refetchInterval: 60_000,
