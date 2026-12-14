@@ -9,11 +9,17 @@ const unknown=(sourceOffline=false)=>({state:'unknown',latencyMs:null,sourceOffl
 const key=({nodeId,taskId})=>nodeId+':'+taskId;
 const between=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
 
-export function parseLatencyColor(value) {
-  if (value===undefined) return {};
+function parseColorRule(value) {
   const {enabled,referenceMs=50,redOffsetMs=20}=value??{};
   if(typeof enabled!=='boolean'||!between(referenceMs,0,10000)||!between(redOffsetMs,0.1,10000)) return null;
-  return {latencyColor:{enabled,referenceMs,redOffsetMs}};
+  return {enabled,referenceMs,redOffsetMs};
+}
+
+export function parseLatencyColor(value) {
+  if (value===undefined) return {};
+  const rule=parseColorRule(value),mode=value?.mode;
+  if(!rule||(mode!==undefined&&mode!=='aggregate'&&mode!=='perCheck')) return null;
+  return {latencyColor:{...rule,...(mode===undefined?{}:{mode})}};
 }
 
 export function parseComposition(card) {
@@ -27,7 +33,9 @@ export function parseComposition(card) {
       ||!between(latencyThresholdMs,1,10000)||!between(lossThresholdPercent,0,100)) return null;
     const pair=key({nodeId,taskId}).toLowerCase();
     if(unique.has(pair)) return null;
-    unique.add(pair); checks.push({nodeId,taskId,latencyThresholdMs,lossThresholdPercent});
+    const color=row.latencyColor===undefined?undefined:parseColorRule(row.latencyColor);
+    if(color===null) return null;
+    unique.add(pair); checks.push({nodeId,taskId,latencyThresholdMs,lossThresholdPercent,...(color?{latencyColor:color}:{})});
   }
   return {latencyMode,checks};
 }
@@ -50,14 +58,20 @@ export function recentPacketLoss(row,now,window=600000) {
   return sent?100*lost/sent:null;
 }
 
-export function curveSeverity(loss,latency,rule) {
-  const lossLevel=loss===null?0:loss>=3?2:loss>=1?1:0;
+function delayColorLevel(latency,rule) {
   const {enabled,referenceMs,redOffsetMs}=rule??{};
-  const latencyLevel=enabled===true&&between(latency,0,Number.MAX_SAFE_INTEGER)&&
+  return enabled===true&&between(latency,0,Number.MAX_SAFE_INTEGER)&&
     between(referenceMs,0,10000)&&between(redOffsetMs,.1,10000)
     ?latency>=referenceMs+redOffsetMs?2:latency>referenceMs?1:0
     :0;
-  const level=Math.max(lossLevel,latencyLevel);
+}
+
+export function curveSeverity(loss,latency,rule,checks=[],evaluated=[]) {
+  const lossLevel=loss===null?0:loss>=3?2:loss>=1?1:0;
+  const delayLevel=rule?.mode==='perCheck'
+    ?rule.enabled===true?Math.max(0,...checks.map((check,i)=>delayColorLevel(evaluated[i]?.latencyMs,check.latencyColor))):0
+    :delayColorLevel(latency,rule);
+  const level=Math.max(lossLevel,delayLevel);
   return level===2?'bad':level===1?'warn':null;
 }
 
@@ -116,10 +130,11 @@ export async function getLinkHealth(db,cards,now=Date.now(),{presentation=false,
   }
   return new Map(cards.filter(c=>c.checks?.length).map(card=>{
     const linked=card.checks.map(check=>byPair.get(key(check)));
-    const health=combineChecks(card.checks.map((check,i)=>evaluateCheck(check,linked[i],beats.get(check.nodeId),now)),card.latencyMode);
+    const evaluated=card.checks.map((check,i)=>evaluateCheck(check,linked[i],beats.get(check.nodeId),now));
+    const health=combineChecks(evaluated,card.latencyMode);
     if(!presentation) return [card.nodeId,health];
     const losses=linked.map(row=>recentPacketLoss(row,now)).filter(n=>n!==null);
-    const visual={warning:curveSeverity(losses.length?Math.max(...losses):null,health.latencyMs,card.latencyColor),sourceOffline:health.sourceOffline};
+    const visual={warning:curveSeverity(losses.length?Math.max(...losses):null,health.latencyMs,card.latencyColor,card.checks,evaluated),sourceOffline:health.sourceOffline};
     if(showChecks&&!health.sourceOffline) visual.checks=linked.filter(Boolean).map(row=>({
       nodeName:row.node_name,taskName:row.task_name,latencyMs:latestSuccess(row,now)
     }));

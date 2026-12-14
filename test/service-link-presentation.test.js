@@ -37,7 +37,7 @@ test('Cali link view keeps the standard API and prior link view intact, gates de
   assert.equal((await admin('set_service_links',{enabled:true,cards})).status,200);
   const path=KOMARI_NODES_PATH+'?view=service-links';
   const card=async mode=>(await (await req(path+mode)).json()).data[0];
-  const send=(checked_at,ok)=>post('/update/monitors',{schema:1,results:[{id:task.id,revision:1,checked_at,ok,latency_ms:ok?17:null,code:ok?'ok':'timeout'}]},
+  const send=(checked_at,ok,id=task.id,latency=17,extra={})=>post('/update/monitors',{schema:1,results:[{id,revision:1,checked_at,ok,latency_ms:ok?latency:null,code:ok?'ok':'timeout',...extra}]},
     {Authorization:'Bearer '+env.API_SECRET,'X-Server-ID':blank});
   assert.equal((await card('&checks=1')).health.state,'unknown');
   for(const offset of [-180000,-120000,-60000]) assert.equal((await (await send(now+offset,false)).json()).accepted.length,1);
@@ -63,5 +63,33 @@ test('Cali link view keeps the standard API and prior link view intact, gates de
     const links=await (await req(path+'&checks=2&pools=1')).json();
     assert.deepEqual(links.data.map(link=>link.node.uuid),orderedCards.map(card=>card.nodeId),'front-end API honors edited card order');
   }
+
+  const other=(await (await admin('monitorSave',{task:{...definition,name:'ICMP return',kind:'icmp',target:'example.net'}})).json()).task;
+  const otherCheck={...c,taskId:other.id};
+  const global={enabled:true,referenceMs:100,redOffsetMs:20};
+  const fast={enabled:true,referenceMs:15,redOffsetMs:2};
+  const slow={enabled:true,referenceMs:30,redOffsetMs:5};
+  const perCheckCard={nodeId:visible,latencyMode:'max',latencyColor:{...global,mode:'perCheck'},checks:[
+    {...c,latencyColor:fast},{...otherCheck,latencyColor:slow},
+  ]};
+  const save=card=>admin('set_service_links',{cards:[card]});
+  const visualWarning=async()=>(await card('&checks=2')).presentation.warning;
+  assert.equal((await save(perCheckCard)).status,200);
+  assert.equal(await visualWarning(),'bad','17 ms reaches the first check red threshold even with the other check missing');
+  assert.deepEqual((await card('&checks=1')).health,{state:'unknown',latencyMs:null,sourceOffline:false},'legacy aggregate health is unchanged');
+  assert.equal((await (await send(now-64000,true,other.id,34,{packets_sent:4,packets_lost:0})).json()).accepted.length,1);
+  assert.equal(await visualWarning(),'bad','orange on the second check does not override red');
+  assert.equal((await save({...perCheckCard,checks:[{...c,latencyColor:{...fast,enabled:false}},perCheckCard.checks[1]]})).status,200);
+  assert.equal(await visualWarning(),'warn','the enabled second check independently turns the curve orange');
+  assert.equal((await save({...perCheckCard,latencyColor:global})).status,200);
+  assert.equal(await visualWarning(),null,'omitting mode keeps the legacy card-level thresholds');
+  assert.equal((await save({...perCheckCard,latencyColor:{...global,mode:'invalid'}})).status,400);
+  assert.equal((await save({...perCheckCard,checks:[{...c,latencyColor:{...fast,redOffsetMs:0}},otherCheck]})).status,400);
+  assert.equal((await save({...perCheckCard,checks:[{...c,latencyColor:{...fast,referenceMs:0}},otherCheck]})).status,200);
+  assert.equal(await visualWarning(),'bad','zero is a valid latency reference');
+  assert.equal((await save({...perCheckCard,latencyColor:{...perCheckCard.latencyColor,enabled:false}})).status,200);
+  assert.equal(await visualWarning(),null,'card-wide switch pauses all latency rules');
+  assert.equal((await (await send(now-3000,true,other.id,20,{packets_sent:4,packets_lost:1})).json()).accepted.length,1);
+  assert.equal(await visualWarning(),'bad','measured packet loss applies even when latency coloring is off');
 
 });
