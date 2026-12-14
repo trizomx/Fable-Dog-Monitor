@@ -17,7 +17,7 @@ export function ServiceLinkSubscriptionQuota({ subscription }: { subscription: S
 	const estimate = approximate || incomplete;
 	const balance = size(remaining);
 	const fraction = remaining / quota;
-	const title = incomplete ? undefined : estimate ? t(key + "approximate") : t(key + "remaining");
+	const title = t("serviceLinks.remaining");
 	const rings = <>
 		<span className="link-usage-value"><strong>{estimate ? "≈" : ""}{balance[0]}</strong><small>{balance[1]}</small></span>
 		<svg className="link-ring" viewBox="0 0 36 36" aria-hidden="true"

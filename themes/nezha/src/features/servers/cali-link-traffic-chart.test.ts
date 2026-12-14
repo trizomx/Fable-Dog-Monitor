@@ -1,25 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-	mergeTrafficSamples,
-	trafficWindowSecs,
-	trafficPlotRange,
-} from "./cali-link-traffic-chart";
+import { mergeTrafficSamples, trafficReferenceValue } from "./cali-link-traffic-chart";
 
 const now = 1_800_000_000_000;
-const rows = (...ages: number[]) =>
-	ages.map((age) => ({ time: now - age * 1000, download: 1 }));
-
-describe("Cali traffic chart window", () => {
-	it("preserves the original 30 seconds for frequent samples", () => {
-		expect(trafficWindowSecs(rows(12, 3), now)).toBe(30);
-		expect(trafficWindowSecs(rows(0), now)).toBe(30);
-	});
-	it("keeps multiple real samples visible for slower Fable intervals", () => {
-		expect(trafficWindowSecs(rows(61, 1), now)).toBe(150);
-		expect(trafficWindowSecs(rows(245, 185), now)).toBe(248);
-		expect(trafficWindowSecs(rows(1000, 1), now)).toBe(600);
-	});
-});
 
 describe("Cali traffic sample continuity", () => {
 	it("orders history and new points and keeps the last live value for the same timestamp", () => {
@@ -35,21 +17,25 @@ describe("Cali traffic sample continuity", () => {
 			),
 		).toEqual([sample(120, 1), sample(60, 4), sample(0, 5)]);
 	});
-	it("does not snap back to 30 seconds when a fast catch-up follows a slow report", () => {
-		expect(trafficWindowSecs(rows(61, 1, 0), now)).toBe(150);
-	});
 });
 
-describe("Liveline raw peak isolation", () => {
-	it("keeps the existing 3 Mbps reference for a low range", () => {
-		expect(trafficPlotRange(rows(12, 3), 1, now)).toEqual({ min: 0.76, max: 3.24 });
+describe("Liveline native vertical reference", () => {
+	const point = (time: number, value: number) => ({ time, value });
+
+	it("uses no reference when there is not yet a series to plot", () => {
+		expect(trafficReferenceValue([])).toBeUndefined();
 	});
-	it("keeps a peak from an intermediate real report even if the tip is now low", () => {
-		const raw = [...rows(12), { time: now - 8_000, download: 189 }, ...rows(3)];
-		expect(trafficPlotRange(raw, 3, now)).toEqual({ min: -22.68, max: 211.68 });
+
+	it("uses the original 3 Mbps reference for a calm window, including exactly 3 Mbps", () => {
+		expect(trafficReferenceValue([point(100, 1), point(112, 3)])).toBe(3);
 	});
-	it("does not use old points outside the logical peak window", () => {
-		const raw = [{ time: now - 300_000, download: 189 }, ...rows(45, 15, 9, 3)];
-		expect(trafficPlotRange(raw, 1, now)).toEqual({ min: 0.76, max: 3.24 });
+
+	it("uses zero when an intermediate plotted sample spikes even if the latest sample is low", () => {
+		expect(trafficReferenceValue([point(100, 1), point(104, 189), point(112, 1)])).toBe(0);
+	});
+
+	it("keeps the exact 30-second edge but ignores older spline context for the reference", () => {
+		expect(trafficReferenceValue([point(79, 189), point(100, 1), point(110, 1)])).toBe(3);
+		expect(trafficReferenceValue([point(80, 189), point(100, 1), point(110, 1)])).toBe(0);
 	});
 });

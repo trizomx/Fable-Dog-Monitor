@@ -35,26 +35,6 @@ export function mergeTrafficSamples(
 		.map(([, point]) => point);
 }
 
-type TrafficChartRow = { time: number; download: number };
-
-export function trafficWindowSecs(rows: TrafficChartRow[], now: number) {
-	if (rows.length < 2) return 30;
-	const last = rows[rows.length - 1].time;
-	const prev = rows[rows.length - 2].time;
-	// Preserve the 30-second logical peak lookback for frequent reports, but
-	// allow it to span both real samples at Fable's slower report intervals.
-	// A fast catch-up point must not instantly replace a wider existing span.
-	const recentGaps = rows
-		.slice(-4)
-		.slice(1)
-		.map(
-			(row, i) =>
-				(row.time - rows[Math.max(0, rows.length - 4) + i].time) / 1000,
-		);
-	const gap = Math.max(0, (last - prev) / 1000, ...recentGaps);
-	return Math.min(600, Math.max(30, gap * 2.5, (now - prev) / 1000 + 3));
-}
-
 function chartRows(samples: TrafficSample[]) {
 	return samples.flatMap(({ at, speed }) => {
 		const time = Date.parse(at);
@@ -65,32 +45,18 @@ function chartRows(samples: TrafficSample[]) {
 }
 
 const TRACK_PADDING = { top: 4, right: 0, bottom: 2, left: 4 };
-const SCALE_FUTURE_RATIO = 0.015;
+const TRACK_WINDOW_SECONDS = 30;
+const LOW_TRAFFIC_REFERENCE_MBPS = 3;
 
-// Keep the existing raw-data peak/3 Mbps baseline independent of Liveline's
-// 30-second display window. Repeated held display values cannot choose a peak.
-export function trafficPlotRange(raw: TrafficChartRow[], value: number, now: number) {
-	if (raw.length < 2) return undefined;
-	const latest = raw[raw.length - 1].time;
-	const previous = raw[raw.length - 2].time;
-	const span = Math.max(trafficWindowSecs(raw, now), (latest - previous + 2000) / (1000 * (1 - SCALE_FUTURE_RATIO))) * 1000;
-	const lastTime = Math.min(Math.max(now, latest), Math.max(latest, previous + span * (1 - SCALE_FUTURE_RATIO) - 1000), latest + span * 0.22);
-	const right = lastTime + span * SCALE_FUTURE_RATIO;
-	const visible = raw.filter(row => row.time >= right - span - 2000 && row.time <= right);
-	if (visible.length < 2) return undefined;
-	const peak = raw.reduce((max, row) => row.time >= latest - span ? Math.max(max, row.download) : max, 0);
-	const reference = peak <= 3 ? 3 : 0;
-	let min = reference;
-	let max = reference;
-	for (const row of visible) {
-		min = Math.min(min, row.download);
-		max = Math.max(max, row.download);
-	}
-	// A valid plot value can arrive before the raw history batch does.
-	min = Math.min(min, value);
-	max = Math.max(max, value);
-	const padding = (max - min) * 0.12 || 0.2;
-	return { min: min - padding, max: max + padding };
+// Match HomeDash: decide the reference from the last 30 seconds of plotted
+// samples, then let Liveline scale the actual visible data natively.
+export function trafficReferenceValue(series: readonly LivelinePoint[]) {
+	const last = series[series.length - 1];
+	if (!last) return undefined;
+	const cutoff = last.time - TRACK_WINDOW_SECONDS;
+	return series.some(point => point.time >= cutoff && point.value > LOW_TRAFFIC_REFERENCE_MBPS)
+		? 0
+		: LOW_TRAFFIC_REFERENCE_MBPS;
 }
 
 function linkCurveColor(dark: boolean, warning?: "warn" | "bad" | null) {
@@ -222,10 +188,11 @@ export function CaliLinkTrafficChart({
 	const ready = firstVisible >= 0 && rows.length - firstVisible >= 2 &&
 		(!awaitingSeed || phase !== "loading");
 	// Keep nearby real points for the native spline's off-edge context;
-	// they do not make a stale window ready or change its raw-data scale.
+	// they do not make a stale window ready.
 	const series: LivelinePoint[] = ready ? rows.slice(Math.max(0, firstVisible - 2))
 		.map(row => ({ time: row.time / 1000, value: row.download })) : [];
 	const value = series[series.length - 1]?.value ?? 0;
+	const referenceValue = trafficReferenceValue(series);
 	const membership = useRef<ReturnType<NonNullable<typeof group>["register"]> | null>(null);
 	const start = useRef<() => void>(() => {});
 	start.current = () => {
@@ -300,10 +267,10 @@ export function CaliLinkTrafficChart({
 			<Liveline
 				data={ready && phase !== "loading" ? series : []}
 				value={value}
-				displayRange={trafficPlotRange(raw, value, now)}
+				referenceLine={referenceValue === undefined ? undefined : { value: referenceValue }}
 				theme={dark ? "dark" : "light"}
 				color={linkCurveColor(dark, warning)}
-				window={30}
+				window={TRACK_WINDOW_SECONDS}
 				grid={false}
 				badge={false}
 				badgeTail={false}

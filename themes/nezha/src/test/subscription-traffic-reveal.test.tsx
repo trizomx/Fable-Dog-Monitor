@@ -113,13 +113,15 @@ test("a temporary foreground reporting gap does not remount an established curve
 	expect(chart.getAttribute("data-speeds")).toBe("8,11,10");
 });
 
-test("an incomplete quota update stays estimated without a hover warning or chart remount", async()=>{
+test("an incomplete quota uses the plain remaining tooltip without remounting the chart", async()=>{
 	const {client}=mount(false);
 	const chart=await screen.findByTestId("subscription-chart");
 	fixture.links.mockResolvedValue([subscription(true)]);
 	await act(async()=>{ await client.invalidateQueries({queryKey:["service-links"]}); });
 	await waitFor(()=>expect(screen.getByText(/^≈/)).toBeTruthy());
+	expect(screen.getByTitle("serviceLinks.remaining")).toBeTruthy();
 	expect(screen.queryByTitle("serviceLinks.subscription.incomplete")).toBeNull();
+	expect(screen.queryByTitle("serviceLinks.subscription.approximate")).toBeNull();
 	expect(screen.getByTestId("subscription-chart")).toBe(chart);
 });
 

@@ -2,6 +2,10 @@ diff --git a/dist/index.cjs b/dist/index.cjs
 index 4709730..1f3d46d 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
+@@ -1478,2 +1478,2 @@ function drawFrame(ctx, layout, palette, opts) {
+-  if (opts.referenceLine && reveal > 0.01) {
++  if (opts.referenceLine && !opts.quietLine && reveal > 0.01) {
+     ctx.save();
 @@ -1499,4 +1499,4 @@ function drawFrame(ctx, layout, palette, opts) {
    const scrubX = opts.scrubAmount > 0.05 ? opts.hoverX : null;
 -  const pts = drawLine(ctx, layout, palette, opts.visible, opts.smoothValue, opts.now, opts.showFill, scrubX, opts.scrubAmount, reveal, opts.now_ms);
@@ -189,6 +193,10 @@ diff --git a/dist/index.js b/dist/index.js
 index fd05062..06aa74f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
+@@ -1451,2 +1451,2 @@ function drawFrame(ctx, layout, palette, opts) {
+-  if (opts.referenceLine && reveal > 0.01) {
++  if (opts.referenceLine && !opts.quietLine && reveal > 0.01) {
+     ctx.save();
 @@ -1472,4 +1472,4 @@ function drawFrame(ctx, layout, palette, opts) {
    const scrubX = opts.scrubAmount > 0.05 ? opts.hoverX : null;
 -  const pts = drawLine(ctx, layout, palette, opts.visible, opts.smoothValue, opts.now, opts.showFill, scrubX, opts.scrubAmount, reveal, opts.now_ms);
