@@ -74,25 +74,30 @@ type wsHelloFrame struct {
 // 不是对本次上报的确认；字段名需与服务端协议保持一致，拼写不符时恒为 false，
 // 等于没有该区分（此时所有 ack 都会清零连续失败计数）。
 type wsServerFrame struct {
-	Type                 string `json:"type"`
-	TS                   int64  `json:"ts"`
-	Persisted            *bool  `json:"persisted"`
-	NextD1WriteAfterMs   *int64 `json:"nextD1WriteAfterMs"`
-	NextWSSReportAfterMs *int64 `json:"nextWssReportAfterMs"`
-	RealtimeHint         bool   `json:"realtimeHint"`
-	Error                string `json:"error"`
-	Code                 int    `json:"code"`
-	Text                 string `json:"text"`
-	ConnectionMode       string `json:"connection_mode"`
-	Body                 string `json:"body"`
-	ConfigBody           string `json:"config_body"`
-	Config               any    `json:"config"`
-	UA                   string `json:"ua"`
-	ConfigMD5            string `json:"config_md5"`
-	ConfigMD5Camel       string `json:"configMd5"`
-	MD5                  string `json:"md5"`
-	Payload              any    `json:"payload"`
-	Headers              any    `json:"headers"`
+	MonitorReplayID        string `json:"historyId"`
+	MonitorLiveID          string `json:"liveId"`
+	MonitorLiveAccepted    bool   `json:"accepted"`
+	MonitorHistoryAccepted int    `json:"historyAccepted"`
+	MonitorHistoryRejected int    `json:"historyRejected"`
+	Type                   string `json:"type"`
+	TS                     int64  `json:"ts"`
+	Persisted              *bool  `json:"persisted"`
+	NextD1WriteAfterMs     *int64 `json:"nextD1WriteAfterMs"`
+	NextWSSReportAfterMs   *int64 `json:"nextWssReportAfterMs"`
+	RealtimeHint           bool   `json:"realtimeHint"`
+	Error                  string `json:"error"`
+	Code                   int    `json:"code"`
+	Text                   string `json:"text"`
+	ConnectionMode         string `json:"connection_mode"`
+	Body                   string `json:"body"`
+	ConfigBody             string `json:"config_body"`
+	Config                 any    `json:"config"`
+	UA                     string `json:"ua"`
+	ConfigMD5              string `json:"config_md5"`
+	ConfigMD5Camel         string `json:"configMd5"`
+	MD5                    string `json:"md5"`
+	Payload                any    `json:"payload"`
+	Headers                any    `json:"headers"`
 }
 
 type wsScheduleInactivePayload struct {
@@ -441,6 +446,10 @@ func (r *reportTransport) readLoop(ctx context.Context, conn *webSocketConn) err
 			continue
 		}
 		switch frame.Type {
+		case "monitor_inline_ack":
+			cfg := r.agent.configSnapshot()
+			r.agent.monitorInlineReplay.ackLive(cfg, frame.MonitorLiveID, frame.MonitorLiveAccepted)
+			r.agent.monitorInlineReplay.ack(cfg, frame.MonitorReplayID, frame.MonitorHistoryAccepted, frame.MonitorHistoryRejected)
 		case "ack":
 			persisted := false
 			if frame.Persisted != nil {

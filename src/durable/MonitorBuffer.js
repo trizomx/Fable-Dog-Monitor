@@ -43,6 +43,7 @@ export class MonitorBuffer {
     this.storage = ctx.storage;
     this.running = Promise.resolve();
     this.publishedVersion = 0;
+    this.inlinePending = new Set();
   }
 
   serialize(op) {
@@ -87,8 +88,35 @@ export class MonitorBuffer {
         const blocks=since===null?{}:Object.fromEntries(Object.entries(state.blocks).filter(([at])=>Number(at)>=Number(since)));
         return Response.json({ latest:state.latest, blocks });
       }
-      if (path !== '/reports' || request.method !== 'POST') return new Response(null,{status:404});
+      if (request.method !== 'POST') return new Response(null,{status:404});
+      if (path === '/reports-inline') {
+        const {node, live, history, replayId, now} = await request.json();
+        const primary = await this.ingest(state, node, live, false, now);
+        if (!primary.ok) return primary;
+        const previous = replayId && Object.hasOwn(state.inlineReceipts??{}, replayId)
+          ? state.inlineReceipts[replayId] : null;
+        const historyReceipt = previous?.expiresAt > now ? previous : null;
+        if (!historyReceipt && history?.length && replayId && !this.inlinePending.has(replayId)) {
+          this.inlinePending.add(replayId);
+          // The live receipt must not wait for the replay read, write or ACK.
+          // Schedule behind this serialized live ingestion, then return.
+          const job = this.serialize(async () => {
+            const persisted = await this.storage.get(stateKey) || initial();
+            if (!(persisted.inlineReceipts?.[replayId]?.expiresAt > now)) {
+              await this.ingest(persisted, node, history, true, now, replayId);
+            }
+          }).catch(() => {}).finally(() => this.inlinePending.delete(replayId));
+          if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(job);
+        }
+        return Response.json({live:await primary.json(), historyReceipt});
+      }
+      if (path !== '/reports') return new Response(null,{status:404});
       const { node, events, replay, now } = await request.json();
+      return this.ingest(state, node, events, replay, now);
+    });
+  }
+
+  async ingest(state, node, events, replay, now, receiptId = null) {
       const from = packedCutover(this.env);
       const until = packedEnd(this.env);
       if (!MONITOR_ID.test(node) || (state.node && state.node !== node) || !from || (replay && from > now)) return new Response(null,{status:409});
@@ -148,7 +176,13 @@ export class MonitorBuffer {
         }
         accepted.push(identity); modified=true;
       }
-      if (modified) {
+      if (receiptId) {
+        const receipts = Object.entries(state.inlineReceipts??{}).filter(([,r])=>r.expiresAt>now).slice(-7);
+        state.inlineReceipts = Object.fromEntries([...receipts,[receiptId,{accepted:accepted.length,rejected:rejected.length,expiresAt:now+REPLAY_AGE}]]);
+        // Record terminal accepted/rejected status with the accepted samples
+        // in one output-gated storage write. Failed ingestion has no receipt.
+      }
+      if (modified || receiptId) {
         if (!replay && this.env.MONITOR_SNAPSHOT) {
           state.snapshotVersion=(state.snapshotVersion??0)+1;
           state.snapshotCapturedAt=Math.max(now,state.snapshotCapturedAt??0);
@@ -161,12 +195,11 @@ export class MonitorBuffer {
         if (encoder.encode(JSON.stringify(state)).byteLength > (replay?72:112)*1024) return new Response(null,{status:503});
         // Install an alarm before persisting. A crash between the two can
         // produce an empty alarm, but never a persisted block without a wake.
-        if (await this.storage.getAlarm()===null) await this.storage.setAlarm(bucket(now)+BLOCK+1000);
+        if (modified && await this.storage.getAlarm()===null) await this.storage.setAlarm(bucket(now)+BLOCK+1000);
         await this.storage.put(stateKey,state);
       }
       if (!replay) await this.publishSnapshot(state);
       return Response.json({accepted,rejected});
-    });
   }
 
   alarm() {

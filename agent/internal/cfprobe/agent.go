@@ -30,6 +30,7 @@ type Agent struct {
 	offlineLiveReceipt     atomic.Int64
 	agentUpgradeMetricsACK atomic.Bool
 	serviceMonitorOwner    atomic.Pointer[serviceMonitorScope]
+	monitorInlineReplay    monitorInlineReplay
 	endpointSample         atomic.Pointer[endpointSample]
 	endpointCommits        chan endpointCommit
 	ctx                    context.Context
@@ -1007,9 +1008,13 @@ func (a *Agent) sendReport(cfg Config, m Metrics, preferWSS, allowPOST bool, rep
 	}
 	a.logMetricsSummary(m)
 	a.rememberEndpointSample(cfg, body, reportAt)
+	baseBody := body
 	wssFailed := false
 	if preferWSS && a.reporter != nil {
 		a.log.debugf("WSS report attempt url=%s payload_bytes=%d samples=%d", a.reporter.url(), len(body), sampleCount)
+		if a.reporter.connected() {
+			body = a.monitorInlineReplay.attach(cfg, reportAt, baseBody)
+		}
 		if a.reporter.send(body) {
 			// 写入成功不代表服务端接受，成功计数由 ack 帧触发。
 			return reportSendResult{ok: true, viaWSS: true}
@@ -1027,6 +1032,13 @@ func (a *Agent) sendReport(cfg Config, m Metrics, preferWSS, allowPOST bool, rep
 		return reportSendResult{}
 	}
 	a.lastPostAttempt = reportAt
+	// A failed WSS write is ambiguous; don't issue a second Buffer request
+	// during immediate fallback. The monitoring queue keeps its samples.
+	if len(body) == len(baseBody) {
+		body = a.monitorInlineReplay.attach(cfg, reportAt, baseBody)
+	} else {
+		body = baseBody
+	}
 	statusCode, err := a.postReportBody(cfg, body, sampleCount, preferWSS)
 	if isAuthConfigHTTPStatus(statusCode) && a.reporter != nil {
 		a.reporter.delayProtocol(fmt.Sprintf("POST fallback http=%d", statusCode))
@@ -1134,6 +1146,9 @@ func (a *Agent) postReportBody(cfg Config, body []byte, sampleCount int, fallbac
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 	respHeaders := resp.Header
 	reportHTTPCode := resp.StatusCode
+	if reportHTTPCode >= 200 && reportHTTPCode < 300 {
+		a.monitorInlineReplay.ackHTTP(cfg, respHeaders.Get(monitorLiveAckHeader), respHeaders.Get(monitorReplayAckHeader))
+	}
 	a.handleTimedReportResponse(reportHTTPCode, respBody, respHeaders, started, headerReceived)
 	return reportHTTPCode, nil
 }

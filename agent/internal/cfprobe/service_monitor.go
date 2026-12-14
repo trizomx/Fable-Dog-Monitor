@@ -53,6 +53,7 @@ type serviceMonitorPlan struct {
 	Schema              int                  `json:"schema"`
 	LeaseSeconds        int                  `json:"lease_seconds"`
 	HistoryReplay       int                  `json:"history_replay"`
+	HistoryInline       int                  `json:"history_inline"`
 	OfflineGraceSeconds int                  `json:"offline_grace_seconds"`
 	ReplayFloorMS       int64                `json:"replay_floor_ms"`
 	Tasks               []serviceMonitorTask `json:"tasks"`
@@ -503,11 +504,24 @@ func serviceMonitorNextBackoff(current time.Duration) time.Duration {
 	return min(serviceMonitorLease, max(serviceMonitorReportEvery, current*2))
 }
 
+// Protect the exact in-flight sample keys before handing ownership to the
+// report goroutine. If local SQLite fails, the caller can still use the
+// healthy legacy live route without waiting for mail that was never sent.
+func stageInlineMonitorLive(ctx context.Context, replay *monitorInlineReplay, spool serviceMonitorSpool, scope string, batch []serviceMonitorResult, now, sampleClock, lease time.Time) bool {
+	for _, sample := range batch {
+		if err := spool.put(ctx, scope, sample, true, sampleClock); err != nil {
+			return false
+		}
+	}
+	return replay.stageLive(scope, batch, now, lease)
+}
+
 func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonitorClient, probe serviceMonitorProbeDeps, ticks <-chan time.Time, jitter func() time.Duration) {
 	q := newServiceMonitorQueue()
 	defer q.clear()
 	var session serviceMonitorSession
-	var nextLoad, nextSend, nextReplay, strictLease, offlineDeadline time.Time
+	var nextLoad, nextSend, nextReplay, nextInlineRead, strictLease, offlineDeadline, inlineRetryAt time.Time
+	var inlineFailures int
 	var loadBackoff, sendBackoff time.Duration
 	var spool serviceMonitorSpool
 	var policy serviceMonitorPlan
@@ -525,6 +539,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 	}
 	clockNow := func(t time.Time) time.Time { ts, _ := a.clock.timestamp(t); return time.UnixMilli(ts) }
 	disable := func() {
+		a.monitorInlineReplay.clear()
 		q.clear()
 		if spool != nil {
 			_ = spool.close()
@@ -539,6 +554,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			return
 		}
 		if !offline {
+			a.monitorInlineReplay.clear()
 			scope := serviceMonitorSpoolScope(session)
 			if err := spool.promote(ctx, scope); err != nil {
 				warn("monitor-replay-promote")
@@ -580,11 +596,13 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			if current.Scope != session.Scope || current.Secret != session.Secret {
 				disable()
 				loadBackoff, sendBackoff = 0, 0
-				nextLoad, nextReplay = now.Add(jitter()), time.Time{}
+				nextLoad, nextReplay, nextInlineRead, inlineRetryAt = now.Add(jitter()), time.Time{}, time.Time{}, time.Time{}
+				inlineFailures = 0
 			}
 			session = current
 			allowOffline := offlineHistoryEnabled(cfg) && a.paths.ConfigDir != ""
 			if !allowOffline && spool != nil {
+				a.monitorInlineReplay.clear()
 				_ = spool.close()
 				spool = nil
 				offline, liveConfirmed = false, false
@@ -613,6 +631,9 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 					nextLoad = now.Add(q.replace(now, p))
 					strictLease = q.lease
 					policy = p
+					if p.HistoryInline != 1 {
+						a.monitorInlineReplay.clear()
+					}
 					grace := time.Duration(p.OfflineGraceSeconds) * time.Second
 					if p.HistoryReplay == 1 && p.ReplayFloorMS > 0 && grace > 0 && grace <= serviceMonitorOfflineLimit && allowOffline {
 						offlineDeadline = strictLease.Add(grace)
@@ -624,6 +645,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 						}
 					} else {
 						policy.HistoryReplay = 0
+						a.monitorInlineReplay.clear()
 						offlineDeadline = time.Time{}
 						if spool != nil {
 							_ = spool.close()
@@ -648,7 +670,87 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 				return
 			}
 			q.start(ctx, now, probe, &a.clock, completed)
-			if len(q.result) > 0 && !now.Before(nextSend) {
+			// At slower metric intervals keep the legacy lane, rather than silently
+			// making otherwise healthy monitoring updates less frequent.
+			inline := spool != nil && policy.HistoryReplay == 1 && policy.HistoryInline == 1 && cfg.ReportInterval <= 60
+			// Sparse-only plans have no guaranteed regular carrier. Keep the
+			// previously supported paced one-block HTTP replay for these nodes.
+			dense := false
+			for _, task := range policy.Tasks {
+				if task.IntervalSeconds <= 60 {
+					dense = true
+					break
+				}
+			}
+			inline = inline && dense && !now.Before(inlineRetryAt)
+			if !inline {
+				a.monitorInlineReplay.clear()
+			}
+			if inline && now.Before(strictLease) {
+				scope := serviceMonitorSpoolScope(session)
+				if acked, live := a.monitorInlineReplay.takeLive(scope); len(acked) != 0 {
+					inlineFailures = 0
+					receipt := serviceMonitorReceipt{Schema: serviceMonitorProtocol, Accepted: resultKeys(acked)}
+					q.acknowledge(acked, receipt)
+					if err := spool.acknowledge(ctx, scope, acked, receipt); err != nil {
+						warn("monitor-replay-ack")
+					}
+					if live {
+						if offline {
+							nextLoad = now
+						}
+						offline, liveConfirmed = false, true
+					}
+				}
+				a.monitorInlineReplay.extendLive(scope, strictLease)
+				if a.monitorInlineReplay.historyTimedOut(scope, now) {
+					// Even with healthy live receipts the history field may
+					// never fit the main report, or the proxy may strip only
+					// its receipt. Preserve the spool and retry using the
+					// already throttled legacy endpoint—not both routes.
+					inlineRetryAt = now.Add(2 * serviceMonitorLease)
+					inline = false
+					a.monitorInlineReplay.clear()
+				}
+				if inline && a.monitorInlineReplay.releaseExpiredLive(scope, now) {
+					markOffline(now)
+					inlineFailures++
+					if inlineFailures >= 2 {
+						// Plan support is necessary but not sufficient: a
+						// proxy may strip receipts or keep an old WSS backend.
+						// Keep both lanes on just the old transport for a
+						// bounded period, independently of plan refreshes.
+						inlineRetryAt = now.Add(2 * serviceMonitorLease)
+						inlineFailures = 0
+						inline = false
+						a.monitorInlineReplay.clear()
+					}
+				}
+				if inline && len(q.result) > 0 && !now.Before(nextSend) && !a.monitorInlineReplay.livePending() {
+					batch := q.batch()
+					if offline {
+						floor := clockNow(now).Add(-2 * time.Minute).UnixMilli()
+						buf := batch[:0]
+						for _, sample := range batch {
+							if sample.CheckedAt >= floor {
+								buf = append(buf, sample)
+							}
+						}
+						batch = buf
+					}
+					if len(batch) > 0 && !stageInlineMonitorLive(ctx, &a.monitorInlineReplay, spool, scope, batch, now, clockNow(now), strictLease) {
+						warn("monitor-replay-save")
+						inlineRetryAt = now.Add(2 * serviceMonitorLease)
+						inline = false
+						a.monitorInlineReplay.clear()
+						// Do not move nextSend into the future; send the
+						// live batch on the legacy route in this same tick.
+					} else {
+						nextSend = now.Add(serviceMonitorReportEvery)
+					}
+				}
+			}
+			if !inline && len(q.result) > 0 && !now.Before(nextSend) {
 				nextSend = now.Add(serviceMonitorReportEvery)
 				batch := q.batch()
 				if offline {
@@ -691,9 +793,34 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 					}
 				}
 			}
+			if inline && liveConfirmed && now.Before(strictLease) {
+				scope := serviceMonitorSpoolScope(session)
+				if acked := a.monitorInlineReplay.confirmed(scope); len(acked) != 0 {
+					if err := spool.acknowledge(ctx, scope, acked, serviceMonitorReceipt{Schema: serviceMonitorProtocol, Accepted: resultKeys(acked)}); err != nil {
+						warn("monitor-replay-ack")
+					} else {
+						accepted, rejected := a.monitorInlineReplay.historyCounts()
+						a.log.debugf("inline monitoring history settled: accepted=%d terminal_rejected=%d", accepted, rejected)
+						a.monitorInlineReplay.clearBatch()
+					}
+				}
+				if a.monitorInlineReplay.empty() && !now.Before(nextInlineRead) {
+					nextInlineRead = now.Add(serviceMonitorReportEvery)
+					batch, err := spool.pending(ctx, scope, clockNow(now), policy.ReplayFloorMS)
+					if err != nil {
+						warn("monitor-replay-read")
+					} else if len(batch) != 0 {
+						a.monitorInlineReplay.stage(scope, batch, now, strictLease)
+					}
+				} else {
+					a.monitorInlineReplay.extend(scope, strictLease)
+				}
+				// The standalone lane is disabled for a negotiated session.
+				continue
+			}
 			// Live reports always get the first slot. A replay failure never
 			// delays nextSend or allows an old sample to become live status.
-			if spool != nil && policy.HistoryReplay == 1 && liveConfirmed && now.Before(strictLease) && !now.Before(nextReplay) {
+			if !inline && spool != nil && policy.HistoryReplay == 1 && liveConfirmed && now.Before(strictLease) && !now.Before(nextReplay) {
 				nextReplay = now.Add(serviceMonitorReportEvery)
 				scope := serviceMonitorSpoolScope(session)
 				batch, err := spool.pending(ctx, scope, clockNow(now), policy.ReplayFloorMS)

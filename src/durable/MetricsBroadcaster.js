@@ -14,6 +14,7 @@ import { supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryT
 //   通过 setWebSocketAutoResponse 自动响应 ping，无需唤醒 DO。
 // - Agent 上报连接使用标准 WebSocket API，避免高频指标消息计为 hibernation wakeup。
 
+import { persistInlineMonitorReport } from '../features/monitoring/handlers.js';
 import { saveMetricsHistory } from '../database/schema.js';
 import { evaluateTrafficAlert } from '../services/notification.js';
 import { ensureServerOptimization } from '../database/indexOptimization.js';
@@ -1520,6 +1521,15 @@ export class MetricsBroadcaster {
       nextWssReportAfterMs,
       ...(configAck || {})
     });
+    if (data.monitor_live) {
+      // Normal preview and receipt have already been sent. Storage and its
+      // separate receipt can't reset report pacing or live failure state.
+      const replay = persistInlineMonitorReport(this.env, context.serverId, data.monitor_live, data.monitor_replay, data.monitor_replay_check)
+        .then(ack => { if (ack) this._sendWsJson(ws, {type:'monitor_inline_ack', ...ack}); })
+        .catch(() => {});
+      if (typeof this.state.waitUntil === 'function') this.state.waitUntil(replay);
+      else await replay;
+    }
   }
 
   async _handleAgentReportWebSocket(request, url) {

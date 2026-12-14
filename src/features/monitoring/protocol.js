@@ -169,6 +169,10 @@ export async function readMonitorResultBatch(request, replay = false) {
   }
   let input;
   try { input = JSON.parse(text); } catch { throw new MonitorInputError('monitorInvalidResults'); }
+  return parseMonitorResultBatch(input, replay);
+}
+
+export function parseMonitorResultBatch(input, replay = false) {
   if (input?.schema !== MONITOR_SCHEMA || !Array.isArray(input.results) ||
     input.results.length < 1 || input.results.length > MAX_TASKS_PER_NODE * (replay ? 10 : 1)) {
     throw new MonitorInputError('monitorInvalidResults');

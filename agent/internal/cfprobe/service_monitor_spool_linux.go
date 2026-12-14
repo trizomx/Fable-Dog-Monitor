@@ -53,7 +53,8 @@ func (q *sqliteServiceMonitorSpool) put(ctx context.Context, scope string, resul
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO monitor_replay(scope,task,rev,ts,historical,payload) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+	if _, err = tx.ExecContext(ctx, `INSERT INTO monitor_replay(scope,task,rev,ts,historical,payload) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(scope,ts,task,rev) DO UPDATE SET historical=1 WHERE excluded.historical=1 AND monitor_replay.historical=0`,
 		scope, result.ID, result.Revision, result.CheckedAt, offline, string(p)); err != nil {
 		return err
 	}

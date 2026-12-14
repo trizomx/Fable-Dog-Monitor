@@ -1,3 +1,4 @@
+import { MONITOR_REPLAY_ACK_HEADER, MONITOR_LIVE_ACK_HEADER, persistHttpInlineMonitorReport } from '../features/monitoring/handlers.js';
 import { hasTrafficPair } from "../utils/trafficPreview.js";
 import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset, isExpiryTrafficObservation } from '../shared/traffic-reset-schedule.js';
 import { hasPublicResourceRule } from '../features/publicNotices/alerts.js';
@@ -576,18 +577,35 @@ function _ensureBatchFlush(env) {
 
 // 自动建号的结果通过响应头回传，因此需要包一层统一补头，
 // 避免在 handleUpdateCore 的多个 return 分支里重复处理。
+// Current Agents allow 8s for the entire HTTP exchange. Reserve 1s for
+// transit; this only reduces optional monitoring wait, never the base report.
+const HTTP_OPTIONAL_LANE_WINDOW_MS = 7_000;
+
 export async function handleUpdate(request, env, ctx) {
+  const beganAt = performance.now();
   const discovery = { mode: '', code: '', id: '' };
   // authState 只在 secret 校验通过后置 ok，ua 复用核心流程里已加载的 settings，不额外查库。
   const authState = { ok: false, ua: '' };
   const response = await handleUpdateCore(request, env, ctx, discovery, authState);
+  // Optional D1 work must not queue ahead of normal configuration lookups
+  // in this report. If the base report was slow, leave less time or skip.
+  const remainingMs = HTTP_OPTIONAL_LANE_WINDOW_MS - (performance.now() - beganAt);
+  const monitor = authState.monitorInline;
+  const monitorInlineAck = response.ok && monitor && remainingMs > 0
+    ? await persistHttpInlineMonitorReport(env, monitor.node, monitor.live, monitor.replay, monitor.check, remainingMs, ctx)
+    : null;
 
   // 自定义 UA 只下发给已认证且本次请求成功的 agent，401/400/404 一律不带，避免暴露。
   const attachUa = authState.ok && authState.ua && response.ok;
-  if (!discovery.mode && !attachUa && !authState.migration) return response;
+  if (!discovery.mode && !attachUa && !authState.migration && !monitorInlineAck) return response;
 
   const headers = new Headers(response.headers);
   if (authState.migration) headers.set('X-Fable-Migration-Ack',authState.migration);
+  if (monitorInlineAck) {
+    const {liveId,accepted,historyId,historyAccepted,historyRejected}=monitorInlineAck;
+    headers.set(MONITOR_LIVE_ACK_HEADER, liveId + (accepted ? ':1' : ':0'));
+    if (historyId) headers.set(MONITOR_REPLAY_ACK_HEADER, [historyId,historyAccepted,historyRejected].join(':'));
+  }
   if (attachUa) {
     headers.set(AGENT_UA_HEADER, authState.ua);
     headers.set('Cache-Control', 'no-store');
@@ -784,6 +802,9 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
     if (migration && authState) {
       authState.migration = await acknowledgeMigrationTrial(env,migration);
       if (!authState.migration) return createErrorResponse(new AppError('Migration changed',409),false);
+    }
+    if (authState && !migration && typeof data.id === 'string' && data.id === id && data.monitor_live) {
+      authState.monitorInline = {node:id, live:data.monitor_live, replay:data.monitor_replay, check:data.monitor_replay_check};
     }
     const clientConfigSchema = normalizeAgentConfigSchemaVersion(request.headers.get(AGENT_CONFIG_SCHEMA_HEADER));
     if (!clientConfigSchema) {

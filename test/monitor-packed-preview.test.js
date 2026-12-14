@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { readMonitorFleet } from '../src/features/monitoring/snapshot.js';
 import { MonitorSnapshot } from '../src/durable/MonitorSnapshot.js';
 import { MonitorBuffer } from '../src/durable/MonitorBuffer.js';
 import { HOUR,BLOCK,ensurePacked,prunePacked } from '../src/features/monitoring/packed.js';
-import { handleMonitorAgent,handleMonitorLatency } from '../src/features/monitoring/handlers.js';
+import { handleMonitorAgent,handleMonitorLatency,persistInlineMonitorReport } from '../src/features/monitoring/handlers.js';
 import { saveMonitorTask,storeMonitorResults,readNodeLatency,readMonitorHistory,serviceLinkEvidence,listMonitorTasks,pruneMonitorHistory,listMonitorPlan } from '../src/features/monitoring/store.js';
 
 const from=Math.floor(Date.now()/HOUR)*HOUR-HOUR*3;
@@ -14,7 +15,7 @@ const fixture=()=>{
   const local=new DatabaseSync(':memory:');
   local.exec("CREATE TABLE servers (id TEXT PRIMARY KEY,name TEXT,is_hidden TEXT,timestamp INTEGER,history_partition_id INTEGER); INSERT INTO servers VALUES ('"+a+"','public','0',0,1),('"+b+"','private','1',0,2)");
   const changes={ n:0, blockReads:0 };
-  const fault={match:null,count:0}; const rpc={hot:0,shared:0,publishes:0,failPublish:false,failRead:false,lastRead:[]};
+  const fault={match:null,count:0,dropInlineReceipt:false}; const rpc={inline:0,hot:0,shared:0,publishes:0,failPublish:false,failRead:false,lastRead:[]};
   const db={
     prepare(sql){
       function bound(...args) {
@@ -64,14 +65,17 @@ const fixture=()=>{
     }
     const storage={
       get:async k=>structuredClone(state.data.get(k)),
-      put:async (k,v)=>state.data.set(k,structuredClone(v)),
+      put:async (k,v)=>{
+        if(fault.dropInlineReceipt && Object.keys(v.inlineReceipts??{}).length) { fault.dropInlineReceipt=false; throw new Error('injected DO storage failure'); }
+        state.data.set(k,structuredClone(v));
+      },
       getAlarm:async()=>state.alarm,
       setAlarm:async time=>{ state.alarm=time; }
     };
     return {do:new MonitorBuffer({storage},env),storage};
   }
   const live=new Map();
-  env.MONITOR_BUFFER={idFromName:n=>n,get(n){ if(!live.has(n)) live.set(n,make(n)); return {fetch:(url,o)=>{if(new URL(url).pathname==='/latest')rpc.hot++;return live.get(n).do.fetch(new Request(url,o));}}; }};
+  env.MONITOR_BUFFER={idFromName:n=>n,get(n){ if(!live.has(n)) live.set(n,make(n)); return {fetch:(url,o)=>{if(new URL(url).pathname==='/latest')rpc.hot++;if(new URL(url).pathname==='/reports-inline')rpc.inline++;return live.get(n).do.fetch(new Request(url,o));}}; }};
   const task=async (kind='icmp',node_ids=[a])=>saveMonitorTask(db,{
     id:null,revision:null,name:kind,kind,target:'example.com',interval_seconds:60,
     timeout_seconds:2,enabled:true,node_mode:'selected',sort_order:null,node_ids
@@ -541,4 +545,93 @@ test('restore review: shared outage never substitutes pre-cutover live values; h
   f.rpc.failRead=true;
   assert.equal((await short(at)).series.find(x=>x.task_id===t.id).points[0].avg_latency_ms,29);
   assert.equal((await listMonitorTasks(f.db,ctx)).find(task=>task.id===t.id).results[0].latency_ms,29);
+});
+
+const inline = (id,results) => ({id:id.repeat(32),schema:1,results});
+test('30 agents combine live and replay: no extra Buffer or snapshot requests; preserve packed history after retries',async ()=>{
+  const f=fixture(), now=from+3*HOUR+10_000;
+  const nodes=Array.from({length:30},(_,i)=>'00000000-0000-0000-0020-'+String(i+1).padStart(12,'0'));
+  for (const id of nodes) f.local.prepare("INSERT INTO servers VALUES (?,?,'0',0,1)").run(id,'inline fixture');
+  const tasks=[];
+  for (const kind of ['icmp','tcp','nexttrace_tcp','nexttrace_udp']) tasks.push(await f.task(kind,nodes));
+  for(const [i,node] of nodes.entries()){
+    const old=Array.from({length:10},(_,slot)=>tasks.map(t=>report(t,from+HOUR+30_000*slot))).flat();
+    const current=tasks.map(t=>report(t,now,{latency_ms:21}));
+    const first=await persistInlineMonitorReport(f.env,node,inline('a',current),inline('b',old),null,now);
+    assert.deepEqual(first,{liveId:'a'.repeat(32),accepted:true,historyId:null,historyAccepted:0,historyRejected:0});
+    await f.live.get(node).do.running;
+    await f.flush(node,now);
+    f.restart(node);
+    const writes=f.changes.n;
+    const newLive=tasks.map(t=>report(t,now+180_000,{latency_ms:22}));
+    const retry=await persistInlineMonitorReport(f.env,node,inline('c',newLive),inline('b',old),null,now+180_000);
+    assert.equal(retry.historyId,'b'.repeat(32));
+    assert.equal(retry.historyAccepted,40);
+    assert.equal(retry.historyRejected,0);
+    assert.equal(f.changes.n,writes,'lost ACK must not re-write a sealed block');
+    assert.equal(f.rpc.inline,(i+1)*2,'one Buffer RPC per live report');
+    assert.equal(f.rpc.publishes,(i+1)*2,'history does not publish a snapshot');
+    assert.equal((await readMonitorFleet({env:f.env},[node])).get(node)[tasks[0].id].latency_ms,22);
+    const packed=f.local.prepare('SELECT payload FROM monitor_packed_blocks WHERE node_id=? AND at=?').get(node,from+HOUR);
+    assert.equal(JSON.parse(packed.payload).length,40);
+  }
+});
+
+test('historical delay, D1 fault, restart and failed durable receipt cannot undo the live ACK',async ()=>{
+  const f=fixture(), now=from+3*HOUR+1000, task=await f.task('tcp');
+  const old=report(task,from+HOUR);
+  const send=(live,backlog,check,t)=>persistInlineMonitorReport(f.env,a,inline(live,[report(task,t)]),backlog,check,t);
+  const first=await send('a',null,null,now);
+  assert.equal(first.accepted,true);
+  const buffer=f.live.get(a).do;
+  let unblock;
+  const delayed=new Promise(resolve=>{ unblock=resolve; });
+  const orig=buffer.ingest.bind(buffer);
+  buffer.ingest=async (...args)=>{if(args[3]) await delayed; return orig(...args);};
+  f.fault.match='SELECT payload FROM monitor_packed_blocks WHERE node_id=? AND at=?';
+  f.fault.count=1;
+  const during=await send('b',inline('d',[old]),null,now+60_000);
+  assert.equal(during.liveId,'b'.repeat(32));
+  assert.equal(during.historyId,null);
+  unblock();
+  await buffer.running;
+  f.restart(a);
+  const postFault=await send('c',null,'d'.repeat(32),now+120_000);
+  assert.equal(postFault.historyId,null);
+  f.fault.dropInlineReceipt=true;
+  await send('e',inline('d',[old]),null,now+180_000);
+  await f.live.get(a).do.running;
+  f.restart(a);
+  const postWriteFault=await send('f',null,'d'.repeat(32),now+240_000);
+  assert.equal(postWriteFault.historyId,null,'no receipt without durable DO transaction');
+  await send('a',inline('d',[old]),null,now+300_000);
+  await f.live.get(a).do.running;
+  const getAck=await send('b',null,'d'.repeat(32),now+360_000);
+  assert.equal(getAck.historyId,'d'.repeat(32));
+  assert.equal(getAck.historyAccepted,1);
+  const malformed=await send('c',inline('e',[old,{...old,checked_at:old.checked_at+300_000}]),null,now+420_000);
+  assert.equal(malformed.accepted,true);
+  assert.equal(malformed.historyId,null);
+  await send('d',inline('e',[{...old,revision:2}]),null,now+480_000);
+  await f.live.get(a).do.running;
+  const rejected=await send('f',null,'e'.repeat(32),now+540_000);
+  assert.equal(rejected.historyAccepted,0);
+  assert.equal(rejected.historyRejected,1);
+  const invalid=await persistInlineMonitorReport(f.env,b.replace(/2$/,'9'),inline('a',[report(task,now)]),inline('b',[old]),null,now);
+  assert.equal(invalid,null);
+});
+
+test('inline live samples honor both storage cutover boundaries by checked_at',async ()=>{
+  const f=fixture(), task=await f.task('tcp');
+  const before=from-15_000;
+  const after=await persistInlineMonitorReport(f.env,a,inline('a',[report(task,before)]),null,null,from+5000);
+  assert.equal(after.accepted,true);
+  assert.equal(f.local.prepare('SELECT checked_at FROM monitor_results WHERE node_id=?').get(a).checked_at,before);
+  const until=from+2*HOUR;
+  f.env.MONITOR_PACKED_UNTIL=String(until);
+  const future=until+5000;
+  const back=await persistInlineMonitorReport(f.env,a,inline('b',[report(task,future)]),null,null,until-5000);
+  assert.equal(back.accepted,true);
+  assert.equal(f.local.prepare('SELECT checked_at FROM monitor_results WHERE node_id=?').get(a).checked_at,future);
+  assert.equal(f.rpc.inline,0);
 });

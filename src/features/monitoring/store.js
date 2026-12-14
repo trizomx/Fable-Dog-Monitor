@@ -347,8 +347,10 @@ const REPORT_INSERT = `WITH eligible AS (SELECT t.id FROM monitor_tasks t ${plan
       COALESCE((SELECT MAX(45000,interval_seconds*750) FROM monitor_tasks WHERE id=excluded.task_id),45000)
   )`;
 
-export async function storeMonitorResults(db, node, results, now) {
+export async function storeMonitorResults(db, node, results, now, checkActive = null) {
+  checkActive?.();
   await ensure(db);
+  checkActive?.();
   const identity = ({ id, revision, checked_at }) => ({ id, revision, checked_at });
   const accepted = [];
   const rejected = [];
@@ -361,6 +363,7 @@ export async function storeMonitorResults(db, node, results, now) {
   if (ready.length) {
     const writes = await db.batch(ready.map(r => db.prepare(REPORT_INSERT)
       .bind(node,r.id,r.revision,r.checked_at,r.ok ? 1 : 0,r.latency_ms,r.code,r.packets_sent ?? null,r.packets_lost ?? null)));
+    checkActive?.();
     for (let i = 0; i < ready.length; i++) {
       const sample = identity(ready[i]);
       if (writes[i]?.meta?.changes) accepted.push(sample);
