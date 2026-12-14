@@ -24,7 +24,7 @@
           <div>
             <strong>{{ row.name }}</strong>
             <small v-if="row.status?.current_version || row.version">
-              {{ row.status?.current_version || row.version }}<template v-if="row.status?.target_version"> → {{ row.status.target_version }}</template>
+              {{ row.status?.current_version || row.version }}<template v-if="batchAgentTarget(row.status) && batchAgentTarget(row.status) !== (row.status?.current_version || row.version)"> → {{ batchAgentTarget(row.status) }}</template>
             </small>
           </div>
           <span class="agent-batch-state" :data-phase="row.phase">{{ l[row.phase] || single[row.phase] || '—' }}</span>
@@ -44,8 +44,8 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { currentLang } from '../../../utils/i18n'
 import { http, DEFAULT_REQUEST_TIMEOUT_MS } from '../../../utils/http.js'
-import { agentBatchUpgradeLabels, agentUpgradeLabels, batchAgentStatus, canQueueBatchAgent,
-  isPendingAgentUpgrade, runAgentUpgradeBatch, selectedAgentUpgradeNodes } from '../agentUpgrade.js'
+import { agentBatchUpgradeLabels, agentUpgradeLabels, batchAgentStatus, batchAgentTarget, canQueueBatchAgent,
+  displayedAgentUpgradeJob, isPendingAgentUpgrade, runAgentUpgradeBatch, selectedAgentUpgradeNodes } from '../agentUpgrade.js'
 
 const props = defineProps({ selectedIds: { type: Array, default: () => [] }, servers: { type: Array, default: () => [] },
   apiIndex: { type: Number, required: true }, visible: Boolean })
@@ -119,7 +119,8 @@ async function refresh(items) {
         row.status = result.data
         row.phase = isPendingAgentUpgrade(row.status.job) && oldJob?.id === row.status.job.id
           ? row.status.job.state : batchAgentStatus(row.status)
-        if (row.status.job?.state === 'succeeded' && oldJob?.state !== 'succeeded') updated = true
+        if (displayedAgentUpgradeJob(row.status)?.state === 'succeeded' &&
+          (oldJob?.id !== row.status.job.id || oldJob?.state !== 'succeeded')) updated = true
       } catch { if (active()) row.phase = 'cleared' }
     }, active)
   } finally {
@@ -149,7 +150,7 @@ async function queue() {
           return
         }
         row.status = result.data
-        row.phase = result.data.job.state
+        row.phase = isPendingAgentUpgrade(result.data.job) ? result.data.job.state : batchAgentStatus(result.data)
         if (isPendingAgentUpgrade(result.data.job)) count++
       } catch { if (active()) row.phase = 'uncertain' }
     }, active)

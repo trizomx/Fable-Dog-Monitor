@@ -31,6 +31,17 @@ const traditional = {
 export const agentUpgradeLabels = (lang) => lang === 'zh-TW' ? traditional : lang?.startsWith('zh') ? simplified : en
 export const isPendingAgentUpgrade = job => job?.state === 'queued' || job?.state === 'running'
 
+export function displayedAgentUpgradeJob(status) {
+  const job = status?.job
+  if (!job || isPendingAgentUpgrade(job)) return job ?? null
+  // The server retains the last receipt across releases and after a node
+  // rolls back. A terminal receipt is not the state of a different target.
+  if (job.target_version && status.target_version && job.target_version !== status.target_version) return null
+  if (job.state === 'succeeded' && (!job.target_version || status.current_version !== job.target_version)) return null
+  return job
+}
+
+
 const batchText = {
   zh: {
     title: '批量更新 Agent', count: '已选 {count} 个节点', available: '{count} 个可以更新', ready: '可以更新',
@@ -70,9 +81,14 @@ export function selectedAgentUpgradeNodes(servers, selectedIds) {
 export const canQueueBatchAgent = row =>
   ['ready', 'failed', 'expired', 'unsupported'].includes(row.phase) && row.status?.can_queue === true && !isPendingAgentUpgrade(row.status.job)
 
+export function batchAgentTarget(status) {
+  return displayedAgentUpgradeJob(status)?.target_version || status?.target_version || ''
+}
+
 export function batchAgentStatus(status) {
   if (isPendingAgentUpgrade(status.job)) return 'already'
-  if (status.job?.state) return status.job.state
+  const job = displayedAgentUpgradeJob(status)
+  if (job?.state) return job.state
   if (status.can_queue) return 'ready'
   return status.ready ? 'newest' : 'skipped'
 }

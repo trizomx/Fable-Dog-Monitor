@@ -6,7 +6,7 @@ import worker from '../src/index.js'
 import { AGENT_UPGRADE_PATH, createAgentUpgradeAdminActions, handleAgentUpgrade } from '../src/features/agentUpgrade/handlers.js'
 import { AUTH_COOKIE_NAME, generateToken } from '../src/middleware/auth.js'
 import { loadSiteSettings } from '../src/utils/settings.js'
-import { batchAgentStatus, canQueueBatchAgent, runAgentUpgradeBatch, selectedAgentUpgradeNodes } from '../src/frontend/views/admin/agentUpgrade.js'
+import { batchAgentStatus, batchAgentTarget, canQueueBatchAgent, runAgentUpgradeBatch, selectedAgentUpgradeNodes } from '../src/frontend/views/admin/agentUpgrade.js'
 
 const SITE = 'https://fixture.invalid'
 const SECRET = 'synthetic-agent-key-never-a-real-credential'
@@ -41,7 +41,7 @@ async function fixture(t, target = '1.1.5i') {
       })
       return now - Date.now() > 10_000 ? handleAgentUpgrade(request, env, now) : worker.fetch(request, env, context)
     },
-    prod(action, headers = {}) { return worker.fetch(req(action, A, { ...json, ...headers }), env, context) },
+    prod(action, headers = {}, id = A) { return worker.fetch(req(action, id, { ...json, ...headers }), env, context) },
     admin(which, id = A, headers = {}, withJson = true) {
       const request = req(which, id, { ...cookie, ...(withJson ? json : {}), ...headers })
       return action[which]({ request, env, data: { id }, sys })
@@ -157,6 +157,54 @@ test('batch eligible selection uses the existing per-node jobs and waits for a r
   assert.equal(batchAgentStatus(failed), 'failed')
   assert.equal(canQueueBatchAgent({ phase: 'failed', status: failed }), true)
   assert.equal(canQueueBatchAgent({ phase: 'uncertain', status: { can_queue: true } }), false)
+})
+
+test('batch does not mistake success from the previous release for the current upgrade', async t => {
+  const f = await fixture(t, '1.1.5r')
+  const latest = FABLE_AGENT_RELEASE_VERSION
+  assert.notEqual(latest, '1.1.5r')
+  for (const id of [A, B]) {
+    assert.equal((await f.poll({ id, version: '1.1.5q' })).status, 200)
+    const { job } = await (await f.admin('agentUpgradeQueue', id)).json()
+    assert.equal((await f.poll({ id, version: '1.1.5q', post: { id: job.id, state: 'running' } })).status, 200)
+    assert.equal((await f.poll({ id, version: '1.1.5r', post: { id: job.id, state: 'succeeded' } })).status, 200)
+  }
+  const adminLatest = async (action, id) => {
+    const response = await f.prod(action, f.cookie, id)
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const rows = selectedAgentUpgradeNodes([{ id: A }, { id: B }], [A, B])
+  await runAgentUpgradeBatch(rows, async row => {
+    row.status = await adminLatest('agentUpgradeStatus', row.id)
+    assert.equal(row.status.job.state, 'succeeded')
+    assert.equal(row.status.job.target_version, '1.1.5r')
+    assert.equal(row.status.current_version, '1.1.5r')
+    assert.equal(row.status.target_version, latest)
+    assert.equal(row.status.can_queue, true)
+    row.phase = batchAgentStatus(row.status)
+  })
+  // Batch workers intentionally catch row errors; make the test assertion here.
+  assert.deepEqual(rows.map(row => row.phase), ['ready', 'ready'])
+  assert.deepEqual(rows.map(row => batchAgentTarget(row.status)), [latest, latest])
+  await runAgentUpgradeBatch(rows.filter(canQueueBatchAgent), async row => {
+    row.next = await adminLatest('agentUpgradeQueue', row.id)
+  })
+  assert.deepEqual(rows.map(row => row.next?.job.target_version), [latest, latest])
+  assert.deepEqual(rows.map(row => row.next?.job.state), ['queued', 'queued'])
+  const jobId = rows[0].next.job.id
+  await f.poll({ id: A, version: '1.1.5r', post: { id: jobId, state: 'running' } })
+  await f.poll({ id: A, version: latest, post: { id: jobId, state: 'succeeded' } })
+  assert.equal(batchAgentStatus(await adminLatest('agentUpgradeStatus', A)), 'succeeded')
+  assert.equal(batchAgentStatus(await adminLatest('agentUpgradeStatus', B)), 'already')
+
+  // If the node rolls back after successful startup, the old receipt no longer
+  // matches the version it's reporting now and must not block a new attempt.
+  await f.poll({ id: A, version: '1.1.5r' })
+  const rolledBack = await adminLatest('agentUpgradeStatus', A)
+  assert.equal(rolledBack.job.state, 'succeeded')
+  assert.equal(batchAgentStatus(rolledBack), 'ready')
+  assert.equal(canQueueBatchAgent({ phase: batchAgentStatus(rolledBack), status: rolledBack }), true)
 })
 
 test('batch request fan-out is bounded; cancellation on site switch starts no further jobs', async () => {

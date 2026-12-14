@@ -22,12 +22,12 @@
             <div><dt>{{ labels.current }}</dt><dd>{{ entry.data.current_version || model.version || '—' }}</dd></div>
             <div><dt>{{ labels.target }}</dt><dd>{{ entry.data.target_version || '—' }}</dd></div>
           </dl>
-          <p v-if="entry.data.job" aria-live="polite">{{ labels[entry.data.job.state] }}</p>
+          <p v-if="visibleJob" aria-live="polite">{{ labels[visibleJob.state] }}</p>
           <div v-if="!entry.data.ready && !isPendingAgentUpgrade(entry.data.job)" class="agent-upgrade-hint">
             <p>{{ labels.setup }}</p>
             <code>fable-dog-agent.sh allow-panel-upgrade on</code>
           </div>
-          <p v-else-if="!entry.data.job && !entry.data.can_queue">{{ labels.newest }}</p>
+          <p v-else-if="!visibleJob && !entry.data.can_queue">{{ labels.newest }}</p>
           <p v-if="entry.data.can_queue">{{ labels.restart }}</p>
         </template>
       </div>
@@ -44,7 +44,7 @@
 import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
 import { adminApi } from '../../../utils/api'
 import { currentLang } from '../../../utils/i18n'
-import { agentUpgradeLabels, isPendingAgentUpgrade } from '../agentUpgrade.js'
+import { agentUpgradeLabels, displayedAgentUpgradeJob, isPendingAgentUpgrade } from '../agentUpgrade.js'
 
 const props = defineProps({ node: Object, apiIndex: Number })
 const emit = defineEmits(['close', 'notify', 'updated'])
@@ -56,6 +56,7 @@ const model = computed(() => props.node ? {
 } : null)
 const items = reactive(new Map())
 const entry = computed(() => model.value ? items.get(model.value.key) : null)
+const visibleJob = computed(() => displayedAgentUpgradeJob(entry.value?.data))
 let timer
 let disposed = false
 
@@ -103,7 +104,7 @@ async function refresh(node, action = 'agentUpgradeStatus') {
       // current state when reopened rather than sending a second command.
       return
     }
-    const job = result.data.job
+    const job = displayedAgentUpgradeJob(result.data)
     const previous = item.data?.job
     item.data = result.data
     item.error = ''
