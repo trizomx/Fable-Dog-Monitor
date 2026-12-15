@@ -105,7 +105,56 @@ export function summarizeDurableObjectsUsage(invocationGroups = [], periodicGrou
   return summary;
 }
 
-export async function fetchCloudflareUsage(token, accountId, range) {
+// Optional title lookup. An Analytics Read token can query durations even if it
+// cannot list Worker namespaces; namespace IDs remain available in that case.
+async function loadNamespaceNames(token, accountId) {
+  if (!/^[a-f0-9]{32}$/i.test(accountId)) return new Map();
+  try {
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/durable_objects/namespaces`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) return new Map();
+    const data = await response.json();
+    if (data?.success !== true || !Array.isArray(data.result)) return new Map();
+    return new Map(data.result.slice(0, 1000).flatMap(row => {
+      const name = [row?.class, row?.name].find(value => typeof value === 'string' && value.trim())?.trim().slice(0, 160);
+      return typeof row?.id === 'string' && name ? [[row.id, name]] : [];
+    }));
+  } catch {
+    return new Map();
+  }
+}
+
+const NAMESPACE_ROW_LIMIT = 250;
+
+function summarizeNamespaceDuration(groups, total) {
+  if (!Array.isArray(groups)) return null;
+  const totals = new Map();
+  let partial = groups.length >= NAMESPACE_ROW_LIMIT;
+  for (const row of groups.slice(0, NAMESPACE_ROW_LIMIT)) {
+    const id = row?.dimensions?.namespaceId;
+    const raw = row?.sum?.duration;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
+        (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) ||
+        !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+      partial = true;
+      continue;
+    }
+    const duration = (totals.get(id) || 0) + Number(raw);
+    if (!Number.isFinite(duration)) {
+      partial = true;
+      continue;
+    }
+    totals.set(id, duration);
+  }
+  const rows = [...totals].map(([id, duration]) => ({ id, duration }))
+    .sort((a, b) => b.duration - a.duration || a.id.localeCompare(b.id));
+  const listed = rows.reduce((sum, row) => sum + row.duration, 0);
+  return { rows, partial: partial || Math.abs(listed - total) > 0.01 };
+}
+
+export async function fetchCloudflareUsage(token, accountId, range, { includeNamespaceDuration = false } = {}) {
   const query = `query CloudflareUsage($accountTag: string!, $start: Date, $end: Date, $startTime: Time!, $endTime: Time!) {
     viewer {
       accounts(filter: { accountTag: $accountTag }) {
@@ -135,6 +184,14 @@ export async function fetchCloudflareUsage(token, accountId, range) {
         ) {
           sum { duration inboundWebsocketMsgCount outboundWebsocketMsgCount }
         }
+        ${includeNamespaceDuration ? `
+        doDurationByNamespace: durableObjectsPeriodicGroups(
+          limit: ${NAMESPACE_ROW_LIMIT}
+          filter: { date_geq: $start, date_leq: $end }
+        ) {
+          dimensions { namespaceId }
+          sum { duration }
+        }` : ''}
       }
     }
   }`;
@@ -176,6 +233,9 @@ export async function fetchCloudflareUsage(token, accountId, range) {
     durableObjectsRequestsEstimated: true,
     durableObjectsRequestBillingRatio: DURABLE_OBJECTS_WEBSOCKET_MESSAGE_BILLING_RATIO,
     durableObjectsDuration,
+    ...(includeNamespaceDuration ? {
+      doDurationBreakdown: summarizeNamespaceDuration(account.doDurationByNamespace, durableObjectsDuration),
+    } : {}),
     databaseCount: groups.length
   };
 }
@@ -187,10 +247,22 @@ export async function getD1DailyUsage(token, accountId, now = Date.now()) {
   const todayRange = getUtcTodayRange(now);
   const yesterdayRange = getUtcYesterdayRange(now);
 
-  const [todayUsage, yesterdayUsage] = await Promise.all([
-    fetchCloudflareUsage(token, accountId, todayRange),
-    fetchCloudflareUsage(token, accountId, yesterdayRange)
+  const read = range => fetchCloudflareUsage(token, accountId, range, { includeNamespaceDuration: true })
+    // Some account tiers may reject namespace breakdowns. Keep the original
+    // manual totals working even if the optional GraphQL selection fails.
+    .catch(() => fetchCloudflareUsage(token, accountId, range));
+  const [todayUsage, yesterdayUsage, names] = await Promise.all([
+    read(todayRange), read(yesterdayRange), loadNamespaceNames(token, accountId)
   ]);
+  const breakdown = usage => {
+    if (!usage.doDurationBreakdown) return {};
+    const { rows, partial } = usage.doDurationBreakdown;
+    return { doDurationBreakdown: {
+      observedAt: now,
+      partial,
+      rows: rows.map(row => names.has(row.id) ? { ...row, name: names.get(row.id) } : row),
+    } };
+  };
 
   const yesterday = {
     rowsRead: yesterdayUsage.rowsRead,
@@ -204,7 +276,8 @@ export async function getD1DailyUsage(token, accountId, now = Date.now()) {
     durableObjectsRawRequests: yesterdayUsage.durableObjectsRawRequests,
     durableObjectsRequestsEstimated: yesterdayUsage.durableObjectsRequestsEstimated,
     durableObjectsRequestBillingRatio: yesterdayUsage.durableObjectsRequestBillingRatio,
-    durableObjectsDuration: yesterdayUsage.durableObjectsDuration
+    durableObjectsDuration: yesterdayUsage.durableObjectsDuration,
+    ...breakdown(yesterdayUsage)
   };
 
   return {
@@ -220,7 +293,8 @@ export async function getD1DailyUsage(token, accountId, now = Date.now()) {
       durableObjectsRawRequests: todayUsage.durableObjectsRawRequests,
       durableObjectsRequestsEstimated: todayUsage.durableObjectsRequestsEstimated,
       durableObjectsRequestBillingRatio: todayUsage.durableObjectsRequestBillingRatio,
-      durableObjectsDuration: todayUsage.durableObjectsDuration
+      durableObjectsDuration: todayUsage.durableObjectsDuration,
+      ...breakdown(todayUsage)
     },
     yesterday
   };

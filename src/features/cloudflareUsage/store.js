@@ -63,8 +63,21 @@ async function writeAdminUsage(db, source, now, samples) {
   const yesterday = getUtcTodayRange(now - 86400000).date;
   await db.batch([
     ...samples.map(([day, sample]) => db.prepare(`INSERT INTO fable_cf_usage_admin(source,utc_day,observed_at,usage)
-      VALUES(?,?,?,?) ON CONFLICT(source,utc_day) DO UPDATE SET observed_at=excluded.observed_at,usage=excluded.usage
-      WHERE excluded.observed_at >= observed_at`).bind(source,day,now,JSON.stringify(sample))),
+      VALUES(?,?,?,?) ON CONFLICT(source,utc_day) DO UPDATE SET
+        observed_at=max(excluded.observed_at,fable_cf_usage_admin.observed_at),
+        usage=CASE
+          WHEN excluded.observed_at >= fable_cf_usage_admin.observed_at
+            THEN CASE WHEN json_type(excluded.usage,'$.doDurationBreakdown') IS NULL
+                    AND json_type(fable_cf_usage_admin.usage,'$.doDurationBreakdown')='object'
+                 THEN json_set(excluded.usage,'$.doDurationBreakdown',
+                   json_extract(fable_cf_usage_admin.usage,'$.doDurationBreakdown'))
+                 ELSE excluded.usage END
+          ELSE json_set(fable_cf_usage_admin.usage,'$.doDurationBreakdown',
+            json_extract(excluded.usage,'$.doDurationBreakdown'))
+          END
+      WHERE excluded.observed_at >= fable_cf_usage_admin.observed_at
+        OR coalesce(json_extract(excluded.usage,'$.doDurationBreakdown.observedAt'),0)
+           > coalesce(json_extract(fable_cf_usage_admin.usage,'$.doDurationBreakdown.observedAt'),0)`).bind(source,day,now,JSON.stringify(sample))),
     db.prepare('DELETE FROM fable_cf_usage_admin WHERE utc_day < ? OR utc_day > ?').bind(yesterday,today)
   ]);
 }

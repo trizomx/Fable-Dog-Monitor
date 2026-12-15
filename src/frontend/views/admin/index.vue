@@ -493,6 +493,7 @@
                   <div class="quota-progress-bar">
                     <div class="quota-progress-fill" :style="{ width: getUsageBarPercent(d1UsageResult.usage.today.durableObjectsDuration, 13000) + '%' }"></div>
                   </div>
+                  <DurableObjectsDurationDetails :breakdown="d1UsageResult.usage.today.doDurationBreakdown" :locale="currentLang" :trans="trans" />
                 </div>
               </div>
             </div>
@@ -561,6 +562,7 @@
                   <div class="quota-progress-bar">
                     <div class="quota-progress-fill" :style="{ width: getUsageBarPercent(d1UsageResult.usage.yesterday.durableObjectsDuration, 13000) + '%' }"></div>
                   </div>
+                  <DurableObjectsDurationDetails :breakdown="d1UsageResult.usage.yesterday.doDurationBreakdown" :locale="currentLang" :trans="trans" />
                 </div>
               </div>
             </div>
@@ -593,6 +595,7 @@ import { observeAdminDialogs } from './adminDialogScroll.js'
 import TerminalHeader from '../../components/TerminalHeader.vue'
 import AdminVersionFooter from './components/AdminVersionFooter.vue'
 import HelpTooltip from '../../components/HelpTooltip.vue'
+import DurableObjectsDurationDetails from './components/DurableObjectsDurationDetails.vue'
 import AdminLogin from './components/AdminLogin.vue'
 import AdminToastStack from './components/AdminToastStack.vue'
 import { createAdminToastQueue } from './adminToastQueue.js'

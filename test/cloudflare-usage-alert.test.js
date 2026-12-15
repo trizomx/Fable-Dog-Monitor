@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
 import worker from '../src/index.js';
-import { canViewCloudflareUsage, checkCloudflareUsage, readCloudflareUsage } from '../src/features/cloudflareUsage/store.js';
+import { canViewCloudflareUsage, checkCloudflareUsage, readCloudflareUsage, readAdminCloudflareUsage, storeManualCloudflareUsage } from '../src/features/cloudflareUsage/store.js';
 import { listNoticeEvents, readVisibleNoticeEvent } from '../src/features/publicNotices/events.js';
 import { loadSiteSettings, saveSiteOptions } from '../src/utils/settings.js';
 import { generateToken } from '../src/middleware/auth.js';
@@ -50,10 +50,15 @@ test('scheduled usage claims one poll per slot, groups threshold alerts, and saf
     const u=new URL(typeof input==='string'?input:input.url||input);
     if (u.hostname === 'api.cloudflare.com') {
       liveQueries++;
-      const {variables} = JSON.parse(args[0].body);
+      const {query,variables} = JSON.parse(args[0].body);
+      assert.ok(query.includes("doDurationByNamespace:"));
       return Promise.resolve(Response.json({data:{viewer:{accounts:[{d1AnalyticsAdaptiveGroups:[
         {sum:{rowsRead:variables.start === today ? 4_500_000 : 123,rowsWritten:44}}
-      ]}]}}}));
+      ], durableObjectsPeriodicGroups:[{sum:{duration:120}}],
+        doDurationByNamespace: [
+          {dimensions:{namespaceId:'ns-broadcast'},sum:{duration:100}},
+          {dimensions:{namespaceId:'ns-snapshot'},sum:{duration:20}}
+        ]}]}}}));
     }
     return ['github.com','api.github.com','raw.githubusercontent.com'].includes(u.hostname) ? Promise.resolve(new Response('{}',{status:503})) : fetchNative(input,...args);
   });
@@ -152,6 +157,15 @@ test('scheduled usage claims one poll per slot, groups threshold alerts, and saf
   const manualData = await manual.json();
   assert.equal(manualData.usage.today.rowsRead,4_500_000);
   assert.equal(manualData.usage.yesterday.rowsRead,123);
+  assert.equal(manualData.usage.today.doDurationBreakdown.partial, false);
+  assert.deepEqual(manualData.usage.yesterday.doDurationBreakdown.rows, [
+    {id:'ns-broadcast',duration:100},{id:'ns-snapshot',duration:20}
+  ]);
+  await saveSiteOptions(DB,{cloudflare_token:'fixture-manual-token'});
+  const publicAfterManual = await (await worker.fetch(request('/api/cloudflare-usage'),env,ctx)).json();
+  assert.equal(publicAfterManual.snapshot.usage.durableObjectsDuration,120);
+  assert.equal(publicAfterManual.snapshot.usage.doDurationBreakdown,undefined);
+  assert.doesNotMatch(JSON.stringify(publicAfterManual),/ns-broadcast|ns-snapshot/);
   const adminReopened = await post({action:'d1_usage_cached',cloudflare_token:'fixture-manual-token'},jwt);
   assert.equal((await adminReopened.json()).snapshot.usage.yesterday.rowsRead,123);
   assert.equal(liveQueries,2);
@@ -165,4 +179,72 @@ test('admin Cloudflare query display uses UTC+8 without shifting the stored date
   assert.equal(formatCloudflareQueryTime(Date.UTC(2026,11,10,18,23,45),'en-GB'),'11/12/2026, 02:23:45 (UTC+8)');
   assert.equal(parseCloudflareUsageDisplayTimezone('UTC+8'),'Etc/GMT-8');
   assert.equal(parseCloudflareUsageDisplayTimezone('UTC+20'),null);
+});
+
+test('scheduled refresh preserves DO details scoped to the same account credentials and quota day', async t => {
+  const mf = new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+  t.after(()=>mf.dispose());
+  const db = await mf.getD1Database('DB');
+  const base = Date.UTC(2026,11,14,23);
+  const details = { observedAt:base, partial:false, rows:[{id:'namespace',duration:100}] };
+  const totals = {...usage,durableObjectsDuration:100};
+  const acct = authSettings.cloudflare_account_id, token = authSettings.cloudflare_token;
+  await storeManualCloudflareUsage(db,acct,token,{ today:{...totals,doDurationBreakdown:details},yesterday:totals },base);
+  const deps = { fetchUsage:async()=>({...totals,durableObjectsDuration:110}), loadSettings:async()=>authSettings };
+  await checkCloudflareUsage(db,authSettings,base+15*60_000,deps);
+  const newer = await readAdminCloudflareUsage(db,acct,token,base+15*60_000);
+  assert.equal(newer.usage.today.durableObjectsDuration,110);
+  assert.deepEqual(newer.usage.today.doDurationBreakdown,details);
+  // A manual request starting before cron can finish after it. Update only details.
+  const latestDetails = {...details, observedAt:base+5000};
+  await storeManualCloudflareUsage(db,acct,token,{ today:{...totals,doDurationBreakdown:latestDetails},yesterday:totals },base+5000);
+  const afterRace = await readAdminCloudflareUsage(db,acct,token,base+15*60_000);
+  assert.equal(afterRace.usage.today.durableObjectsDuration,110);
+  assert.deepEqual(afterRace.usage.today.doDurationBreakdown,latestDetails);
+  const next = base + 60*60_000;
+  await checkCloudflareUsage(db,authSettings,next,deps);
+  const rollover = await readAdminCloudflareUsage(db,acct,token,next);
+  assert.equal(rollover.usage.today.doDurationBreakdown,undefined);
+  assert.deepEqual(rollover.usage.yesterday.doDurationBreakdown,latestDetails);
+  assert.equal(await readAdminCloudflareUsage(db,acct,'another-token',next),null);
+});
+
+test('manual grouped duration uses the same analytics dates and optional names without making them required', async t => {
+  const { getD1DailyUsage } = await import('../src/features/cloudflareUsage/analytics.js');
+  let allowNames = true, denyGrouping = false, callCount = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    callCount++;
+    if (String(url).endsWith('/namespaces')) {
+      return allowNames ? Response.json({success:true,result:[{id:'bcast',class:'MetricsBroadcaster'}]}) : new Response(null,{status:403});
+    }
+    const {query,variables} = JSON.parse(options.body);
+    const grouped = query.includes('doDurationByNamespace:');
+    if (grouped && denyGrouping) return Response.json({errors:[{message:'Unavailable field'}]});
+    const current = variables.start === '2026-12-15';
+    return Response.json({ data:{viewer:{accounts:[{
+      durableObjectsPeriodicGroups:[{sum:{duration:current ? 104.25 : 9}}],
+      ...(grouped ? {doDurationByNamespace:current ? [
+        {dimensions:{namespaceId:'bcast'},sum:{duration:100.25}},
+        {dimensions:{namespaceId:'bcast'},sum:{duration:1}},
+        {dimensions:{namespaceId:'buffer'},sum:{duration:3}}
+      ] : [{dimensions:{namespaceId:'snapshot'},sum:{duration:5}},
+           {dimensions:{namespaceId:'invalid'},sum:{duration:null}}]} : {})
+    }]}}});
+  });
+  const now = Date.UTC(2026,11,15,12), acct = '1'.repeat(32);
+  const res = await getD1DailyUsage('private',acct,now);
+  assert.equal(callCount,3);
+  assert.equal(res.today.durableObjectsDuration,104.25);
+  assert.deepEqual(res.today.doDurationBreakdown,{observedAt:now,partial:false,rows:[
+    {id:'bcast',duration:101.25,name:'MetricsBroadcaster'},{id:'buffer',duration:3}
+  ]});
+  assert.equal(res.yesterday.durableObjectsDuration,9);
+  assert.equal(res.yesterday.doDurationBreakdown.partial,true);
+  assert.deepEqual(res.yesterday.doDurationBreakdown.rows,[{id:'snapshot',duration:5}]);
+  allowNames = false;
+  assert.deepEqual((await getD1DailyUsage('private',acct,now)).today.doDurationBreakdown.rows[0],{id:'bcast',duration:101.25});
+  denyGrouping = true;
+  const fallback = await getD1DailyUsage('private',acct,now);
+  assert.equal(fallback.today.durableObjectsDuration,104.25);
+  assert.equal(fallback.today.doDurationBreakdown,undefined);
 });
