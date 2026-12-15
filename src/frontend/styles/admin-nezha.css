@@ -1727,36 +1727,6 @@ body.light #admin-content {
     gap: 6px;
 }
 
-#admin-content .wss-hour-option {
-    display: grid;
-    place-items: center;
-    height: 28px;
-    border: 1px solid var(--nz-border);
-    border-radius: 6px;
-    background: var(--nz-card);
-    color: var(--nz-muted-fg);
-    font-size: 11px;
-    cursor: pointer;
-    user-select: none;
-}
-
-#admin-content .wss-hour-option input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-}
-
-#admin-content .wss-hour-option:hover {
-    border-color: var(--nz-fg);
-    color: var(--nz-fg);
-}
-
-#admin-content .wss-hour-option:has(input:checked) {
-    background: var(--nz-primary);
-    border-color: var(--nz-primary);
-    color: var(--nz-primary-fg);
-}
-
 @media (max-width: 760px) {
     #admin-content .wss-hour-grid {
         grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -1764,16 +1734,11 @@ body.light #admin-content {
 }
 
 #admin-content .wss-hour-option span {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     height: 28px;
     border: 1px solid var(--nz-border);
     border-radius: 6px;
     background: var(--nz-card);
     color: var(--nz-muted-fg);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
 }
 
 #admin-content .wss-hour-option:hover span {
@@ -1785,7 +1750,12 @@ body.light #admin-content {
     border-color: var(--nz-primary);
     background: var(--nz-primary);
     color: var(--nz-primary-fg);
-    font-weight: 600;
+}
+
+#admin-content .wss-hour-option input:focus-visible + span {
+    border-color: transparent;
+    outline: 2px solid var(--nz-fg);
+    outline-offset: 1px;
 }
 
 /* ---------- Settings secondary navigation ---------- */
