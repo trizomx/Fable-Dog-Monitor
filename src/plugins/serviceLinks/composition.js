@@ -47,10 +47,11 @@ function observations(row) {
   } catch { return []; }
 }
 
-export function recentPacketLoss(row,now,window=600000) {
+export function recentPacketLoss(row,now,window=600000,{ignoreFailed=false}={}) {
   if(!row) return null;
   let sent=0,lost=0;
-  for(const [ts,,s,l] of observations(row)) {
+  for(const [ts,ok,s,l] of observations(row)) {
+    if(ignoreFailed&&ok===0) continue;
     if(!between(ts,now-window,now+30000)||!Number.isSafeInteger(s)||s<1||!Number.isSafeInteger(l)||l<0||l>s) continue;
     sent+=s; lost+=l;
   }
@@ -58,13 +59,18 @@ export function recentPacketLoss(row,now,window=600000) {
   return sent?100*lost/sent:null;
 }
 
-export function recentProbeFailure(row,now) {
+function recentProbeCounts(row,now) {
   let reported=0,failed=0;
   for(const [at,ok] of observations(row)) {
     if(!between(at,now-600_000,now+30_000)||(ok!==0&&ok!==1)) continue;
     reported++;
     if(ok===0) failed++;
   }
+  return {reported,failed};
+}
+
+export function recentProbeFailure(row,now) {
+  const {reported,failed}=recentProbeCounts(row,now);
   // Halo counts failed observations, not missing intervals or packets.
   return reported?100*failed/reported:null;
 }
@@ -146,7 +152,13 @@ export async function getLinkHealth(db,cards,now=Date.now(),{presentation=false,
     if(!presentation) return [card.nodeId,health];
     // Keep measured packet loss and reported probe failure separate. Both
     // affect presentation, without turning a TCP timeout into lost packets.
-    const impairments=linked.flatMap(row=>[recentPacketLoss(row,now),recentProbeFailure(row,now)]).filter(n=>n!==null);
+    const impairments=linked.flatMap(row=>{
+      const {reported,failed}=recentProbeCounts(row,now);
+      // A lone failure is history-only. A failed ICMP probe can carry
+      // packet counts, so do not let that same sample color the card via loss.
+      return [recentPacketLoss(row,now,600000,{ignoreFailed:failed===1}),
+        failed>=2?100*failed/reported:null];
+    }).filter(n=>n!==null);
     const visual={warning:curveSeverity(impairments.length?Math.max(...impairments):null,health.latencyMs,card.latencyColor,card.checks,evaluated),sourceOffline:health.sourceOffline};
     if(showChecks&&!health.sourceOffline) visual.checks=linked.filter(Boolean).map(row=>({
       nodeName:row.node_name,taskName:row.task_name,latencyMs:latestSuccess(row,now)

@@ -55,7 +55,14 @@ test('Cali link view keeps the standard API and prior link view intact, gates de
     {Authorization:'Bearer '+env.API_SECRET,'X-Server-ID':blank});
   assert.equal((await card('&checks=1')).health.state,'unknown');
   assert.deepEqual((await card('&checks=2')).presentation,{warning:null,sourceOffline:false},'missing is not a failure');
-  for(const offset of [-180000,-120000,-60000]) assert.equal((await (await send(now+offset,false)).json()).accepted.length,1);
+  assert.equal((await (await send(now-180000,false)).json()).accepted.length,1);
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:null,sourceOffline:false},'one TCP timeout does not color the card');
+  assert.equal((await card('&checks=1')).health.state,'unknown');
+  const recorded=await DB.prepare('SELECT ok,code FROM monitor_results WHERE task_id=? AND node_id=?').bind(task.id,blank).first();
+  assert.deepEqual(recorded,{ok:0,code:'timeout'},'timeout is still recorded');
+  assert.equal((await (await send(now-120000,false)).json()).accepted.length,1);
+  assert.deepEqual((await card('&checks=2')).presentation,{warning:'bad',sourceOffline:false},'repeated TCP failures still color the card');
+  assert.equal((await (await send(now-60000,false)).json()).accepted.length,1);
   assert.equal((await card('&checks=1')).health.state,'fault');
   assert.deepEqual((await card('&checks=2')).presentation,{warning:'bad',sourceOffline:false},'reported TCP failures color the curve even without packet counters');
   assert.equal('presentation' in await card(''),false);
@@ -95,6 +102,12 @@ test('Cali link view keeps the standard API and prior link view intact, gates de
   assert.equal((await save(perCheckCard)).status,200);
   assert.equal(await visualWarning(),'bad','17 ms reaches the first check red threshold even with the other check missing');
   assert.deepEqual((await card('&checks=1')).health,{state:'unknown',latencyMs:null,sourceOffline:false},'legacy aggregate health is unchanged');
+  assert.equal((await (await send(now-175000,false,other.id,34,{packets_sent:4,packets_lost:4})).json()).accepted.length,1);
+  assert.equal((await save({...perCheckCard,latencyColor:{...global,mode:'perCheck',enabled:false}})).status,200);
+  assert.equal(await visualWarning(),null,'isolated ICMP timeout cannot color the card via its packet counters');
+  const packetRecord=await DB.prepare('SELECT ok,code,packets_sent,packets_lost FROM monitor_results WHERE task_id=? AND node_id=?').bind(other.id,blank).first();
+  assert.deepEqual(packetRecord,{ok:0,code:'timeout',packets_sent:4,packets_lost:4},'packet counts remain recorded');
+  assert.equal((await save(perCheckCard)).status,200);
   assert.equal((await (await send(now-64000,true,other.id,34,{packets_sent:4,packets_lost:0})).json()).accepted.length,1);
   assert.equal(await visualWarning(),'bad','orange on the second check does not override red');
   assert.equal((await save({...perCheckCard,checks:[{...c,latencyColor:{...fast,enabled:false}},perCheckCard.checks[1]]})).status,200);
