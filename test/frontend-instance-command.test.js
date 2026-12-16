@@ -370,6 +370,11 @@ test('one-line same-origin command rejects partial responses and runs only a ver
     writeFileSync(path, content)
     chmodSync(path, 0o755)
   }
+  // GNU and BusyBox both support -c; the BusyBox checker lacks --status.
+  mock('sha256sum', `#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = -c ] && [ "$2" = - ] || exit 64
+exec /usr/bin/env -i PATH=/usr/bin:/bin sha256sum "$@"
+`)
   mock('curl', `#!/bin/bash
 set -eu
 while (($#)); do

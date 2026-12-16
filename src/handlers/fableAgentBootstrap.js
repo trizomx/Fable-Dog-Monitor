@@ -15,7 +15,7 @@ set -euo pipefail
 file=$(mktemp)
 trap 'rm -f -- "$file"' EXIT
 curl -fsSL --proto =https --proto-redir =https --max-time 60 --max-filesize 65536 '${FABLE_AGENT_INSTALL_URL}' -o "$file"
-if ! printf '%s  %s\\n' '${FABLE_AGENT_INSTALL_SHA256}' "$file" | sha256sum -c --status -; then
+if ! printf '%s  %s\\n' '${FABLE_AGENT_INSTALL_SHA256}' "$file" | sha256sum -c - >/dev/null 2>&1; then
   echo '管理脚本校验失败，未执行。请检查下载或联系站点管理员。' >&2
   exit 1
 fi
