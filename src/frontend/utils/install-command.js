@@ -92,7 +92,12 @@ export function buildFableAgentCommand(operation, { host = '', serverId = '', se
   }
   // The HTTPS bootstrap is one shell compound command. A truncated body
   // cannot start it, and the bootstrap pins the independent release SHA.
-  return `(s=${quotePosixShellArg(base)}; f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -q -fsSo "$f" --proto =https -m45 --max-filesize 65536 "$s${FABLE_AGENT_BOOTSTRAP_PATH}" && bash -n "$f" && bash "$f" ${params.join(' ')})`
+  // Only the install action can bootstrap dependencies, and only on Alpine.
+  // Run this part in POSIX sh so a fresh image does not need Bash yet.
+  const alpineSetup = operation === 'install'
+    ? 'if [ -r /etc/alpine-release ] && command -v apk >/dev/null 2>&1; then missing=; for pkg in bash ca-certificates curl coreutils; do apk info -e "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done; if [ -n "$missing" ]; then [ "$(id -u)" -eq 0 ] || { echo "请在 Alpine 的 root 终端安装 Agent。" >&2; exit 1; }; set -f; apk add --no-cache $missing || { echo "Alpine 依赖安装失败，未执行 Agent 安装。" >&2; exit 1; }; hash -r; fi; fi; '
+    : ''
+  return `(${alpineSetup}command -v bash >/dev/null 2>&1 || { echo "缺少 Bash，请先安装 bash。" >&2; exit 1; }; command -v curl >/dev/null 2>&1 || { echo "缺少 curl，请先安装 curl。" >&2; exit 1; }; s=${quotePosixShellArg(base)}; f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -q -fsSo "$f" --proto =https -m45 --max-filesize 65536 "$s${FABLE_AGENT_BOOTSTRAP_PATH}" && bash -n "$f" && bash "$f" ${params.join(' ')})`
 }
 
 export function buildUninstallCommand({

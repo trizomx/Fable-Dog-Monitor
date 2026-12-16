@@ -1,5 +1,5 @@
 export const FABLE_AGENT_RELEASE_VERSION = '1.1.5s'
-export const FABLE_AGENT_INSTALL_SCRIPT_VERSION = '1.1.5s.1'
+export const FABLE_AGENT_INSTALL_SCRIPT_VERSION = '1.1.5s.2'
 export const FABLE_AGENT_INSTALL_TARGET = 'fable-linux'
 export const FABLE_AGENT_ALPINE_INSTALL_TARGET = 'fable-alpine'
 const scriptTag = FABLE_AGENT_INSTALL_SCRIPT_VERSION === FABLE_AGENT_RELEASE_VERSION
@@ -10,10 +10,10 @@ export const FABLE_AGENT_INSTALL_URL =
 
 // Digest of the generated installer in that fixed release; never trust a
 // downloaded checksum alongside the unexecuted script.
-export const FABLE_AGENT_INSTALL_SHA256 = '06e81ab05fd1ac1fbbdccfe8ae8382fc1eeeecdbd9d777c0e876a914fecd37a8'
+export const FABLE_AGENT_INSTALL_SHA256 = 'fcfcde66304c1f330ea241cf2b64f3a53b4da7e533bad047a76269a55d42198c'
 export const FABLE_AGENT_BOOTSTRAP_PATH = '/agent/install'
 export const FABLE_AGENT_BOOTSTRAP_END = '# FABLE_DOG_BOOTSTRAP_V1_END'
-export const FABLE_AGENT_ALPINE_PREREQUISITES = 'apk add --no-cache bash ca-certificates curl coreutils flock'
+export const FABLE_AGENT_ALPINE_PREREQUISITES = 'apk add --no-cache bash ca-certificates curl coreutils'
 
 // Recognize this Fable release family independently of the installation pin.
 // Do not interpret arbitrary upstream suffix releases as Fable capabilities.

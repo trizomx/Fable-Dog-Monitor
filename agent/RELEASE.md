@@ -8,7 +8,7 @@
 - [管理脚本 1.1.5s](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5s/fable-dog-agent.sh)
 - [SHA-256 校验值](https://github.com/trizomx/Fable-Dog-Monitor/releases/download/agent-v1.1.5s/SHA256SUMS)
 
-支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils flock`。其他系统、架构和普通用户安装仍使用原版入口。
+支持 Linux amd64 / arm64 的 systemd 或 Alpine/OpenRC。推荐在后台复制固定版本的安装命令，在 root 终端执行。Alpine 未安装依赖时先运行 `apk add --no-cache bash ca-certificates curl coreutils`。其他系统、架构和普通用户安装仍使用原版入口。
 
 安装后直接运行 `fable-dog-agent.sh` 即可打开中文管理面板；默认从 `/usr/local/bin` 找到它。正常终端在备用屏幕显示，退出或中断恢复原画面。没有终端能力时回退为普通文本；带参数（例如 `fable-dog-agent.sh status`）不进入备用屏幕。
 

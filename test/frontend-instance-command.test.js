@@ -442,7 +442,12 @@ printf '%s\\n' "$@" > "$CAPTURE"
       [buildUninstallCommand({ ...base, version: 'shell' }), ['uninstall']]
     ]
     for (const [command, expected] of outputs) {
-      assert.doesNotMatch(command, /latest|other\.invalid|auto_update|1\.1\.999|[\r\n]|sudo|doas|apk add|https:\/\/github\.com/)
+      assert.doesNotMatch(command, /latest|other\.invalid|auto_update|1\.1\.999|[\r\n]|sudo|doas|https:\/\/github\.com/)
+      if (expected[0] === 'install') {
+        assert.match(command, /\/etc\/alpine-release.*apk info -e.*apk add --no-cache/)
+      } else {
+        assert.doesNotMatch(command, /apk add/)
+      }
       assert.match(command, /--proto =https/)
       assert.equal(command.split(HOST).length - 1, 1, 'the panel address appears only once')
       const result = run(command)
