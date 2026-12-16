@@ -241,7 +241,17 @@ root_lock(){
   command -v flock >/dev/null || die '请先安装 flock。'
   mkdir -p /run/lock
   exec 9>/run/lock/fable-cfsm-agent.lock
-  flock -x -w 30 9 || die '另一项 Agent 管理操作仍在运行，请稍后再试。'
+  # BusyBox supports non-blocking locks, but not util-linux's -w option.
+  # Keep fd 9 open in this shell; the flock child shares its open description.
+  local deadline=$((SECONDS + 30)) detail rc
+  while :; do
+    if detail=$(LC_ALL=C flock -x -n 9 2>&1); then return 0; else rc=$?; fi
+    if (( rc != 1 )) || [[ -n "$detail" ]]; then
+      die "无法获取 Agent 管理锁（flock 退出码 $rc）${detail:+：$detail}"
+    fi
+    (( SECONDS < deadline )) || die '另一项 Agent 管理操作仍在运行，请稍后再试。'
+    sleep 1 9>&-
+  done
 }
 valid_value(){
   [[ "$2" != *$'\n'* && "$2" != *$'\r'* && "$2" != *'"'* ]] || die "$1 无效：不能包含换行或双引号。"
@@ -765,7 +775,7 @@ usage(){
   install --url=https://example.net/update --secret=… [--server-id=UUID]
           [--name=名称] [--user-agent=UA] [--ping-source=IP] [--offline-history=auto|on|off]
   支持 Linux amd64/arm64：systemd 或 Alpine/OpenRC。Alpine 如缺依赖，先执行：
-    apk add --no-cache bash ca-certificates curl coreutils flock
+    apk add --no-cache bash ca-certificates curl coreutils
   安装成功会保留 /usr/local/bin/fable-dog-agent.sh。更新 Agent 时会同时切换配套管理脚本；也可单独更新兼容脚本。
   install --panel-upgrade=off：新装默认允许面板手动更新，可用此参数禁止。
   allow-panel-upgrade on|off：在本机更改权限，不影响定时更新（不会启用）。
