@@ -267,7 +267,7 @@ download_file(){
   [[ $(wc -c < "$dest") -le "$limit" ]] || die '下载文件过大，已取消。'
 }
 check_file_digest(){
-  printf '%s  %s\n' "$1" "$2" | sha256sum -c --status - || die '下载文件校验失败，现有文件未替换。'
+  printf '%s  %s\n' "$1" "$2" | sha256sum -c - >/dev/null 2>&1 || die '下载文件校验失败，现有文件未替换。'
 }
 agent_arch(){
   case "$(uname -m)" in
