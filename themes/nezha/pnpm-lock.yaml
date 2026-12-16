@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  liveline@0.0.7: 7fb71e6ae85546d31c40a771af6652b8ae46128a7b496635c3d528e5ebd3a7be
+  liveline@0.0.7: 0e483e6fd32c2cba7e6327083e1357dc0015e8bc8ab05918f645eada99ef9151
 
 importers:
 
@@ -97,7 +97,7 @@ importers:
         version: 26.3.1(typescript@7.0.2)
       liveline:
         specifier: 0.0.7
-        version: 0.0.7(patch_hash=7fb71e6ae85546d31c40a771af6652b8ae46128a7b496635c3d528e5ebd3a7be)(react@19.2.7)
+        version: 0.0.7(patch_hash=0e483e6fd32c2cba7e6327083e1357dc0015e8bc8ab05918f645eada99ef9151)(react@19.2.7)
       lucide-react:
         specifier: 1.17.0
         version: 1.17.0(react@19.2.7)
@@ -3824,7 +3824,7 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  liveline@0.0.7(patch_hash=7fb71e6ae85546d31c40a771af6652b8ae46128a7b496635c3d528e5ebd3a7be)(react@19.2.7):
+  liveline@0.0.7(patch_hash=0e483e6fd32c2cba7e6327083e1357dc0015e8bc8ab05918f645eada99ef9151)(react@19.2.7):
     dependencies:
       react: 19.2.7
 

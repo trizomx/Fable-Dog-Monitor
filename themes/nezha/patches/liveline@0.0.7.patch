@@ -1,24 +1,52 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 4709730..1f3d46d 100644
+index 4709730..09a4b8b 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -1478,2 +1478,2 @@ function drawFrame(ctx, layout, palette, opts) {
+@@ -416,4 +416,27 @@ function renderCurve(ctx, layout, palette, pts, showFill, lineAlpha = 1, fillAlp
+   ctx.globalAlpha = baseAlpha;
+ }
++// The left clip may be inside a missing interval. Keep its real predecessor
++// and one extra spline neighbor until the real segment scrolls out, rather than
++// dropping it at a fixed age measured from the moving viewport edge. This
++// context is for painting only; range, tooltip and samples keep using visible.
++function quietLinePoints(points, visible, leftEdge, windowSecs) {
++  const first = points.indexOf(visible[0]);
++  if (first <= 0) return visible;
++  const oldest = Math.max(0, first - 2);
++  // Long gaps keep exactly the original 9s context rule, including the
++  // second predecessor: the short-seam extension must not reshape them.
++  if (points[first].time - points[first - 1].time > windowSecs) {
++    return points.slice(oldest, first).filter(p => p.time >= leftEdge - 9).concat(visible);
++  }
++  let start = first;
++  while (start > oldest) {
++    const older = points[start - 1];
++    const newer = points[start];
++    const gap = newer.time - older.time;
++    if (older.time < leftEdge - 9 && !(gap > 0 && gap <= windowSecs)) break;
++    start--;
++  }
++  return start < first ? points.slice(start, first).concat(visible) : visible;
++}
+ function drawLine(ctx, layout, palette, visible, smoothValue, now, showFill, scrubX, scrubAmount = 0, chartReveal = 1, now_ms = 0, colorBlend = 1, skipDashLine = false, fillScale = 1) {
+   const { h, pad, toX, toY, chartW, chartH } = layout;
+@@ -1478,2 +1501,2 @@ function drawFrame(ctx, layout, palette, opts) {
 -  if (opts.referenceLine && reveal > 0.01) {
 +  if (opts.referenceLine && !opts.quietLine && reveal > 0.01) {
      ctx.save();
-@@ -1499,4 +1499,4 @@ function drawFrame(ctx, layout, palette, opts) {
+@@ -1499,4 +1522,4 @@ function drawFrame(ctx, layout, palette, opts) {
    const scrubX = opts.scrubAmount > 0.05 ? opts.hoverX : null;
 -  const pts = drawLine(ctx, layout, palette, opts.visible, opts.smoothValue, opts.now, opts.showFill, scrubX, opts.scrubAmount, reveal, opts.now_ms);
 -  {
 +  const pts = drawLine(ctx, layout, palette, opts.visible, opts.smoothValue, opts.now, opts.showFill, scrubX, opts.scrubAmount, reveal, opts.now_ms, 1, opts.quietLine);
 +  if (!opts.quietLine) {
      const timeAlpha = reveal < 1 ? revealRamp(0.15, 0.7) : 1;
-@@ -1519,3 +1519,3 @@ function drawFrame(ctx, layout, palette, opts) {
+@@ -1519,3 +1542,3 @@ function drawFrame(ctx, layout, palette, opts) {
      const showPulse = opts.showPulse && reveal > 0.6 && pause < 0.5;
 -    if (dotAlpha > 0.01) {
 +    if (!opts.quietLine && dotAlpha > 0.01) {
        ctx.save();
-@@ -2419,2 +2419,7 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2419,2 +2442,7 @@ function useLivelineEngine(canvasRef, containerRef, config) {
    }, [containerRef]);
 +  const scheduleFrame = () => {
 +    if (!rafRef.current && !document.hidden && !configRef.current.suspended) {
@@ -26,15 +54,15 @@ index 4709730..1f3d46d 100644
 +    }
 +  };
    (0, import_react.useEffect)(() => {
-@@ -2427,2 +2432,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2427,2 +2455,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        sizeRef.current = { w: width, h: height };
 +      scheduleFrame();
      });
-@@ -2482,2 +2488,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2482,2 +2511,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        reducedMotionRef.current = e.matches;
 +      scheduleFrame();
      };
-@@ -2488,5 +2495,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2488,5 +2518,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const onVisibility = () => {
 -      if (!document.hidden && !rafRef.current) {
 -        rafRef.current = requestAnimationFrame(draw);
@@ -42,7 +70,7 @@ index 4709730..1f3d46d 100644
 +      lastFrameRef.current = 0;
 +      scheduleFrame();
      };
-@@ -2496,4 +2502,5 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2496,4 +2525,5 @@ function useLivelineEngine(canvasRef, containerRef, config) {
    const draw = (0, import_react.useCallback)(() => {
 -    if (document.hidden) {
 -      rafRef.current = 0;
@@ -50,17 +78,17 @@ index 4709730..1f3d46d 100644
 +    if (document.hidden || configRef.current.suspended) {
 +      lastFrameRef.current = 0;
        return;
-@@ -2503,3 +2510,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2503,3 +2533,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      if (!canvas || w === 0 || h === 0) {
 -      rafRef.current = requestAnimationFrame(draw);
 +      if (!reducedMotionRef.current) scheduleFrame();
        return;
-@@ -2525,3 +2532,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2525,3 +2555,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      if (!ctx) {
 -      rafRef.current = requestAnimationFrame(draw);
 +      if (!reducedMotionRef.current) scheduleFrame();
        return;
-@@ -2530,2 +2537,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2530,2 +2560,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const noMotion = reducedMotionRef.current;
 +    if (cfg.quietLine && cfg.data.length < 2 && !cfg.loading) {
 +      lastDataRef.current = [];
@@ -69,39 +97,39 @@ index 4709730..1f3d46d 100644
 +      return;
 +    }
      const isCandle = cfg.mode === "candle";
-@@ -2588,3 +2601,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2588,3 +2624,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const revealTarget = !cfg.loading && hasData ? 1 : 0;
 -    chartRevealRef.current = noMotion ? revealTarget : lerp(
 +    chartRevealRef.current = noMotion || cfg.instantReveal ? revealTarget : lerp(
        chartRevealRef.current,
-@@ -2598,3 +2611,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2598,3 +2634,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const chartReveal = chartRevealRef.current;
 -    if (chartReveal < 0.01) {
 +    if (chartReveal < 0.01 || (cfg.instantReveal && !lastDataRef.current.length)) {
        rangeInitedRef.current = false;
-@@ -2645,3 +2658,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2645,3 +2681,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        }
 -      if (1 - loadingAlpha > 0.01) {
 +      if (!cfg.quietLine && 1 - loadingAlpha > 0.01) {
          drawEmpty(ctx, w, h, pad, cfg.palette, 1 - loadingAlpha, now_ms, false, cfg.emptyText);
-@@ -2657,3 +2670,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2657,3 +2693,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        if (badgeRef.current) badgeRef.current.container.style.display = "none";
 -      rafRef.current = requestAnimationFrame(draw);
 +      if (!reducedMotionRef.current) scheduleFrame();
        return;
-@@ -3202,3 +3215,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3202,3 +3238,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
          if (badgeRef.current) badgeRef.current.container.style.display = "none";
 -        rafRef.current = requestAnimationFrame(draw);
 +        if (!reducedMotionRef.current) scheduleFrame();
          return;
-@@ -3335,3 +3348,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3335,3 +3371,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
 -      if (hasData) frozenNowRef.current = Date.now() / 1e3 - timeDebtRef.current;
 -      const now = useStash ? frozenNowRef.current : Date.now() / 1e3 - timeDebtRef.current;
 +      const now = cfg.frozenTime ?? (noMotion && cfg.quietLine
 +        ? effectivePoints.at(-1)?.time ?? Date.now() / 1e3
 +        : useStash ? frozenNowRef.current : Date.now() / 1e3 - timeDebtRef.current);
        const windowResult = updateWindowTransition(
-@@ -3363,6 +3377,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3363,6 +3400,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
          if (badgeRef.current) badgeRef.current.container.style.display = "none";
 -        rafRef.current = requestAnimationFrame(draw);
 +        if (cfg.quietLine && !noMotion) drawLoading(ctx, w, h, pad, cfg.palette, now_ms);
@@ -112,24 +140,20 @@ index 4709730..1f3d46d 100644
 +      if (hasData) frozenNowRef.current = now;
 +      const computedRange = cfg.displayRange ?? computeRange(visible, smoothValue, cfg.referenceLine?.value, cfg.exaggerate);
        const isWindowTransitioning = transition.startMs > 0;
-@@ -3425,4 +3441,11 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3425,4 +3464,7 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        const swingMagnitude = valRange > 0 ? Math.min(recentDelta / valRange, 1) : 0;
-+      // Keep up to two nearby real points as off-edge spline context. They
-+      // are clipped and faded by the original renderer, and never affect scale.
-+      const firstVisible = cfg.quietLine ? effectivePoints.indexOf(visible[0]) : 0;
-+      const linePoints = firstVisible > 0
-+        ? effectivePoints.slice(Math.max(0, firstVisible - 2), firstVisible)
-+            .filter(p => p.time >= leftEdge - 9).concat(visible)
++      const linePoints = cfg.quietLine
++        ? quietLinePoints(effectivePoints, visible, leftEdge, windowSecs)
 +        : visible;
        drawFrame(ctx, layout, cfg.palette, {
 -        visible,
 +        visible: linePoints,
          smoothValue,
-@@ -3434,2 +3457,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3434,2 +3476,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
          showPulse: cfg.showPulse,
 +        quietLine: cfg.quietLine,
          showFill: cfg.showFill,
-@@ -3498,7 +3522,14 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3498,7 +3541,14 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      }
 -    rafRef.current = requestAnimationFrame(draw);
 +    if (!reducedMotionRef.current) scheduleFrame();
@@ -147,7 +171,7 @@ index 4709730..1f3d46d 100644
 +    cancelAnimationFrame(rafRef.current);
 +    rafRef.current = 0;
    }, [draw]);
-@@ -3562,2 +3593,7 @@ function Liveline({
+@@ -3562,2 +3612,7 @@ function Liveline({
    lineWidth,
 +  quietLine = false,
 +  displayRange,
@@ -155,7 +179,7 @@ index 4709730..1f3d46d 100644
 +  instantReveal = false,
 +  frozenTime,
    className,
-@@ -3675,2 +3711,7 @@ function Liveline({
+@@ -3675,2 +3730,7 @@ function Liveline({
      showPulse: pulse,
 +    quietLine,
 +    displayRange,
@@ -198,26 +222,54 @@ index 414c4e6..2ddbe67 100644
 +    frozenTime?: number;
      mode?: 'line' | 'candle';
 diff --git a/dist/index.js b/dist/index.js
-index fd05062..06aa74f 100644
+index fd05062..4a009f7 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1451,2 +1451,2 @@ function drawFrame(ctx, layout, palette, opts) {
+@@ -389,4 +389,27 @@ function renderCurve(ctx, layout, palette, pts, showFill, lineAlpha = 1, fillAlp
+   ctx.globalAlpha = baseAlpha;
+ }
++// The left clip may be inside a missing interval. Keep its real predecessor
++// and one extra spline neighbor until the real segment scrolls out, rather than
++// dropping it at a fixed age measured from the moving viewport edge. This
++// context is for painting only; range, tooltip and samples keep using visible.
++function quietLinePoints(points, visible, leftEdge, windowSecs) {
++  const first = points.indexOf(visible[0]);
++  if (first <= 0) return visible;
++  const oldest = Math.max(0, first - 2);
++  // Long gaps keep exactly the original 9s context rule, including the
++  // second predecessor: the short-seam extension must not reshape them.
++  if (points[first].time - points[first - 1].time > windowSecs) {
++    return points.slice(oldest, first).filter(p => p.time >= leftEdge - 9).concat(visible);
++  }
++  let start = first;
++  while (start > oldest) {
++    const older = points[start - 1];
++    const newer = points[start];
++    const gap = newer.time - older.time;
++    if (older.time < leftEdge - 9 && !(gap > 0 && gap <= windowSecs)) break;
++    start--;
++  }
++  return start < first ? points.slice(start, first).concat(visible) : visible;
++}
+ function drawLine(ctx, layout, palette, visible, smoothValue, now, showFill, scrubX, scrubAmount = 0, chartReveal = 1, now_ms = 0, colorBlend = 1, skipDashLine = false, fillScale = 1) {
+   const { h, pad, toX, toY, chartW, chartH } = layout;
+@@ -1451,2 +1474,2 @@ function drawFrame(ctx, layout, palette, opts) {
 -  if (opts.referenceLine && reveal > 0.01) {
 +  if (opts.referenceLine && !opts.quietLine && reveal > 0.01) {
      ctx.save();
-@@ -1472,4 +1472,4 @@ function drawFrame(ctx, layout, palette, opts) {
+@@ -1472,4 +1495,4 @@ function drawFrame(ctx, layout, palette, opts) {
    const scrubX = opts.scrubAmount > 0.05 ? opts.hoverX : null;
 -  const pts = drawLine(ctx, layout, palette, opts.visible, opts.smoothValue, opts.now, opts.showFill, scrubX, opts.scrubAmount, reveal, opts.now_ms);
 -  {
 +  const pts = drawLine(ctx, layout, palette, opts.visible, opts.smoothValue, opts.now, opts.showFill, scrubX, opts.scrubAmount, reveal, opts.now_ms, 1, opts.quietLine);
 +  if (!opts.quietLine) {
      const timeAlpha = reveal < 1 ? revealRamp(0.15, 0.7) : 1;
-@@ -1492,3 +1492,3 @@ function drawFrame(ctx, layout, palette, opts) {
+@@ -1492,3 +1515,3 @@ function drawFrame(ctx, layout, palette, opts) {
      const showPulse = opts.showPulse && reveal > 0.6 && pause < 0.5;
 -    if (dotAlpha > 0.01) {
 +    if (!opts.quietLine && dotAlpha > 0.01) {
        ctx.save();
-@@ -2392,2 +2392,7 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2392,2 +2415,7 @@ function useLivelineEngine(canvasRef, containerRef, config) {
    }, [containerRef]);
 +  const scheduleFrame = () => {
 +    if (!rafRef.current && !document.hidden && !configRef.current.suspended) {
@@ -225,15 +277,15 @@ index fd05062..06aa74f 100644
 +    }
 +  };
    useEffect(() => {
-@@ -2400,2 +2405,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2400,2 +2428,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        sizeRef.current = { w: width, h: height };
 +      scheduleFrame();
      });
-@@ -2455,2 +2461,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2455,2 +2484,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        reducedMotionRef.current = e.matches;
 +      scheduleFrame();
      };
-@@ -2461,5 +2468,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2461,5 +2491,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const onVisibility = () => {
 -      if (!document.hidden && !rafRef.current) {
 -        rafRef.current = requestAnimationFrame(draw);
@@ -241,7 +293,7 @@ index fd05062..06aa74f 100644
 +      lastFrameRef.current = 0;
 +      scheduleFrame();
      };
-@@ -2469,4 +2475,5 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2469,4 +2498,5 @@ function useLivelineEngine(canvasRef, containerRef, config) {
    const draw = useCallback(() => {
 -    if (document.hidden) {
 -      rafRef.current = 0;
@@ -249,17 +301,17 @@ index fd05062..06aa74f 100644
 +    if (document.hidden || configRef.current.suspended) {
 +      lastFrameRef.current = 0;
        return;
-@@ -2476,3 +2483,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2476,3 +2506,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      if (!canvas || w === 0 || h === 0) {
 -      rafRef.current = requestAnimationFrame(draw);
 +      if (!reducedMotionRef.current) scheduleFrame();
        return;
-@@ -2498,3 +2505,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2498,3 +2528,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      if (!ctx) {
 -      rafRef.current = requestAnimationFrame(draw);
 +      if (!reducedMotionRef.current) scheduleFrame();
        return;
-@@ -2503,2 +2510,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2503,2 +2533,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const noMotion = reducedMotionRef.current;
 +    if (cfg.quietLine && cfg.data.length < 2 && !cfg.loading) {
 +      lastDataRef.current = [];
@@ -268,39 +320,39 @@ index fd05062..06aa74f 100644
 +      return;
 +    }
      const isCandle = cfg.mode === "candle";
-@@ -2561,3 +2574,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2561,3 +2597,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const revealTarget = !cfg.loading && hasData ? 1 : 0;
 -    chartRevealRef.current = noMotion ? revealTarget : lerp(
 +    chartRevealRef.current = noMotion || cfg.instantReveal ? revealTarget : lerp(
        chartRevealRef.current,
-@@ -2571,3 +2584,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2571,3 +2607,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      const chartReveal = chartRevealRef.current;
 -    if (chartReveal < 0.01) {
 +    if (chartReveal < 0.01 || (cfg.instantReveal && !lastDataRef.current.length)) {
        rangeInitedRef.current = false;
-@@ -2618,3 +2631,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2618,3 +2654,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        }
 -      if (1 - loadingAlpha > 0.01) {
 +      if (!cfg.quietLine && 1 - loadingAlpha > 0.01) {
          drawEmpty(ctx, w, h, pad, cfg.palette, 1 - loadingAlpha, now_ms, false, cfg.emptyText);
-@@ -2630,3 +2643,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -2630,3 +2666,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        if (badgeRef.current) badgeRef.current.container.style.display = "none";
 -      rafRef.current = requestAnimationFrame(draw);
 +      if (!reducedMotionRef.current) scheduleFrame();
        return;
-@@ -3175,3 +3188,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3175,3 +3211,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
          if (badgeRef.current) badgeRef.current.container.style.display = "none";
 -        rafRef.current = requestAnimationFrame(draw);
 +        if (!reducedMotionRef.current) scheduleFrame();
          return;
-@@ -3308,3 +3321,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3308,3 +3344,4 @@ function useLivelineEngine(canvasRef, containerRef, config) {
 -      if (hasData) frozenNowRef.current = Date.now() / 1e3 - timeDebtRef.current;
 -      const now = useStash ? frozenNowRef.current : Date.now() / 1e3 - timeDebtRef.current;
 +      const now = cfg.frozenTime ?? (noMotion && cfg.quietLine
 +        ? effectivePoints.at(-1)?.time ?? Date.now() / 1e3
 +        : useStash ? frozenNowRef.current : Date.now() / 1e3 - timeDebtRef.current);
        const windowResult = updateWindowTransition(
-@@ -3336,6 +3350,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3336,6 +3373,8 @@ function useLivelineEngine(canvasRef, containerRef, config) {
          if (badgeRef.current) badgeRef.current.container.style.display = "none";
 -        rafRef.current = requestAnimationFrame(draw);
 +        if (cfg.quietLine && !noMotion) drawLoading(ctx, w, h, pad, cfg.palette, now_ms);
@@ -311,24 +363,20 @@ index fd05062..06aa74f 100644
 +      if (hasData) frozenNowRef.current = now;
 +      const computedRange = cfg.displayRange ?? computeRange(visible, smoothValue, cfg.referenceLine?.value, cfg.exaggerate);
        const isWindowTransitioning = transition.startMs > 0;
-@@ -3398,4 +3414,11 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3398,4 +3437,7 @@ function useLivelineEngine(canvasRef, containerRef, config) {
        const swingMagnitude = valRange > 0 ? Math.min(recentDelta / valRange, 1) : 0;
-+      // Keep up to two nearby real points as off-edge spline context. They
-+      // are clipped and faded by the original renderer, and never affect scale.
-+      const firstVisible = cfg.quietLine ? effectivePoints.indexOf(visible[0]) : 0;
-+      const linePoints = firstVisible > 0
-+        ? effectivePoints.slice(Math.max(0, firstVisible - 2), firstVisible)
-+            .filter(p => p.time >= leftEdge - 9).concat(visible)
++      const linePoints = cfg.quietLine
++        ? quietLinePoints(effectivePoints, visible, leftEdge, windowSecs)
 +        : visible;
        drawFrame(ctx, layout, cfg.palette, {
 -        visible,
 +        visible: linePoints,
          smoothValue,
-@@ -3407,2 +3430,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3407,2 +3449,3 @@ function useLivelineEngine(canvasRef, containerRef, config) {
          showPulse: cfg.showPulse,
 +        quietLine: cfg.quietLine,
          showFill: cfg.showFill,
-@@ -3471,7 +3495,14 @@ function useLivelineEngine(canvasRef, containerRef, config) {
+@@ -3471,7 +3514,14 @@ function useLivelineEngine(canvasRef, containerRef, config) {
      }
 -    rafRef.current = requestAnimationFrame(draw);
 +    if (!reducedMotionRef.current) scheduleFrame();
@@ -346,7 +394,7 @@ index fd05062..06aa74f 100644
 +    cancelAnimationFrame(rafRef.current);
 +    rafRef.current = 0;
    }, [draw]);
-@@ -3535,2 +3566,7 @@ function Liveline({
+@@ -3535,2 +3585,7 @@ function Liveline({
    lineWidth,
 +  quietLine = false,
 +  displayRange,
@@ -354,7 +402,7 @@ index fd05062..06aa74f 100644
 +  instantReveal = false,
 +  frozenTime,
    className,
-@@ -3648,2 +3684,7 @@ function Liveline({
+@@ -3648,2 +3703,7 @@ function Liveline({
      showPulse: pulse,
 +    quietLine,
 +    displayRange,
