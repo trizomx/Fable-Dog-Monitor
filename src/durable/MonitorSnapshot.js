@@ -29,7 +29,7 @@ export class MonitorSnapshot {
     }
     if (pathname !== '/write') return new Response(null,{status:404});
 
-    const {node,version,capturedAt,tasks,latest} = await request.json();
+    const {node,version,capturedAt,tasks,latest,appendObservations} = await request.json();
     if (typeof node!=='string' || !MONITOR_ID.test(node) || !Number.isSafeInteger(version) || version<1 ||
         !Number.isSafeInteger(capturedAt) || capturedAt<1 || !latest || typeof latest!=='object' || Array.isArray(latest) ||
         Object.keys(latest).length>MAX_TASKS_PER_NODE ||
@@ -50,9 +50,21 @@ export class MonitorSnapshot {
         // stale siblings. Keep the newest checked_at *per current task*.
         const active=tasks??Object.fromEntries(Object.entries(latest).map(([id,v])=>[id,v?.revision]));
         const projected=Object.fromEntries(Object.entries(active).flatMap(([id,revision])=>{
-          const candidates=[latest[id],current?.latest?.[id]].filter(v=>
-            v?.revision===revision&&Number.isSafeInteger(v?.checked_at));
+          const prev=current?.latest?.[id], incoming=latest[id];
+          const valid=v=>v?.revision===revision&&Number.isSafeInteger(v?.checked_at);
+          // Direct archive identity is (task, revision, checked_at).
+          // An ACK can be lost after projection succeeds. In that case a
+          // refreshed capturedAt must not replace the already-projected full
+          // observation ring with the request's single raw observation.
+          if (valid(prev)&&valid(incoming)&&prev.checked_at===incoming.checked_at&&
+              (appendObservations===true||prev.monitor_direct===true)) return [[id,prev]];
+          const candidates=[incoming,prev].filter(valid);
           const newest=candidates.reduce((a,b)=>!a||b.checked_at>a.checked_at?b:a,null);
+          if (appendObservations===true && newest===incoming && newest?.checked_at>(valid(prev)?prev.checked_at:0)) {
+            const prior=valid(prev) ? prev.link_observations??[] : [];
+            newest.link_observations=[...prior,[newest.checked_at,newest.ok,newest.packets_sent,newest.packets_lost,
+              newest.ok?newest.latency_ms:null]].slice(-81);
+          }
           return newest?[[id,newest]]:[];
         }));
         await this.storage.put(storageKey,{version,capturedAt,latest:projected});

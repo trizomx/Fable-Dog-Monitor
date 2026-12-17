@@ -115,10 +115,19 @@ const val = (alias,i) => "json_extract(" + alias + ".value,'$[" + i + "]')";
 const cols = (alias,n) => Array.from({length:n},(_,i)=>val(alias,i)).join(',');
 const range = (from,to,node, size) =>
   'at BETWEEN ' + bucket(from,size) + ' AND ' + bucket(to,size) + (node ? ' AND node_id=' + quote(node) : '');
+const spansPredicate = (column,spans,size) => spans
+  ? ' AND ('+(spans.length?spans.map(([lo,hi])=>
+      column+' BETWEEN '+bucket(lo,size)+' AND '+bucket(hi,size)).join(' OR '):'0')+')'
+  : '';
+// A fully migrated viewport has no rows at all in the legacy families.
+export const emptyMonitorHistorySources = Object.freeze({
+  hour:"(SELECT NULL task_id,NULL series_id,NULL bucket_start,NULL node_id,NULL ok_count,NULL total_count,NULL latency_sum,NULL latency_count,NULL packets_sent,NULL packets_lost WHERE 0)",
+  fine:"(SELECT NULL node_id,NULL task_id,NULL series_id,NULL grain_ms,NULL bucket_start,NULL total_count,NULL latency_sum,NULL latency_count,NULL packets_sent,NULL packets_lost WHERE 0)"
+});
 
 // Restrict physical reads before opening JSON. The caller reconciles hot
 // samples with each overlapping sealed block before hot takes precedence.
-export function packedSources(context, { node, from, now, grain = 0, hotParameter = null }) {
+export function packedSources(context, { node, from, now, grain = 0, hotParameter = null, legacySpans = null }) {
   if (!context) return { hour:'monitor_hourly', fine:'monitor_subhour' };
   const cutoff = context.from;
   const until = context.until;
@@ -132,11 +141,11 @@ export function packedSources(context, { node, from, now, grain = 0, hotParamete
     : hotParameter ? "SELECT json_extract(j.value,'$[0]') node_id,CAST(json_extract(j.value,'$[1]') AS INTEGER) at,json_extract(j.value,'$[2]') payload FROM json_each(" + open + ') j'
     : "SELECT '' node_id,0 at,'[]' payload WHERE 0";
   const raw = (start,end) => '(' +
-    'SELECT b.node_id,b.at,b.payload FROM monitor_packed_blocks b WHERE ' + range(start,end,node,BLOCK) +
+    'SELECT b.node_id,b.at,b.payload FROM monitor_packed_blocks b WHERE ' + range(start,end,node,BLOCK) + spansPredicate('b.at',legacySpans,BLOCK) +
     (hotParameter ? ' AND NOT EXISTS(SELECT 1 FROM (' + hotBlocks + ') z WHERE z.at=b.at AND z.node_id=b.node_id)' : '') +
     ' UNION ALL SELECT h.node_id,h.at,h.payload FROM (' + hotBlocks + ') h WHERE ' + range(start,end,node,BLOCK) + ')';
   const hourRows = '(SELECT h.node_id,' + cols('s',9) + ' FROM monitor_packed_hours h,json_each(CASE WHEN json_type(h.payload,\'$.s\')=\'array\' THEN json_extract(h.payload,\'$.s\') ELSE h.payload END) s WHERE ' +
-    range(Math.max(from,cutoff),Math.min(hourNow-1,packedNow),node,HOUR) +
+    range(Math.max(from,cutoff),Math.min(hourNow-1,packedNow),node,HOUR) + spansPredicate('h.at',legacySpans,HOUR) +
     ' UNION ALL SELECT b.node_id,' + val('s',0) + ',' + val('s',1) + ',(CAST(' + val('s',3) +
     ' AS INTEGER)/1800000)*1800000,COUNT(*),SUM(' + val('s',4) + '),SUM(CASE WHEN ' + val('s',4) + '=1 THEN ' + val('s',5) +
     ' ELSE 0 END),SUM(CASE WHEN ' + val('s',4) + '=1 THEN 1 ELSE 0 END),SUM(COALESCE(' + val('s',6) +
@@ -147,7 +156,7 @@ export function packedSources(context, { node, from, now, grain = 0, hotParamete
   const legacyNode = node ? ' AND node_id=' + quote(node) : '';
   const startHour = bucket(from,HOUR);
   const hour = '(' + summary +
-    ' SELECT task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_hourly WHERE bucket_start >= ' + startHour + ' AND ' + legacyBoundary + legacyNode +
+    ' SELECT task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_hourly WHERE bucket_start >= ' + startHour + ' AND ' + legacyBoundary + legacyNode + spansPredicate('bucket_start',legacySpans,HOUR) +
     ' UNION ALL SELECT task_id,series_id,(half/3600000)*3600000,node_id,SUM(ok_count),SUM(total_count),SUM(latency_sum),SUM(latency_count),SUM(packets_sent),SUM(packets_lost) FROM packed GROUP BY 1,2,3,4)';
   const fineSelect = grain === 1800000
     ? summary + ' SELECT node_id,task_id,series_id,1800000 grain_ms,half bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM packed'
@@ -157,7 +166,7 @@ export function packedSources(context, { node, from, now, grain = 0, hotParamete
       ',0)) packets_lost FROM ' + raw(Math.max(startHour,cutoff),packedNow) + ' b,json_each(b.payload) s WHERE CAST('+val('s',3)+' AS INTEGER)<='+now+' GROUP BY 1,2,3,4,5';
   const fine = '(' + fineSelect +
     ' UNION ALL SELECT node_id,task_id,series_id,grain_ms,bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_subhour WHERE bucket_start >= ' +
-    startHour + ' AND ' + legacyBoundary + ' AND grain_ms=' + grain + legacyNode + ')';
+    startHour + ' AND ' + legacyBoundary + ' AND grain_ms=' + grain + legacyNode + spansPredicate('bucket_start',legacySpans,grain||BLOCK) + ')';
   return { hour, fine };
 }
 
@@ -167,4 +176,41 @@ export async function prunePacked(db, now) {
     await db.prepare('DELETE FROM ' + table + ' WHERE (node_id,at) IN (SELECT node_id,at FROM ' + table + ' WHERE at<? ORDER BY at LIMIT 1000)')
       .bind(bucket(now-age, table.endsWith('hours') ? HOUR : BLOCK)).run();
   }
+}
+
+// Normalize the direct family to the existing reader shape. Source-specific
+// coarse replacement is resolved before the final union, so partial old and
+// new ownership hours sum once each rather than hide each other's samples.
+export function includeDirectSources(legacy,{node,from,now,grain=0,directSpans=null}) {
+  const sourceStart=bucket(from,HOUR);
+  const physicalRaw='monitor_direct_blocks b CROSS JOIN json_each(b.events) s';
+  const quarter='(CAST('+val('s',3)+' AS INTEGER)/1800000)*1800000';
+  const time='CAST('+val('s',3)+' AS INTEGER)';
+  const raw=',COUNT(*),SUM('+val('s',4)+'),SUM(CASE WHEN '+val('s',4)+'=1 THEN '+val('s',5)+
+    ' ELSE 0 END),SUM('+val('s',4)+'),SUM(COALESCE('+val('s',6)+',0)),SUM(COALESCE('+val('s',7)+',0))';
+  const cutoff=' AND '+time+'<='+now;
+  const effectiveHours='(SELECT h.node_id,'+cols('s',9)+' FROM monitor_direct_hours h,json_each(h.summary) s WHERE '+
+    range(sourceStart,now,node,HOUR)+spansPredicate('h.at',directSpans,HOUR)+' AND NOT EXISTS(SELECT 1 FROM monitor_direct_dirty d WHERE d.node_id=h.node_id AND d.at=h.at)'+
+    // Fine view already reads raw points through its own materialized
+    // source. Coarse fallback only needs sealed summaries for gaps in that
+    // view; expanding dirty/current raw rows again is wasted work.
+    (grain===30000?'':' UNION ALL SELECT b.node_id,'+val('s',0)+','+val('s',1)+','+quarter+raw+' FROM '+physicalRaw+
+    ' WHERE '+range(sourceStart,now,node,BLOCK)+spansPredicate('b.at',directSpans,BLOCK)+cutoff+
+    ' AND (b.at>='+bucket(now,HOUR)+' OR EXISTS(SELECT 1 FROM monitor_direct_dirty d WHERE d.node_id=b.node_id AND d.at=(b.at/3600000)*3600000)) GROUP BY 1,2,3,4')+')';
+  const cte='WITH direct(node_id,task_id,series_id,half,total_count,ok_count,latency_sum,latency_count,packets_sent,packets_lost) AS MATERIALIZED '+effectiveHours;
+  const names='task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost';
+  const aggregate='SUM(ok_count) ok_count,SUM(total_count) total_count,SUM(latency_sum) latency_sum,SUM(latency_count) latency_count,SUM(packets_sent) packets_sent,SUM(packets_lost) packets_lost';
+  const hour='('+cte+', combined('+names+') AS (SELECT '+names+' FROM '+legacy.hour+
+    ' UNION ALL SELECT task_id,series_id,(half/3600000)*3600000,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM direct)'+
+    ' SELECT task_id,series_id,bucket_start,node_id,'+aggregate+' FROM combined GROUP BY 1,2,3,4)';
+  const fineNames='node_id,task_id,series_id,grain_ms,bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost';
+  const directFine=grain===1800000
+    ? 'SELECT node_id,task_id,series_id,1800000,half,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM direct'
+    : 'SELECT b.node_id,'+val('s',0)+','+val('s',1)+',30000,('+time+'/30000)*30000'+raw.replace(',SUM('+val('s',4)+')','')+
+      ' FROM '+physicalRaw+' WHERE '+range(sourceStart,now,node,BLOCK)+spansPredicate('b.at',directSpans,BLOCK)+cutoff+' GROUP BY 1,2,3,4,5';
+  const fine='('+(grain===1800000?cte+', ':'WITH ')+'combined('+fineNames+') AS (SELECT '+fineNames+' FROM '+legacy.fine+
+    ' UNION ALL '+directFine+') SELECT node_id,task_id,series_id,grain_ms,bucket_start,SUM(total_count) total_count,'+
+    'SUM(latency_sum) latency_sum,SUM(latency_count) latency_count,SUM(packets_sent) packets_sent,SUM(packets_lost) packets_lost FROM combined GROUP BY 1,2,3,4,5)';
+  // SELECT column names must remain stable for the downstream history API.
+  return { hour:'(SELECT * FROM '+hour+' AS src)', fine:'(SELECT * FROM '+fine+' AS src)' };
 }

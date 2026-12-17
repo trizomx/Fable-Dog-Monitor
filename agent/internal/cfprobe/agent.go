@@ -31,6 +31,7 @@ type Agent struct {
 	agentUpgradeMetricsACK atomic.Bool
 	serviceMonitorOwner    atomic.Pointer[serviceMonitorScope]
 	monitorInlineReplay    monitorInlineReplay
+	monitorDirect          monitorDirectMailbox
 	endpointSample         atomic.Pointer[endpointSample]
 	endpointCommits        chan endpointCommit
 	ctx                    context.Context
@@ -1013,7 +1014,7 @@ func (a *Agent) sendReport(cfg Config, m Metrics, preferWSS, allowPOST bool, rep
 	if preferWSS && a.reporter != nil {
 		a.log.debugf("WSS report attempt url=%s payload_bytes=%d samples=%d", a.reporter.url(), len(body), sampleCount)
 		if a.reporter.connected() {
-			body = a.monitorInlineReplay.attach(cfg, reportAt, baseBody)
+			body = a.monitorDirect.attach(cfg, reportAt, a.monitorInlineReplay.attach(cfg, reportAt, baseBody))
 		}
 		if a.reporter.send(body) {
 			// 写入成功不代表服务端接受，成功计数由 ack 帧触发。
@@ -1035,7 +1036,7 @@ func (a *Agent) sendReport(cfg Config, m Metrics, preferWSS, allowPOST bool, rep
 	// A failed WSS write is ambiguous; don't issue a second Buffer request
 	// during immediate fallback. The monitoring queue keeps its samples.
 	if len(body) == len(baseBody) {
-		body = a.monitorInlineReplay.attach(cfg, reportAt, baseBody)
+		body = a.monitorDirect.attach(cfg, reportAt, a.monitorInlineReplay.attach(cfg, reportAt, baseBody))
 	} else {
 		body = baseBody
 	}
@@ -1148,6 +1149,7 @@ func (a *Agent) postReportBody(cfg Config, body []byte, sampleCount int, fallbac
 	reportHTTPCode := resp.StatusCode
 	if reportHTTPCode >= 200 && reportHTTPCode < 300 {
 		a.monitorInlineReplay.ackHTTP(cfg, respHeaders.Get(monitorLiveAckHeader), respHeaders.Get(monitorReplayAckHeader))
+		a.monitorDirect.ack(cfg, respHeaders.Get(monitorDirectAckHeader), respHeaders.Get(monitorDirectPreviewAckHeader))
 	}
 	a.handleTimedReportResponse(reportHTTPCode, respBody, respHeaders, started, headerReceived)
 	return reportHTTPCode, nil

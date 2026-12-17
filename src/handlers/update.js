@@ -1,4 +1,4 @@
-import { MONITOR_REPLAY_ACK_HEADER, MONITOR_LIVE_ACK_HEADER, persistHttpInlineMonitorReport } from '../features/monitoring/handlers.js';
+import { MONITOR_REPLAY_ACK_HEADER, MONITOR_LIVE_ACK_HEADER, MONITOR_DIRECT_ACK_HEADER, MONITOR_DIRECT_PREVIEW_ACK_HEADER, persistHttpInlineMonitorReport } from '../features/monitoring/handlers.js';
 import { hasTrafficPair } from "../utils/trafficPreview.js";
 import { normalizeTrafficResetObservation, supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset, isExpiryTrafficObservation } from '../shared/traffic-reset-schedule.js';
 import { hasPublicResourceRule } from '../features/publicNotices/alerts.js';
@@ -592,7 +592,7 @@ export async function handleUpdate(request, env, ctx) {
   const remainingMs = HTTP_OPTIONAL_LANE_WINDOW_MS - (performance.now() - beganAt);
   const monitor = authState.monitorInline;
   const monitorInlineAck = response.ok && monitor && remainingMs > 0
-    ? await persistHttpInlineMonitorReport(env, monitor.node, monitor.live, monitor.replay, monitor.check, remainingMs, ctx)
+    ? await persistHttpInlineMonitorReport(env, monitor.node, monitor.live, monitor.replay, monitor.check, remainingMs, ctx, monitor.direct)
     : null;
 
   // 自定义 UA 只下发给已认证且本次请求成功的 agent，401/400/404 一律不带，避免暴露。
@@ -602,8 +602,10 @@ export async function handleUpdate(request, env, ctx) {
   const headers = new Headers(response.headers);
   if (authState.migration) headers.set('X-Fable-Migration-Ack',authState.migration);
   if (monitorInlineAck) {
-    const {liveId,accepted,historyId,historyAccepted,historyRejected}=monitorInlineAck;
-    headers.set(MONITOR_LIVE_ACK_HEADER, liveId + (accepted ? ':1' : ':0'));
+    const {liveId,accepted,historyId,historyAccepted,historyRejected,directArchive,directPreview}=monitorInlineAck;
+    if (directArchive) headers.set(MONITOR_DIRECT_ACK_HEADER,directArchive);
+    if (directPreview) headers.set(MONITOR_DIRECT_PREVIEW_ACK_HEADER,directPreview);
+    if (liveId) headers.set(MONITOR_LIVE_ACK_HEADER, liveId + (accepted ? ':1' : ':0'));
     if (historyId) headers.set(MONITOR_REPLAY_ACK_HEADER, [historyId,historyAccepted,historyRejected].join(':'));
   }
   if (attachUa) {
@@ -803,8 +805,8 @@ async function handleUpdateCore(request, env, ctx, discovery, authState = null) 
       authState.migration = await acknowledgeMigrationTrial(env,migration);
       if (!authState.migration) return createErrorResponse(new AppError('Migration changed',409),false);
     }
-    if (authState && !migration && typeof data.id === 'string' && data.id === id && data.monitor_live) {
-      authState.monitorInline = {node:id, live:data.monitor_live, replay:data.monitor_replay, check:data.monitor_replay_check};
+    if (authState && !migration && typeof data.id === 'string' && data.id === id && (data.monitor_live || data.monitor_direct)) {
+      authState.monitorInline = {node:id, live:data.monitor_live, replay:data.monitor_replay, check:data.monitor_replay_check,direct:data.monitor_direct};
     }
     const clientConfigSchema = normalizeAgentConfigSchemaVersion(request.headers.get(AGENT_CONFIG_SCHEMA_HEADER));
     if (!clientConfigSchema) {

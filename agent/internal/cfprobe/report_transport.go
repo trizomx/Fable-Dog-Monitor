@@ -74,6 +74,8 @@ type wsHelloFrame struct {
 // 不是对本次上报的确认；字段名需与服务端协议保持一致，拼写不符时恒为 false，
 // 等于没有该区分（此时所有 ack 都会清零连续失败计数）。
 type wsServerFrame struct {
+	MonitorDirectArchive   string "json:\"directArchive\""
+	MonitorDirectPreview   string "json:\"directPreview\""
 	MonitorReplayID        string `json:"historyId"`
 	MonitorLiveID          string `json:"liveId"`
 	MonitorLiveAccepted    bool   `json:"accepted"`
@@ -448,6 +450,7 @@ func (r *reportTransport) readLoop(ctx context.Context, conn *webSocketConn) err
 		switch frame.Type {
 		case "monitor_inline_ack":
 			cfg := r.agent.configSnapshot()
+			r.agent.monitorDirect.ack(cfg, frame.MonitorDirectArchive, frame.MonitorDirectPreview)
 			r.agent.monitorInlineReplay.ackLive(cfg, frame.MonitorLiveID, frame.MonitorLiveAccepted)
 			r.agent.monitorInlineReplay.ack(cfg, frame.MonitorReplayID, frame.MonitorHistoryAccepted, frame.MonitorHistoryRejected)
 		case "ack":

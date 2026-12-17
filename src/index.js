@@ -1,3 +1,4 @@
+import { runDirectMaintenance } from './features/monitoring/direct.js';
 import { refreshDueTrafficPools } from './plugins/serviceLinks/trafficPool.js';
 import { handleThemeSyncWebhook, refreshScheduledThemeSync, THEME_SYNC_WEBHOOK_PATH } from "./plugins/themeSync/index.js";
 import { MonitorSnapshot as _MonitorSnapshot } from './durable/MonitorSnapshot.js';
@@ -566,6 +567,9 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    if (event.cron === '0 * * * *') ctx.waitUntil(runDirectMaintenance(env,event.scheduledTime)
+      .catch(()=>console.warn('[Monitoring] direct retention deferred')));
+
     const cron = event.cron;
     debug(`[Cron] 定时任务触发: ${cron}`);
 

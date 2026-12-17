@@ -1,5 +1,6 @@
+import { directHistorySpans, hasDirectFence, ensureDirect, neededLegacyHotNodes } from './direct.js';
 import { MonitorSnapshotUnavailable, readMonitorFleet } from './snapshot.js';
-import { ensurePacked, packedSources, readHot, reconcilePackedHot } from './packed.js';
+import { emptyMonitorHistorySources, includeDirectSources, ensurePacked, packedSources, readHot, reconcilePackedHot } from './packed.js';
 import { LEGACY_MONITOR_MIN_INTERVAL_SECONDS, LEGACY_MONITOR_MAX_INTERVAL_SECONDS } from '../../shared/monitorTiming.js';
 import { MAX_MONITOR_TASKS, MAX_TASKS_PER_NODE, MAX_RESULT_AGE_MS, MonitorInputError, MONITOR_TRACE_KINDS } from './protocol.js';
 
@@ -399,12 +400,22 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
   const scope = `FROM servers s JOIN eligible e JOIN monitor_tasks t ON t.id=e.id`;
   const from = now - hours * HOUR_MS;
   if (packed) await ensurePacked(db);
-  const hot = bucket_seconds?await readHot(packed,id,now-2*HOUR_MS):null;
+  const earliest=floorHour(Math.min(from,now-2*HOUR_MS));
+  const directSchema=packed && await hasDirectFence({ ...packed.env,DB:packed.env?.DB??db },id,now);
+  const spans=directSchema?await directHistorySpans(db,id,earliest,now):null;
+  const directEnabled=Boolean(spans?.direct.length);
+  const hotFrom=now-2*HOUR_MS;
+  const directWarm=Boolean(spans?.direct.some(([,hi])=>hi>=now-420000));
+  const needsLegacyHot=Boolean(bucket_seconds&&packed&&(!directEnabled||spans.legacy.some(([,hi])=>hi>=hotFrom)));
+  const hot = needsLegacyHot?await readHot(packed,id,now-2*HOUR_MS):null;
   if (hot) {
     const cooked=await reconcilePackedHot(read,Object.entries(hot.blocks??{}).map(([at,rows])=>[id,Number(at),rows]));
     hot.blocks=Object.fromEntries(cooked.map(([,at,rows])=>[at,rows]));
   }
-  const sources=packedSources(packed,{node:id,from,now,grain:size,hotParameter:packed&&bucket_seconds?'?4':null});
+  const options={node:id,from,now,grain:size,hotParameter:packed&&bucket_seconds?'?4':null,
+    legacySpans:directEnabled?spans.legacy:null,directSpans:directEnabled?spans.direct:null};
+  const previousSources=directEnabled&&!spans.legacy.length ? emptyMonitorHistorySources : packedSources(packed,options);
+  const sources=directEnabled ? includeDirectSources(previousSources,options) : previousSources;
   let pointSql;
   let start;
   if (!bucket_seconds) {
@@ -420,13 +431,13 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
     // Old and partially collected hours remain explicitly hourly. They are
     // never split into fake points or merged twice with their fine samples.
     pointSql = `${eligibility},
-      fine AS (
+      fine AS MATERIALIZED (
         SELECT b.* FROM eligible e JOIN monitor_tasks t ON t.id=e.id
         JOIN ${sources.fine} b ON b.node_id=?3 AND b.task_id=t.id AND b.series_id=t.series_id AND b.grain_ms=${size}
         WHERE b.bucket_start BETWEEN (?1/${HOUR_MS})*${HOUR_MS} AND ?2
-      ), coverage AS (
+      ), coverage AS MATERIALIZED (
         SELECT task_id,(bucket_start/${HOUR_MS})*${HOUR_MS} AS hr,SUM(total_count) AS count FROM fine GROUP BY task_id,hr
-      ), coarse AS (
+      ), coarse AS MATERIALIZED (
         SELECT h.task_id,h.bucket_start,h.latency_sum,h.latency_count,h.packets_sent,h.packets_lost
         FROM eligible e JOIN monitor_tasks t ON t.id=e.id
         JOIN ${sources.hour} h ON h.task_id=t.id AND h.series_id=t.series_id AND h.node_id=?3
@@ -453,7 +464,7 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
          AND h.bucket_start BETWEEN ?1 AND ?2
        WHERE s.id=?3 AND ${nodeFilter} GROUP BY t.id,bucket_start ORDER BY ${taskDisplayOrder},bucket_start`;
   }
-  const { results } = await primary(db).prepare(pointSql).bind(start, now, id,...(packed&&bucket_seconds?[JSON.stringify(hot?.blocks??{})]:[])).all();
+  const { results } = await primary(db).prepare(pointSql).bind(start, now, id,...(packed&&bucket_seconds&&previousSources!==emptyMonitorHistorySources?[JSON.stringify(hot?.blocks??{})]:[])).all();
   const byTask = new Map();
   for (const row of results) {
     if (!byTask.has(row.task_id)) byTask.set(row.task_id, { task_id: row.task_id, name: row.name, kind: row.kind, points: [] });
@@ -484,7 +495,7 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       });
     }
   }
-  if (packed && (!bucket_seconds || [...byTask.values()].some(t=>MONITOR_TRACE_KINDS.includes(t.kind)))) {
+  if (packed && (directWarm || !bucket_seconds || [...byTask.values()].some(t=>MONITOR_TRACE_KINDS.includes(t.kind)))) {
     const shared=await safeMonitorFleet(packed,[id]);
     if (!shared) for (const task of byTask.values()) {
       // A pre-cutover legacy latest value must not reappear as current
@@ -505,6 +516,26 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       if (!bucket_seconds && point.checked_at>=(out.points[0]?.bucket_start??0)) {
         out.points=[{bucket_start:point.checked_at,avg_latency_ms:point.ok?point.latency_ms:null,packet_loss_pct:t.kind==='icmp'?loss:null}];
       }
+      // Fine direct history normally seals in five minutes plus grace.
+      // Append only genuine healthy-path Snapshot observations newer than
+      // the archive. This single shared read never triggers a D1 poll or
+      // makes up an observation that the Agent did not report.
+      if (directEnabled && bucket_seconds===30 && point.monitor_direct===true) {
+        const last=out.points.at(-1)?.bucket_start??0;
+        const warm=new Map();
+        for (const sample of point.link_observations??[]) {
+          const [at,ok,sent,lost,latency]=sample;
+          const key=Math.floor(at/30000)*30000;
+          if (!Number.isSafeInteger(at)||at<Math.max(from,now-420000)||at>now||key<=last) continue;
+          const acc=warm.get(key)??{latency:0,n:0,sent:0,lost:0};
+          if (ok&&Number.isFinite(latency)) {acc.latency+=latency;acc.n++;}
+          if (Number.isFinite(sent)&&sent>0&&Number.isFinite(lost)) {acc.sent+=sent;acc.lost+=lost;}
+          warm.set(key,acc);
+        }
+        for (const [key,acc] of [...warm].sort(([a],[b])=>a-b)) out.points.push({bucket_start:key,
+          avg_latency_ms:acc.n?Math.round(100*acc.latency/acc.n)/100:null,
+          packet_loss_pct:t.kind==='icmp'&&acc.sent?Math.round(10000*acc.lost/acc.sent)/100:null});
+      }
       if (MONITOR_TRACE_KINDS.includes(t.kind) && point.checked_at>=Math.max(out.latest_checked_at??0,now-Math.max(t.interval_seconds*2,180)*1000)) {
         Object.assign(out,{latest_packet_loss_pct:point.ok?loss:null,latest_latency_ms:point.ok?point.latency_ms:null,latest_checked_at:point.checked_at});
       }
@@ -521,20 +552,30 @@ export async function readMonitorHistory(db, { id, days, node }, now = Date.now(
   const cutoff = Math.ceil((now - days * DAY_MS)/HOUR_MS)*HOUR_MS;
   const size = bucket_seconds * 1000;
   if (packed) await ensurePacked(db);
-  const hot = node ? await readHot(packed,node,now-2*HOUR_MS) : null;
+  const directSchema=packed && await hasDirectFence({ ...packed.env,DB:packed.env?.DB??db },node??'',now);
+  const spans=directSchema&&node?await directHistorySpans(db,node,cutoff,now):null;
+  const directEnabled=Boolean(directSchema&&(!spans||spans.direct.length));
+  if (directEnabled) await ensureDirect(db);
+  const hotFrom=now-2*HOUR_MS;
+  const requestLegacyHot=node&&packed&&(!directEnabled||(await neededLegacyHotNodes(db,[node],hotFrom,now)).has(node));
+  const hot = requestLegacyHot ? await readHot(packed,node,hotFrom) : null;
   let hotData=hot?.blocks??{};
   if (packed && !node) {
     const {results:assigned}=await db.prepare(`SELECT s.id FROM servers s JOIN monitor_tasks t
       ON t.id=? AND t.deleted_at IS NULL AND (${assignment('t','s.id')}) ORDER BY s.id LIMIT 20`).bind(id).all();
-    hotData=(await Promise.all(assigned.map(async ({id:nodeID})=>
-      Object.entries((await readHot(packed,nodeID,now-2*HOUR_MS))?.blocks??{}).map(([at,block])=>[nodeID,Number(at),block])
+    const scoped=directEnabled ? await neededLegacyHotNodes(db,assigned.map(r=>r.id),hotFrom,now) : new Set(assigned.map(r=>r.id));
+    hotData=(await Promise.all([...scoped].map(async nodeID=>
+      Object.entries((await readHot(packed,nodeID,hotFrom))?.blocks??{}).map(([at,block])=>[nodeID,Number(at),block])
     ))).flat();
   }
   if (packed) {
     const cooked=await reconcilePackedHot(primary(db),node?Object.entries(hotData).map(([at,rows])=>[node,Number(at),rows]):hotData);
     hotData=node?Object.fromEntries(cooked.map(([,at,rows])=>[at,rows])):cooked;
   }
-  const sources = packedSources(packed,{ node,from:cutoff,now,hotParameter:packed?'?6':null });
+  const options={node,from:cutoff,now,hotParameter:packed?'?6':null,
+    legacySpans:directEnabled?spans?.legacy:null,directSpans:directEnabled?spans?.direct:null};
+  const previousSources=directEnabled&&spans&&!spans.legacy.length?emptyMonitorHistorySources:packedSources(packed,options);
+  const sources=directEnabled ? includeDirectSources(previousSources,options) : previousSources;
   const points = await db.prepare(`SELECT (h.bucket_start / ${size}) * ${size} AS bucket_start,
       ROUND(1.0*SUM(h.latency_sum) / NULLIF(SUM(h.latency_count),0),2) AS avg_latency_ms,
       SUM(h.total_count) AS total_count, SUM(h.ok_count) AS ok_count,
@@ -542,7 +583,7 @@ export async function readMonitorHistory(db, { id, days, node }, now = Date.now(
     FROM ${sources.hour} h JOIN monitor_tasks t ON t.id=h.task_id AND t.series_id=h.series_id
     JOIN servers s ON s.id=h.node_id WHERE t.id=?1 AND t.deleted_at IS NULL AND ${latencyTask} AND h.bucket_start>=?2
       AND (${assignment('t','s.id')}) AND (?3 IS NULL OR h.node_id=?4)
-    GROUP BY 1 ORDER BY 1 LIMIT ?5`).bind(id,cutoff,node,node,Math.ceil(days * DAY_MS / size) + 2,...(packed?[JSON.stringify(hotData)]:[])).all();
+    GROUP BY 1 ORDER BY 1 LIMIT ?5`).bind(id,cutoff,node,node,Math.ceil(days * DAY_MS / size) + 2,...(packed&&previousSources!==emptyMonitorHistorySources?[JSON.stringify(hotData)]:[])).all();
   return { id, days, kind: taskCheck.kind, bucket_seconds, points: points.results };
 }
 

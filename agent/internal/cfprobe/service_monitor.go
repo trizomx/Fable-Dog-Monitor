@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -57,6 +58,7 @@ type serviceMonitorPlan struct {
 	OfflineGraceSeconds int                  `json:"offline_grace_seconds"`
 	ReplayFloorMS       int64                `json:"replay_floor_ms"`
 	Tasks               []serviceMonitorTask `json:"tasks"`
+	Direct              *monitorDirectPlan   "json:\"direct_monitor\""
 }
 
 type serviceMonitorResultKey struct {
@@ -265,12 +267,26 @@ func (c serviceMonitorClient) requestWithHeaders(ctx context.Context, method str
 }
 
 func (c serviceMonitorClient) load(ctx context.Context, session serviceMonitorSession) (serviceMonitorPlan, error) {
-	var plan serviceMonitorPlan
-	if err := c.requestWithHeaders(ctx, http.MethodGet, session, nil, &plan, map[string]string{"X-Monitor-Interval-Schema": "2", "X-Monitor-NextTrace": "1"}); err != nil {
-		return serviceMonitorPlan{}, err
+	return c.loadMonitorPlan(ctx, session, false)
+}
+func (c serviceMonitorClient) loadMonitorPlan(ctx context.Context, session serviceMonitorSession, direct bool) (serviceMonitorPlan, error) {
+	mode := ""
+	if direct {
+		mode = "1"
 	}
-	if !validServiceMonitorPlan(plan) {
-		return serviceMonitorPlan{}, errors.New("invalid service monitor plan")
+	return c.loadMonitorPlanMode(ctx, session, mode)
+}
+func (c serviceMonitorClient) loadMonitorPlanMode(ctx context.Context, session serviceMonitorSession, mode string) (serviceMonitorPlan, error) {
+	var plan serviceMonitorPlan
+	opts := map[string]string{"X-Monitor-Interval-Schema": "2", "X-Monitor-NextTrace": "1"}
+	if mode != "" {
+		opts["X-Monitor-Blocks"] = mode
+	}
+	if err := c.requestWithHeaders(ctx, http.MethodGet, session, nil, &plan, opts); err != nil {
+		return plan, err
+	}
+	if !validServiceMonitorPlan(plan) || (mode == "" && plan.Direct != nil) {
+		return plan, errors.New("invalid service monitor plan")
 	}
 	return plan, nil
 }
@@ -305,7 +321,7 @@ func (c serviceMonitorClient) sendLane(ctx context.Context, session serviceMonit
 
 func validServiceMonitorPlan(p serviceMonitorPlan) bool {
 	if p.Schema != serviceMonitorProtocol || p.LeaseSeconds < 0 || p.LeaseSeconds > int(serviceMonitorLease/time.Second) ||
-		p.Tasks == nil || len(p.Tasks) > maxServiceMonitorTasks {
+		p.Tasks == nil || len(p.Tasks) > maxServiceMonitorTasks || !validDirectPlan(p.Direct) {
 		return false
 	}
 	seen := make(map[string]bool, len(p.Tasks))
@@ -397,7 +413,7 @@ func (q *serviceMonitorQueue) replace(now time.Time, p serviceMonitorPlan) time.
 	return min(serviceMonitorRefresh, lease-15*time.Second)
 }
 
-func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe serviceMonitorProbeDeps, clock *calibratedClock, completions chan<- serviceMonitorCompletion) {
+func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe serviceMonitorProbeDeps, clock *calibratedClock, completions chan<- serviceMonitorCompletion, admit ...func(serviceMonitorTask) bool) {
 	q.expire(now)
 	if q.active >= maxServiceMonitorParallel || !now.Before(q.lease) {
 		return
@@ -417,6 +433,10 @@ func (q *serviceMonitorQueue) start(ctx context.Context, now time.Time, probe se
 	for _, slot := range ready {
 		if q.active >= maxServiceMonitorParallel {
 			break
+		}
+		if len(admit) > 0 && !admit[0](slot.task) {
+			slot.next = now.Add(time.Second)
+			continue
 		}
 		q.active++
 		q.serial++
@@ -524,6 +544,8 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 	var inlineFailures int
 	var loadBackoff, sendBackoff time.Duration
 	var spool serviceMonitorSpool
+	var directEpochs []monitorDirectEpoch
+	var nextDirectRead, nextDirectPreview time.Time
 	var policy serviceMonitorPlan
 	var offline, liveConfirmed bool
 	completed := make(chan serviceMonitorCompletion, maxServiceMonitorParallel)
@@ -540,6 +562,9 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 	clockNow := func(t time.Time) time.Time { ts, _ := a.clock.timestamp(t); return time.UnixMilli(ts) }
 	disable := func() {
 		a.monitorInlineReplay.clear()
+		a.monitorDirect.clear()
+		directEpochs = nil
+		nextDirectRead, nextDirectPreview = time.Time{}, time.Time{}
 		q.clear()
 		if spool != nil {
 			_ = spool.close()
@@ -581,7 +606,8 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 				cfg := a.configSnapshot()
 				cur := serviceMonitorSessionFor(cfg)
 				if offlineHistoryEnabled(cfg) && cur.Scope == session.Scope && cur.Secret == session.Secret {
-					if err := spool.put(ctx, serviceMonitorSpoolScope(session), done.result, offline, clockNow(now)); err != nil {
+					if err := spool.put(ctx, serviceMonitorSpoolScope(session), done.result,
+						offline || monitorDirectOwner(directEpochs, done.result.CheckedAt) > 0, clockNow(now)); err != nil {
 						warn("monitor-replay-save")
 					}
 				}
@@ -603,6 +629,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			allowOffline := offlineHistoryEnabled(cfg) && a.paths.ConfigDir != ""
 			if !allowOffline && spool != nil {
 				a.monitorInlineReplay.clear()
+				a.monitorDirect.clear()
 				_ = spool.close()
 				spool = nil
 				offline, liveConfirmed = false, false
@@ -617,7 +644,14 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			}
 			q.expire(now)
 			if !now.Before(nextLoad) {
-				p, err := client.load(ctx, session)
+				mode := ""
+				if runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") {
+					mode = "drain"
+					if allowOffline && cfg.ReportInterval <= 60 {
+						mode = "1"
+					}
+				}
+				p, err := client.loadMonitorPlanMode(ctx, session, mode)
 				now = time.Now()
 				switch {
 				case err == nil:
@@ -628,15 +662,12 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 					}
 					a.markServiceMonitorOwnership(session.Scope)
 					loadBackoff = 0
-					nextLoad = now.Add(q.replace(now, p))
-					strictLease = q.lease
 					policy = p
 					if p.HistoryInline != 1 {
 						a.monitorInlineReplay.clear()
 					}
 					grace := time.Duration(p.OfflineGraceSeconds) * time.Second
 					if p.HistoryReplay == 1 && p.ReplayFloorMS > 0 && grace > 0 && grace <= serviceMonitorOfflineLimit && allowOffline {
-						offlineDeadline = strictLease.Add(grace)
 						if spool == nil {
 							spool, err = openServiceMonitorSessionSpool(ctx, a.paths.ConfigDir, serviceMonitorSpoolScope(session))
 							if err != nil {
@@ -652,6 +683,55 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 							spool = nil
 						}
 						offline, liveConfirmed = false, false
+					}
+					if direct, ok := spool.(directMonitorSpool); ok {
+						var plan []monitorDirectEpoch
+						if p.Direct != nil {
+							plan = p.Direct.Epochs
+						}
+						confirmed, err := direct.syncDirectEpochs(ctx, serviceMonitorSpoolScope(session), plan)
+						if err != nil {
+							warn("monitor-direct-plan")
+							q.clear()
+							nextLoad = now.Add(serviceMonitorReportEvery)
+							continue
+						}
+						directEpochs = confirmed
+					} else if p.Direct != nil {
+						directEpochs = p.Direct.Epochs
+						if p.Direct.ActiveD1 {
+							// Local policy disabled the spool. Do not move owned
+							// samples to legacy while its future cutback settles.
+							q.clear()
+							nextLoad = now.Add(serviceMonitorReportEvery)
+							continue
+						}
+					} else if len(directEpochs) > 0 {
+						// An old server cannot negotiate a safe cutback.
+						q.clear()
+						nextLoad = now.Add(serviceMonitorReportEvery)
+						continue
+					}
+					nextLoad = now.Add(q.replace(now, p))
+					strictLease = q.lease
+					if policy.HistoryReplay == 1 && grace > 0 {
+						offlineDeadline = strictLease.Add(grace)
+						calibrated := clockNow(now)
+						for _, f := range directEpochs {
+							if f.Starts > calibrated.UnixMilli() {
+								until := now.Add(time.UnixMilli(f.Starts).Sub(calibrated))
+								if until.Before(offlineDeadline) {
+									offlineDeadline = until
+								}
+								if until.Before(q.lease) {
+									q.lease = until
+								}
+								if until.Before(nextLoad) {
+									nextLoad = until
+								}
+								break
+							}
+						}
 					}
 				case errors.Is(err, errServiceMonitorUnsupported):
 					disable()
@@ -669,7 +749,83 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			if ctx.Err() != nil {
 				return
 			}
-			q.start(ctx, now, probe, &a.clock, completed)
+			scope := serviceMonitorSpoolScope(session)
+			currentClock := clockNow(now)
+			direct, haveDirectSpool := spool.(directMonitorSpool)
+			if haveDirectSpool && len(directEpochs) > 0 && now.Before(strictLease) {
+				arch, preview, needArchive := a.monitorDirect.confirmed(scope)
+				if len(arch) > 0 {
+					if err := spool.acknowledge(ctx, scope, arch, serviceMonitorReceipt{Accepted: resultKeys(arch)}); err == nil {
+						a.monitorDirect.flushed(scope)
+						needArchive = true
+					} else {
+						warn("monitor-direct-ack")
+					}
+				}
+				if len(preview) > 0 {
+					q.acknowledge(preview, serviceMonitorReceipt{Accepted: resultKeys(preview)})
+					liveConfirmed = true
+					if offline {
+						nextLoad = now
+						offline = false
+					}
+				}
+				var blocked, live []serviceMonitorResult
+				var blockEpoch, previewEpoch int64
+				if needArchive && !now.Before(nextDirectRead) {
+					nextDirectRead = now.Add(serviceMonitorReportEvery)
+					rows, err := direct.pendingDirect(ctx, scope, currentClock)
+					if err != nil {
+						warn("monitor-direct-pending")
+					} else if len(rows) > 0 {
+						blocked = rows
+						blockEpoch = monitorDirectOwner(directEpochs, rows[0].CheckedAt)
+					}
+				}
+				if !now.Before(nextDirectPreview) {
+					fresh := currentClock.Add(-2 * time.Minute).UnixMilli()
+					previewEpoch = monitorDirectOwner(directEpochs, currentClock.UnixMilli())
+					if previewEpoch > 0 {
+						for _, r := range q.batch() {
+							if r.CheckedAt >= fresh && monitorDirectOwner(directEpochs, r.CheckedAt) == previewEpoch {
+								live = append(live, r)
+							}
+						}
+					}
+					if len(live) > 0 {
+						nextDirectPreview = now.Add(serviceMonitorReportEvery)
+					}
+				}
+				a.monitorDirect.stage(scope, blocked, blockEpoch, live, previewEpoch)
+			}
+			q.start(ctx, now, probe, &a.clock, completed, func(t serviceMonitorTask) bool {
+				stamp := currentClock.UnixMilli()
+				owner := monitorDirectOwner(directEpochs, stamp)
+				if owner != monitorDirectOwner(directEpochs, stamp+int64(t.TimeoutSeconds)*1000) {
+					return false
+				}
+				if owner == 0 {
+					return true
+				}
+				if !haveDirectSpool {
+					return false
+				}
+				ok, err := direct.reserveDirectProbe(ctx, scope, t, stamp)
+				if err != nil {
+					warn("monitor-direct-probe")
+				}
+				return ok && err == nil
+			})
+			legacyBatch := func() []serviceMonitorResult {
+				batch := q.batch()
+				filtered := batch[:0]
+				for _, r := range batch {
+					if monitorDirectOwner(directEpochs, r.CheckedAt) == 0 {
+						filtered = append(filtered, r)
+					}
+				}
+				return filtered
+			}
 			// At slower metric intervals keep the legacy lane, rather than silently
 			// making otherwise healthy monitoring updates less frequent.
 			inline := spool != nil && policy.HistoryReplay == 1 && policy.HistoryInline == 1 && cfg.ReportInterval <= 60
@@ -682,7 +838,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 					break
 				}
 			}
-			inline = inline && dense && !now.Before(inlineRetryAt)
+			inline = inline && dense && !now.Before(inlineRetryAt) && monitorDirectOwner(directEpochs, currentClock.UnixMilli()) == 0
 			if !inline {
 				a.monitorInlineReplay.clear()
 			}
@@ -727,7 +883,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 					}
 				}
 				if inline && len(q.result) > 0 && !now.Before(nextSend) && !a.monitorInlineReplay.livePending() {
-					batch := q.batch()
+					batch := legacyBatch()
 					if offline {
 						floor := clockNow(now).Add(-2 * time.Minute).UnixMilli()
 						buf := batch[:0]
@@ -752,7 +908,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			}
 			if !inline && len(q.result) > 0 && !now.Before(nextSend) {
 				nextSend = now.Add(serviceMonitorReportEvery)
-				batch := q.batch()
+				batch := legacyBatch()
 				if offline {
 					at := clockNow(now).Add(-2 * time.Minute).UnixMilli()
 					filtered := batch[:0]
