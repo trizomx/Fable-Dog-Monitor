@@ -65,3 +65,21 @@ fable-dog-agent.sh allow-panel-upgrade on
 工作流成功后，重新从公开固定标签下载 SHA256SUMS、agent-channel.txt、agent-index.json、Linux 两个架构二进制和管理脚本；核实发布记录的目标源码提交、完整附件列表、脚本和两个架构 SHA-256。再提交独立的激活提交：将**已发布且校验过**的 agent-channel.txt 原样复制到 agent/updates/stable.txt，同时在 src/shared/fableAgentRelease.js 更新 Agent/脚本版本 pin 为 1.1.5t，安装脚本 SHA-256 使用该标签公开附件的独立校验值。不要把本地测试构建哈希冒充公开工作流产物。
 
 激活提交部署后核对服务器看到的新索引、后台安装指向 agent-v1.1.5t、线上 /agent/install 下发的有效脚本与固定 SHA-256。实际启用 D1 仍是另一项独立灰度动作，按 ../docs/monitor-direct-d1-rollout.md 操作。未核对公开附件、校验或复核失败时，停止发布流程，保持原 stable 版本和后台安装 pin。
+
+## 1.1.5u 发布交接
+
+1. 先部署与独立复核通过的后台。1.1.5t 及更早版本不会自动分配新的 D1 区段；既有归属和补报保留。可在后台「高级设置 → 监控历史存储」检查自动分配和停用状态。
+2. 本提交只触发联合发行 `agent-v1.1.5u`，不切换 `agent/updates/stable.txt` 或后台安装脚本 pin，也不额外发布同号独立脚本标签。测试和构建：
+
+       (cd agent && go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|MonitorInline|MonitorDirect|AgentUpgrade')
+       node scripts/test-monitor-direct-auto-local.mjs /absolute/path/to/worker/index.js
+       node scripts/test-monitor-direct-local.mjs /absolute/path/to/worker/index.js
+       agent/scripts/build-fable-linux-release.sh /tmp/fable-1.1.5u
+       (cd /tmp/fable-1.1.5u && sha256sum -c SHA256SUMS)
+       /tmp/fable-1.1.5u/fable-dog-agent-linux-amd64 version
+       bash -n /tmp/fable-1.1.5u/fable-dog-agent.sh
+       bash /tmp/fable-1.1.5u/fable-dog-agent.sh --help
+       python3 agent/scripts/test-fable-menu-pty.py /tmp/fable-1.1.5u/fable-dog-agent.sh
+
+3. 等待发行工作流完成，确认标签指向审核过的提交，公开下载脚本、两个 Linux 架构二进制、索引与 SHA256SUMS，按公开文件逐项核验。另提交经验证的 `agent-channel.txt` 原样内容到 `agent/updates/stable.txt`，更新 `src/shared/fableAgentRelease.js` 的 Agent/脚本版本与独立核验的脚本 SHA-256。不要把本地产物哈希当成公开附件哈希。
+4. 激活后核对线上标准安装入口、脚本 SHA-256 和 stable 索引，再按现有流程手动升级节点。新 Agent 仅真实完成本地 SQLite 写入并满足任务条件才会自动接入 D1；不会替现有节点自动升级。需停用或降级时按[自动 D1 说明](../docs/monitor-direct-d1-rollout.md)执行未来回退及补报。
