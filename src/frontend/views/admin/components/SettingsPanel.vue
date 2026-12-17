@@ -755,6 +755,8 @@
         </div>
       </div>
 
+      <MonitorDirectSettings v-if="activeTab === 'settings' && settingsSubTab === 'advanced'"
+        :api-index="selectedApiIndex" />
       <div class="settings-section" data-settings-card="credential-settings" v-if="activeTab === 'settings' && settingsSubTab === 'advanced'">
         <h2 class="section-title">{{ trans.securityCredentials }}</h2>
 
@@ -888,6 +890,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import MonitorDirectSettings from './MonitorDirectSettings.vue'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import TotpPanel from './TotpPanel.vue'
 import PasskeyManager from './PasskeyManager.vue'

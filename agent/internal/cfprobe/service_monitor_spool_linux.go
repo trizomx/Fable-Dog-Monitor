@@ -249,3 +249,20 @@ func (q *sqliteServiceMonitorSpool) reserveDirectProbe(ctx context.Context, scop
 	n, err := result.RowsAffected()
 	return n == 1, err
 }
+
+// Opening SQLite is lazy and an existing database might still be read-only
+// or full. Use a committed actual mutation before granting D1 capability.
+func (q *sqliteServiceMonitorSpool) proveDirectWritable(ctx context.Context) error {
+	tx, err := q.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS monitor_direct_writable(id INTEGER PRIMARY KEY CHECK(id=1), stamp INTEGER NOT NULL)"); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO monitor_direct_writable(id,stamp) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET stamp=stamp+1"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

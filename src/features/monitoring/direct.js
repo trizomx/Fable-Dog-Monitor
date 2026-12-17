@@ -11,7 +11,10 @@ const maxStorageBytes = 131072;
 const encoder = new TextEncoder();
 const schemas = new WeakMap();
 const statements = [
+  'CREATE TABLE IF NOT EXISTS monitor_direct_control (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))',
+
   'CREATE TABLE IF NOT EXISTS monitor_direct_epochs (node_id TEXT NOT NULL, starts INTEGER NOT NULL, owned INTEGER NOT NULL CHECK(owned IN (0,1)), roster TEXT NOT NULL, PRIMARY KEY(node_id,starts)) WITHOUT ROWID',
+  'CREATE INDEX IF NOT EXISTS monitor_direct_owned_starts ON monitor_direct_epochs(node_id,starts) WHERE owned=1',
   'CREATE TABLE IF NOT EXISTS monitor_direct_blocks (node_id TEXT NOT NULL, at INTEGER NOT NULL, epoch INTEGER NOT NULL, events TEXT NOT NULL CHECK(length(CAST(events AS BLOB))<=131072), PRIMARY KEY(node_id,at)) WITHOUT ROWID',
   'CREATE INDEX IF NOT EXISTS monitor_direct_blocks_age ON monitor_direct_blocks(at)',
   'CREATE TABLE IF NOT EXISTS monitor_direct_hours (node_id TEXT NOT NULL, at INTEGER NOT NULL, summary TEXT NOT NULL, PRIMARY KEY(node_id,at)) WITHOUT ROWID',
@@ -33,14 +36,7 @@ export async function ensureDirect(db) {
     schemas.set(db,ready);
   }
   await ready;
-}
-
-export function directCohort(env) {
-  const setting=env?.MONITOR_DIRECT_D1_NODES;
-  if (typeof setting!=='string' || setting.length>(MONITOR_DIRECT_MAX_NODES*37+1)) return new Set();
-  const nodes=setting.trim()?setting.split(',').map(x=>x.trim()):[];
-  if (nodes.length>MONITOR_DIRECT_MAX_NODES || nodes.some(id=>!MONITOR_ID.test(id))) return new Set();
-  return new Set(nodes);
+  schemaVisibility.set(db,{exists:true});
 }
 
 // Worst case use the 36-byte protocol UUID, safe timestamp/revision,
@@ -63,14 +59,9 @@ export function directPlanBudget(tasks) {
 
 const schemaVisibility = new WeakMap();
 
-// Turning configuration off never uninstalls a fence. Workers whose node
-// is not on the enrollment list still discover a pre-existing authority.
-export async function hasDirectFence(env,node,now) {
+// Turning off admission never removes the previously issued authority.
+export async function hasDirectFence(env,_node,now) {
   const db=env.DB;
-  if (directCohort(env).has(node)) {
-    await ensureDirect(db);
-    return true;
-  }
   const known=schemaVisibility.get(db);
   if (known && (known.exists||known.until>now)) return known.exists;
   const exists=Boolean(await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='monitor_direct_epochs'").first());
@@ -78,11 +69,36 @@ export async function hasDirectFence(env,node,now) {
   return exists;
 }
 
-export async function directPlansForAgent(env,node,tasks,wanted,now) {
-  if (!await hasDirectFence(env,node,now)) return null;
+const cutoffAfter = now => bucket(now+(MONITOR_LEASE_SECONDS+60)*1000)+BLOCK;
+const enabledSQL="COALESCE((SELECT enabled FROM monitor_direct_control WHERE id=1),1)";
+const epochHead="SELECT starts,owned,roster FROM monitor_direct_epochs WHERE node_id=? ORDER BY starts DESC LIMIT 1";
+export async function readDirectControl(db,now=Date.now()) {
+  if (!await hasDirectFence({DB:db},null,now)) return {enabled:true,maxNodes:MONITOR_DIRECT_MAX_NODES,cutbackAt:null};
+  await ensureDirect(db);
+  const row=await db.prepare("SELECT "+enabledSQL+" enabled,(SELECT MAX(starts) FROM monitor_direct_epochs e WHERE e.owned=0 AND e.starts>?1 AND e.starts=(SELECT MAX(x.starts) FROM monitor_direct_epochs x WHERE x.node_id=e.node_id)) last_cutback").bind(now).first();
+  return {enabled:row.enabled===1,maxNodes:MONITOR_DIRECT_MAX_NODES,cutbackAt:row.enabled===0?row.last_cutback??null:null};
+}
+
+export async function setDirectControl(db,enabled,now=Date.now()) {
+  if (typeof enabled!=='boolean') throw new MonitorInputError('monitorDirectInvalidSetting',400);
+  await ensureDirect(db);
+  const save=db.prepare("INSERT INTO monitor_direct_control(id,enabled) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled WHERE enabled<>excluded.enabled").bind(Number(enabled));
+  if (enabled) await save.run();
+  else {
+    // Policy and cutbacks are atomic. Offline agents do not need to GET
+    // their plans for the authoritative cutback to take effect.
+    await db.batch([save,db.prepare(`INSERT INTO monitor_direct_epochs(node_id,starts,owned,roster)
+      SELECT e.node_id,MAX(?1,e.starts+?2),0,'[]' FROM monitor_direct_epochs e
+      WHERE e.owned=1 AND e.starts=(SELECT MAX(x.starts) FROM monitor_direct_epochs x WHERE x.node_id=e.node_id)
+      AND (SELECT COUNT(*) FROM monitor_direct_epochs x WHERE x.node_id=e.node_id)<128`).bind(cutoffAfter(now),BLOCK)]);
+  }
+  return readDirectControl(db,now);
+}
+
+export async function directPlansForAgent(env,node,tasks,wanted,now,allowNew=true) {
+  if (!(allowNew&&wanted&&directPlanBudget(tasks).fits) && !await hasDirectFence(env,node,now)) return null;
   const db=env.DB;
-  const nominated=wanted && directCohort(env).has(node);
-  await assignDirectEpoch(db,node,tasks,nominated,now);
+  await assignDirectEpoch(db,node,tasks,wanted,now,allowNew);
   const lookback=bucket(now-MONITOR_DIRECT_REPLAY_AGE);
   const rows=(await db.prepare('SELECT starts,owned,roster FROM monitor_direct_epochs WHERE node_id=? AND starts>=COALESCE((SELECT MAX(starts) FROM monitor_direct_epochs WHERE node_id=? AND starts<=?),0) ORDER BY starts LIMIT 129').bind(node,node,lookback).all()).results;
   if (!rows.length) return null;
@@ -161,30 +177,47 @@ export async function neededLegacyHotNodes(db,nodes,from,now) {
 // Internal, service-controlled call only, never from a client's claimed
 // roster. Plan cannot change already-issued ownership. Schedule far enough
 // ahead for the current Agent lease, including a bounded clock skew.
-export async function assignDirectEpoch(db,node,tasks,wanted,now) {
+export async function assignDirectEpoch(db,node,tasks,wanted,now,allowNew=true) {
   if (!MONITOR_ID.test(node) || !Number.isSafeInteger(now) || now<=0) throw malformed();
   await ensureDirect(db);
-  const head=await db.prepare('SELECT starts,owned,roster,(SELECT COUNT(*) FROM monitor_direct_epochs WHERE node_id=?1) n FROM monitor_direct_epochs WHERE node_id=?1 ORDER BY starts DESC LIMIT 1')
-    .bind(node).first();
-  const eligible=Boolean(wanted && directPlanBudget(tasks).fits);
-  const offered=JSON.stringify(eligible ? canonical(tasks) : []);
+  const head=await db.prepare(epochHead).bind(node).first();
+  const fits=wanted&&directPlanBudget(tasks).fits;
+  const proposed=fits?JSON.stringify(canonical(tasks)):'[]';
+  const available=fits&&(allowNew||(head?.owned===1&&head.roster===proposed));
+  const setting=available?await db.prepare("SELECT "+enabledSQL+" enabled").first():null;
+  const eligible=Boolean(available && setting?.enabled===1);
+  const offered=eligible?proposed:'[]';
   if (!head && !eligible) return initial;
   // Renewing an unchanged roster consumes no epoch and remains possible at
   // the cap. Reserve the very last slot for a future-only rollback. If an
   // edited roster cannot claim D1, use that slot for legacy instead.
   if (head && head.owned===Number(eligible) && head.roster===offered) return decode(head);
-  const d1=eligible && (head?.n??0)<127;
+  // Only a genuine roster change needs the bounded epoch count.
+  const epochCount=eligible&&head ? (await db.prepare("SELECT COUNT(*) n FROM monitor_direct_epochs WHERE node_id=?").bind(node).first()).n : 0;
+  const d1=eligible && epochCount<127;
   const roster=d1 ? offered : '[]';
   if (head && head.owned===Number(d1) && head.roster===roster) return decode(head);
-  const starts=Math.max(bucket(now+(MONITOR_LEASE_SECONDS+60)*1000)+BLOCK,(head?.starts??0)+BLOCK);
+  const starts=Math.max(cutoffAfter(now),(head?.starts??0)+BLOCK);
+  // Count actual registered nodes once, indexed by each node's last
+  // effective owner and future reservations. Do not scan the epoch history
+  // of a full cohort on every unsuccessful plan refresh.
   const result=await db.prepare(`INSERT INTO monitor_direct_epochs(node_id,starts,owned,roster)
     SELECT ?1,?2,?3,?4 WHERE COALESCE((SELECT MAX(starts) FROM monitor_direct_epochs WHERE node_id=?1),0)=?5
     AND (SELECT COUNT(*) FROM monitor_direct_epochs WHERE node_id=?1)<CASE WHEN ?3=1 THEN 127 ELSE 128 END
-    AND (?3=0 OR (SELECT COUNT(DISTINCT e.node_id) FROM monitor_direct_epochs e
-      WHERE e.node_id<>?1 AND e.owned=1 AND
-      (e.starts>?2 OR e.starts=(SELECT MAX(x.starts) FROM monitor_direct_epochs x WHERE x.node_id=e.node_id AND x.starts<=?2)))<?6)`)
+    AND (?3=0 OR (${enabledSQL}=1 AND (SELECT COUNT(*) FROM (
+      SELECT s.id FROM servers s WHERE s.id<>?1 AND
+      (COALESCE((SELECT e.owned FROM monitor_direct_epochs e WHERE e.node_id=s.id AND e.starts<=?2
+        ORDER BY e.starts DESC LIMIT 1),0)=1
+       OR EXISTS(SELECT 1 FROM monitor_direct_epochs e INDEXED BY monitor_direct_owned_starts
+         WHERE e.node_id=s.id AND e.starts>?2 AND e.owned=1))
+      LIMIT ?6
+    ))<?6))`)
     .bind(node,starts,Number(d1),roster,head?.starts??0,MONITOR_DIRECT_MAX_NODES).run();
-  if (result.meta?.changes!==1) throw conflict();
+  if (result.meta?.changes!==1) {
+    // Losing an optional admission does not cut short a normal Agent lease.
+    // Use the authoritative head after any concurrent winner or opt-out.
+    return decode(await db.prepare(epochHead).bind(node).first());
+  }
   return decode({starts,owned:Number(d1),roster});
 }
 

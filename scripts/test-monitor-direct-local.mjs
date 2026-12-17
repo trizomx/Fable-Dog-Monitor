@@ -13,7 +13,7 @@ const node='00000000-0000-0000-0000-000000000009',secret='local-direct-secret';
 const mf=new Miniflare({scriptPath:entry,modulesRoot:dirname(entry),modules:true,port:0,
   compatibilityDate:'2024-12-01',compatibilityFlags:['nodejs_compat'],
   d1Databases:['DB'],durableObjects:{MONITOR_BUFFER:{className:'MonitorBuffer',useSQLite:true},MONITOR_SNAPSHOT:{className:'MonitorSnapshot',useSQLite:true},METRICS_BROADCASTER:{className:'MetricsBroadcaster',useSQLite:true}},
-  bindings:{API_SECRET:secret,MONITOR_PACKED_FROM:String(from),MONITOR_DIRECT_D1_NODES:node}});
+  bindings:{API_SECRET:secret,MONITOR_PACKED_FROM:String(from)}});
 try{
  const DB=await mf.getD1Database('DB');
  await initDatabase(DB);
@@ -31,7 +31,7 @@ try{
  assert.equal(Object.keys(JSON.parse(raw[0].events)).length,2);
  const MONITOR_BUFFER=await mf.getDurableObjectNamespace('MONITOR_BUFFER');
  const MONITOR_SNAPSHOT=await mf.getDurableObjectNamespace('MONITOR_SNAPSHOT');
- const env={DB,MONITOR_BUFFER,MONITOR_SNAPSHOT,MONITOR_DIRECT_D1_NODES:node};
+ const env={DB,MONITOR_BUFFER,MONITOR_SNAPSHOT};
  const latest=(await readMonitorFleet({env},[node])).get(node)[task.id];
  assert.equal(latest.latency_ms,12);
  assert.deepEqual(latest.link_observations.map(r=>r[4]),[11,12]);

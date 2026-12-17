@@ -44,6 +44,7 @@ func validDirectPlan(d *monitorDirectPlan) bool {
 type directMonitorSpool interface {
 	serviceMonitorSpool
 	syncDirectEpochs(context.Context, string, []monitorDirectEpoch) ([]monitorDirectEpoch, error)
+	proveDirectWritable(context.Context) error
 	pendingDirect(context.Context, string, time.Time) ([]serviceMonitorResult, error)
 	reserveDirectProbe(context.Context, string, serviceMonitorTask, int64) (bool, error)
 }
@@ -211,4 +212,12 @@ func (m *monitorDirectMailbox) flushed(scope string) {
 		m.archAck = false
 		m.archSent = false
 	}
+}
+
+func monitorDirectPlanMode(ctx context.Context, s serviceMonitorSpool) string {
+	direct, ok := s.(directMonitorSpool)
+	if !ok || direct.proveDirectWritable(ctx) != nil {
+		return "drain"
+	}
+	return "2"
 }

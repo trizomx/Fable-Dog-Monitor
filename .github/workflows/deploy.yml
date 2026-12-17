@@ -48,8 +48,6 @@ jobs:
         run: npm run build:frontend
 
       - name: 📝 Create wrangler.toml
-        env:
-          MONITOR_DIRECT_D1_NODES: ${{ vars.MONITOR_DIRECT_D1_NODES }}
         run: |
           cat > wrangler.toml << 'WEOF'
           name = "fable-dog-monitor"
@@ -118,7 +116,6 @@ jobs:
           if [ "$GITHUB_REPOSITORY" = "trizomx/Fable-Dog-Monitor" ]; then
             # 2026-12-13 04:00 UTC (12:00 UTC+8)
             printf '%s\n' 'MONITOR_PACKED_FROM = "1797134400000"' >> wrangler.toml
-            node scripts/append-monitor-direct-cohort.mjs wrangler.toml
           fi
 
           echo "✅ wrangler.toml 已生成"

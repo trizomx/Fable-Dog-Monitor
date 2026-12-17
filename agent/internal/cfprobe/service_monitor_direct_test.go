@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -49,6 +51,16 @@ func TestMonitorDirectPublicWorker(t *testing.T) {
 	}
 	q := open()
 	defer func() { q.close() }()
+	qualifiedMode := monitorDirectPlanMode(ctx, q)
+	if qualifiedMode != "2" {
+		t.Fatalf("real fixture spool did not qualify: %s", qualifiedMode)
+	}
+	p, err = client.loadMonitorPlanMode(ctx, session, qualifiedMode)
+	check(err)
+	if p.Direct == nil || len(p.Tasks) != 1 {
+		t.Fatalf("qualified network plan missing: %+v", p)
+	}
+
 	epochs, err := q.syncDirectEpochs(ctx, scope, p.Direct.Epochs)
 	check(err)
 	probe := p.Tasks[0]
@@ -224,5 +236,65 @@ func TestMonitorDirectRollbackSlotKeepsBothSpoolLanes(t *testing.T) {
 	check(err)
 	if len(rows) != 1 || rows[0].CheckedAt != old.CheckedAt {
 		t.Fatalf("legacy queue crossed ownership boundary: %+v", rows)
+	}
+}
+
+func TestMonitorDirectAnnouncesQualifiedSpoolOrDrain(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		usable bool
+		mode   string
+	}{{"verified write", true, "2"}, {"unopenable SQLite", false, "drain"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan string, 4)
+			fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- r.Header.Get("X-Monitor-Blocks")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte("{\"schema\":1,\"lease_seconds\":10,\"tasks\":[]}"))
+			}))
+			defer fixture.Close()
+			a := &Agent{cfg: Config{WorkerURL: fixture.URL + "/update", ServerID: fixtureServiceMonitorNode, Secret: "sandbox", ReportInterval: 60, OfflineHistoryMode: "on"}}
+			a.paths.ConfigDir = t.TempDir()
+			if !tc.usable {
+				if err := os.WriteFile(filepath.Join(a.paths.ConfigDir, "monitor-history.sqlite"), []byte("not SQLite"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			ticks := make(chan time.Time, 4)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				a.runServiceMonitorsWith(ctx, serviceMonitorClient{http: fixture.Client()}, serviceMonitorProbeDeps{}, ticks, func() time.Duration { return 0 })
+			}()
+			defer func() { cancel(); <-done }()
+			ticks <- time.Now()
+			select {
+			case got := <-requests:
+				if got != tc.mode {
+					t.Fatalf("capability %q, want %q", got, tc.mode)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Agent did not fetch an ordinary plan")
+			}
+		})
+	}
+}
+
+func TestMonitorDirectProofChecksCommittedWrite(t *testing.T) {
+	ctx := context.Background()
+	q, err := openServiceMonitorSpool(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.close()
+	if got := monitorDirectPlanMode(ctx, q); got != "2" {
+		t.Fatalf("healthy journal: %s", got)
+	}
+	if _, err = q.(*sqliteServiceMonitorSpool).db.ExecContext(ctx, "CREATE TRIGGER simulate_busy BEFORE UPDATE ON monitor_direct_writable BEGIN SELECT raise(ABORT,'fixture write failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if got := monitorDirectPlanMode(ctx, q); got != "drain" {
+		t.Fatalf("readable but non-writable journal: %s", got)
 	}
 }

@@ -645,10 +645,22 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 			q.expire(now)
 			if !now.Before(nextLoad) {
 				mode := ""
+				checkedSpool := false
 				if runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") {
 					mode = "drain"
 					if allowOffline && cfg.ReportInterval <= 60 {
-						mode = "1"
+						checkedSpool = true
+						if spool == nil {
+							var openErr error
+							spool, openErr = openServiceMonitorSessionSpool(ctx, a.paths.ConfigDir, serviceMonitorSpoolScope(session))
+							if openErr != nil {
+								warn("monitor-replay-open")
+							}
+						}
+						mode = monitorDirectPlanMode(ctx, spool)
+						if mode != "2" {
+							warn("monitor-direct-writable")
+						}
 					}
 				}
 				p, err := client.loadMonitorPlanMode(ctx, session, mode)
@@ -668,7 +680,7 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 					}
 					grace := time.Duration(p.OfflineGraceSeconds) * time.Second
 					if p.HistoryReplay == 1 && p.ReplayFloorMS > 0 && grace > 0 && grace <= serviceMonitorOfflineLimit && allowOffline {
-						if spool == nil {
+						if spool == nil && !checkedSpool {
 							spool, err = openServiceMonitorSessionSpool(ctx, a.paths.ConfigDir, serviceMonitorSpoolScope(session))
 							if err != nil {
 								warn("monitor-replay-open")
@@ -692,11 +704,25 @@ func (a *Agent) runServiceMonitorsWith(ctx context.Context, client serviceMonito
 						confirmed, err := direct.syncDirectEpochs(ctx, serviceMonitorSpoolScope(session), plan)
 						if err != nil {
 							warn("monitor-direct-plan")
-							q.clear()
-							nextLoad = now.Add(serviceMonitorReportEvery)
-							continue
+							if mode != "drain" || (p.Direct == nil && len(directEpochs) > 0) || (p.Direct != nil && p.Direct.ActiveD1) {
+								q.clear()
+								nextLoad = now.Add(serviceMonitorReportEvery)
+								continue
+							}
+							// Approved legacy ownership can continue without a
+							// writable journal; keep the old file for recovery.
+							_ = spool.close()
+							spool = nil
+							policy.HistoryReplay = 0
+							a.monitorInlineReplay.clear()
+							a.monitorDirect.clear()
+							directEpochs = nil
+							if p.Direct != nil {
+								directEpochs = p.Direct.Epochs
+							}
+						} else {
+							directEpochs = confirmed
 						}
-						directEpochs = confirmed
 					} else if p.Direct != nil {
 						directEpochs = p.Direct.Epochs
 						if p.Direct.ActiveD1 {

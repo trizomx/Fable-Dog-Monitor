@@ -416,6 +416,10 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
     legacySpans:directEnabled?spans.legacy:null,directSpans:directEnabled?spans.direct:null};
   const previousSources=directEnabled&&!spans.legacy.length ? emptyMonitorHistorySources : packedSources(packed,options);
   const sources=directEnabled ? includeDirectSources(previousSources,options) : previousSources;
+  // Direct raw blocks are retained for 25h. A wholly direct 30s view
+  // requested for <=24h cannot need an hourly fallback: only legacy
+  // intervals can lack fine rows while retaining hourly aggregates.
+  if (size===30000 && previousSources===emptyMonitorHistorySources) sources.hour=emptyMonitorHistorySources.hour;
   let pointSql;
   let start;
   if (!bucket_seconds) {

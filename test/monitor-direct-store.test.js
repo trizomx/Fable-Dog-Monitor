@@ -23,6 +23,8 @@ test('admission and stored block ownership survive future rollback and exact ret
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB'],port:0});
  try{
   const db=await mf.getD1Database('DB');
+  await db.prepare('CREATE TABLE servers(id TEXT PRIMARY KEY)').run();
+  await db.prepare('INSERT INTO servers(id) VALUES (?)').bind(node).run();
   assert.equal(directPlanBudget(eligible).fits,true);
   assert.equal(directPlanBudget(disqualified).fits,false);
   assert.equal(directPlanBudget(eligible.map(x=>({...x,interval_seconds:30}))).fits,false);
@@ -58,6 +60,8 @@ test('direct fine and hourly readers agree through compaction, late merge and pr
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB'],port:0});
  try{
   const DB=await mf.getD1Database('DB');
+  await DB.prepare('CREATE TABLE servers(id TEXT PRIMARY KEY)').run();
+  await DB.prepare('INSERT INTO servers(id) VALUES (?)').bind(node).run();
   const epoch=(await assignDirectEpoch(DB,node,[t],true,start)).starts;
   const options={node,from:start,now:epoch+600000,grain:30000};
   const legacy={
@@ -88,6 +92,8 @@ test('last epoch is reserved for rollback and does not trap the oldest D1 block'
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB'],port:0});
  try{
   const db=await mf.getD1Database('DB');
+  await db.prepare('CREATE TABLE servers(id TEXT PRIMARY KEY)').run();
+  await db.prepare('INSERT INTO servers(id) VALUES (?)').bind(node).run();
   await assignDirectEpoch(db,node,[t],true,start);
   // Seed a churned node while preserving a complete last-day timeline.
   await db.batch(Array.from({length:125},(_,i)=>db.prepare('INSERT INTO monitor_direct_epochs VALUES(?,?,?,?)')

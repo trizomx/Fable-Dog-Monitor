@@ -1,4 +1,4 @@
-import { directPlansForAgent, directWindow, hasDirectFence, hasDirectSamples, MONITOR_DIRECT_CAPABILITY_HEADER, storeDirectBlock } from './direct.js';
+import { directPlansForAgent, directWindow, hasDirectFence, hasDirectSamples, MONITOR_DIRECT_CAPABILITY_HEADER, readDirectControl, setDirectControl, storeDirectBlock } from './direct.js';
 import { monitorSnapshotStub } from './snapshot.js';
 import { packedContext, packedCutover, packedEnd, stubFor } from './packed.js';
 import { MONITOR_INTERVAL_CAPABILITY_HEADER } from '../../shared/monitorTiming.js';
@@ -34,6 +34,8 @@ function adminAction(callback) {
 // Register only in the existing authenticated admin-action table; there is no
 // visitor/browser reporting endpoint or automatic node creation.
 export const monitorAdminActions = {
+  monitorDirectSettings: adminAction(db => readDirectControl(db)),
+  monitorDirectSet: adminAction((db,data) => setDirectControl(db,data.enabled)),
   monitorList: adminAction(async (db,data,sys,env) => ({ tasks: await listMonitorTasks(db,packedContext(env)) })),
   monitorSave: adminAction(async (db, data) => ({ task: await saveMonitorTask(db, normalizeMonitorTask(data.task), Date.now()) })),
   monitorReorder: adminAction(async (db, data) => {
@@ -283,10 +285,10 @@ export async function handleMonitorAgent(request, env, now = Date.now()) {
     const acceptingReplay = packed && (!until || now<until);
     if (request.method === 'GET') {
       const mode=request.headers.get(MONITOR_DIRECT_CAPABILITY_HEADER);
-      const capability=mode==='1'||mode==='drain';
+      const capability=mode==='2'||mode==='1'||mode==='drain';
       const tasks=await listMonitorPlan(env.DB,node,request.headers.get(MONITOR_INTERVAL_CAPABILITY_HEADER)==='2',
         request.headers.get(MONITOR_TRACE_CAPABILITY_HEADER)==='1',capability);
-      const direct=capability?await directPlansForAgent(env,node,tasks,acceptingReplay&&mode==='1',now):null;
+      const direct=capability?await directPlansForAgent(env,node,tasks,Boolean(acceptingReplay && env.MONITOR_SNAPSHOT && mode!=='drain'),now,mode==='2'):null;
       return completeJSON({schema:MONITOR_SCHEMA,lease_seconds:direct?.lease??MONITOR_LEASE_SECONDS,
         ...(acceptingReplay?{history_replay:1,offline_grace_seconds:10800,replay_floor_ms:packed.from,history_inline:1}:{}),
         ...(direct?{direct_monitor:{schema:1,active_d1:direct.activeD1,epochs:direct.epochs}}:{}),tasks:direct?.tasks??tasks});
