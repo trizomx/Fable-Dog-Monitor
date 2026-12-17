@@ -1,3 +1,4 @@
+import { longOfflineSql, staleDateNoticeCutoff } from './staleDateNotices.js';
 import { NO_AUTO_RENEWAL } from '../renewal/store.js';
 import { setActiveAlertState } from './alerts.js';
 import { getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
@@ -20,7 +21,7 @@ function expiryNoticeRange(settings, now) {
   }).formatToParts(now).map(p => [p.type, p.value]));
   const start = `${parts.year}-${parts.month}-${parts.day}`;
   const end = new Date(Date.parse(start) + DAY * days).toISOString().slice(0, 10);
-  return [start, end, scope, String(days)];
+  return [start, end, staleDateNoticeCutoff(now), scope, String(days)];
 }
 
 function ensureNoticeState(db) {
@@ -46,7 +47,7 @@ function ensureNoticeState(db) {
 const upcoming = `
   SELECT id, name, expire_date, price, currency, billing_cycle FROM servers s
   WHERE is_hidden = '0' AND length(trim(name)) > 0
-    AND expire_at_ms IS NULL AND expire_date > ? AND expire_date <= ?
+    AND expire_at_ms IS NULL AND expire_date > ? AND expire_date <= ? AND NOT ${longOfflineSql('s')}
     AND ${NO_AUTO_RENEWAL}
     AND date(expire_date, '+0 days') = expire_date
     AND EXISTS (SELECT 1 FROM settings WHERE key = 'site_options'

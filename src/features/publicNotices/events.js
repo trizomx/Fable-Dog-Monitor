@@ -4,6 +4,7 @@ import { ensureServerExpiryColumns } from '../../database/updateDatabase.js';
 import { shiftExpiryDays } from '../../shared/expiry-schedule.js';
 import { EXPIRE_REMINDER_DAYS_MAX, getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
 import { dateNoticeIdSql, dateNoticeSerial, dateNoticeZoneSql } from './renewalDates.js';
+import { longOfflineSql, openDateNotices, retiredDateNotices, staleDateNoticeCutoff } from './staleDateNotices.js';
 import { normalizeCurrency, normalizeOptionalBillingCycle } from '../../utils/serverBilling.js';
 
 const ready = new WeakMap();
@@ -27,7 +28,8 @@ export function ensureEventLog(db) {
       renewal_to_date TEXT, renewal_to_ms INTEGER, renewal_to_timezone TEXT
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_fable_notice_events_order ON fable_notice_events(is_deleted,is_pinned DESC,occurred_at DESC,id DESC)'),
-    db.prepare("CREATE INDEX IF NOT EXISTS idx_fable_notice_pool_gap ON fable_notice_events(server_id,occurred_at) WHERE kind='traffic_pool_gap'")
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_fable_notice_pool_gap ON fable_notice_events(server_id,occurred_at) WHERE kind='traffic_pool_gap'"),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_fable_open_date_notices ON fable_notice_events(server_id) WHERE ${openDateNotices}`)
   ]).then(async () => {
     const {results} = await db.prepare('PRAGMA table_info(fable_notice_events)').all();
     const fields = new Set(results.map(row => row.name));
@@ -43,7 +45,9 @@ export function ensureEventLog(db) {
       db.prepare(`CREATE INDEX IF NOT EXISTS idx_fable_notice_read_retention
         ON fable_notice_events(read_at) WHERE is_deleted=0 AND is_archived=0 AND is_pinned=0
           AND ${timedCleanupEvents} AND is_read=1 AND read_at IS NOT NULL`),
-      db.prepare('DROP INDEX IF EXISTS idx_fable_notice_read_cleanup')
+      db.prepare('DROP INDEX IF EXISTS idx_fable_notice_read_cleanup'),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_fable_retired_date_occurrence
+        ON fable_notice_events(server_id,kind,expire_at_ms) WHERE ${retiredDateNotices}`)
     ]);
   }).catch(error => { ready.delete(db); throw error; }));
   return ready.get(db);
@@ -99,7 +103,7 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
       FROM servers s JOIN settings st ON st.key = 'site_options'
       LEFT JOIN fable_notice_state old ON old.server_id = s.id AND old.expires_on = s.expire_date
       WHERE s.is_hidden = '0' AND s.expire_at_ms IS NULL AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
-        AND s.expire_date >= ? AND s.expire_date <= ?
+        AND s.expire_date >= ? AND s.expire_date <= ? AND NOT ${longOfflineSql('s')}
         AND json_extract(st.value,'$.public_notice_enabled') = 'true'
         AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true'
         AND ${NO_AUTO_RENEWAL}
@@ -107,7 +111,7 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
         AND CAST(json_extract(st.value,'$.expire_reminder') AS TEXT) = ?
       ON CONFLICT(id) DO UPDATE SET is_archived=0, manual_renewal_archive_id=''
       WHERE fable_notice_events.expire_at_ms IS NULL AND ${canRestoreRenewalArchive('fable_notice_events')}
-      AND EXISTS (SELECT 1 FROM settings live_zone WHERE live_zone.key='site_options' AND ${dateNoticeZoneSql('live_zone')}=?)`).bind(now,date(today+DAY),date(today+expiry*DAY),scope,String(expiry),zone).run();
+      AND EXISTS (SELECT 1 FROM settings live_zone WHERE live_zone.key='site_options' AND ${dateNoticeZoneSql('live_zone')}=?)`).bind(now,date(today+DAY),date(today+expiry*DAY),staleDateNoticeCutoff(now),scope,String(expiry),zone).run();
   }
   if (billing) {
     // Read both policy values at write time. A stored zero takes precedence over the global default.
@@ -121,14 +125,14 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
       FROM policy p JOIN servers s
       LEFT JOIN json_each(p.value,'$.billing_notice_overrides') o ON o.key = s.id AND o.type = 'integer'
       WHERE s.is_hidden = '0' AND s.expire_at_ms IS NULL AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
-        AND s.expire_date BETWEEN ? AND ?
+        AND s.expire_date BETWEEN ? AND ? AND NOT ${longOfflineSql('s')}
     )
     INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,expires_on,price,currency,billing_cycle)
     SELECT event_id,id,'billing','notice',?,expire_date,price,currency,billing_cycle
     FROM candidates WHERE days BETWEEN 1 AND ${EXPIRE_REMINDER_DAYS_MAX} AND expire_date <= date(?, '+' || days || ' days')
     ON CONFLICT(id) DO UPDATE SET is_archived=0, manual_renewal_archive_id=''
     WHERE fable_notice_events.expire_at_ms IS NULL AND ${canRestoreRenewalArchive('fable_notice_events')}
-      AND EXISTS (SELECT 1 FROM settings live_zone WHERE live_zone.key='site_options' AND ${dateNoticeZoneSql('live_zone')}=?)`).bind(date(today),date(today+EXPIRE_REMINDER_DAYS_MAX*DAY),now,date(today),zone).run();
+      AND EXISTS (SELECT 1 FROM settings live_zone WHERE live_zone.key='site_options' AND ${dateNoticeZoneSql('live_zone')}=?)`).bind(date(today),date(today+EXPIRE_REMINDER_DAYS_MAX*DAY),staleDateNoticeCutoff(now),now,date(today),zone).run();
   }
   await collectPreciseDateNotices(db, settings, now);
 }
@@ -151,10 +155,11 @@ export async function collectPreciseDateNotices(db, settings, now = Date.now()) 
           AND NOT COALESCE((${canRestoreRenewalArchive('e')}),0)))) AS pending_billing
     FROM servers s JOIN settings st ON st.key = 'site_options'
     WHERE s.is_hidden = '0' AND trim(s.name) != '' AND s.expire_at_ms BETWEEN ? AND ?
+      AND NOT ${longOfflineSql('s')}
       AND json_extract(st.value,'$.public_notice_enabled') = 'true'
       AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true'
       AND ((? = 1 AND pending_expiry = 1) OR (? = 1 AND pending_billing = 1))
-    `).bind(now,now+(maxDays+2)*DAY,+!!expiryDays,+!!(globalDays || Object.values(overrides).some(days=>days>0))).all();
+    `).bind(now,now+(maxDays+2)*DAY,staleDateNoticeCutoff(now),+!!expiryDays,+!!(globalDays || Object.values(overrides).some(days=>days>0))).all();
   const due = [];
   for (const row of results) {
     // Panel input uses the provider's calendar days, not a fixed number of elapsed hours.
@@ -172,7 +177,7 @@ export async function collectPreciseDateNotices(db, settings, now = Date.now()) 
       SELECT ${dateNoticeIdSql(kind)},s.id,?,'notice',?,s.expire_date,s.price,s.currency,s.billing_cycle,s.expire_at_ms,s.expire_timezone
       FROM servers s JOIN settings st ON st.key = 'site_options'
       WHERE s.id = ? AND s.expire_at_ms = ? AND s.expire_timezone = ? AND s.is_hidden = '0'
-        AND trim(s.name) != '' AND json_extract(st.value,'$.public_notice_enabled') = 'true'
+        AND trim(s.name) != '' AND NOT ${longOfflineSql('s')} AND json_extract(st.value,'$.public_notice_enabled') = 'true'
         AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true' AND (${kind === 'expiry'
           ? NO_AUTO_RENEWAL + " AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ? AND CAST(json_extract(st.value,'$.expire_reminder') AS INTEGER) = ?"
           : "COALESCE((SELECT value FROM json_each(st.value,'$.billing_notice_overrides') WHERE key=s.id AND type='integer'),CAST(json_extract(st.value,'$.billing_notice_days') AS INTEGER),0) = ?"})
@@ -183,7 +188,7 @@ export async function collectPreciseDateNotices(db, settings, now = Date.now()) 
           AND (fable_notice_events.expire_at_ms IS NOT excluded.expire_at_ms OR fable_notice_events.expire_timezone IS NOT excluded.expire_timezone))
           OR (${canRestoreRenewalArchive('fable_notice_events')} AND fable_notice_events.expire_at_ms=excluded.expire_at_ms
           AND fable_notice_events.expire_timezone=excluded.expire_timezone)
-      `).bind(kind,now,id,ms,tz,...(kind === 'expiry' ? [scopes.expiry,days] : [days]))));
+      `).bind(kind,now,id,ms,tz,staleDateNoticeCutoff(now),...(kind === 'expiry' ? [scopes.expiry,days] : [days]))));
   }
 }
 

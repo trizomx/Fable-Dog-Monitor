@@ -1,3 +1,4 @@
+import { longOfflineSql, offlineRetiredDateDetail, retiredDateNotices, staleDateNoticeCutoff } from './staleDateNotices.js';
 import { shiftExpiryDays } from '../../shared/expiry-schedule.js';
 import { DEFAULT_NOTIFICATION_TIMEZONE, getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
 import { NO_AUTO_RENEWAL } from '../renewal/store.js';
@@ -17,17 +18,26 @@ export function dateNoticeSerial(now, zone) {
   return Date.parse(`${parts.year}-${parts.month}-${parts.day}`);
 }
 
-// Keep legacy keys unless a manual renewal has made the old occurrence
-// immutable. A later same-day instant must not update that archived history.
+// Keep legacy keys unless an earlier occurrence has been made immutable
+// by manual renewal or the long-offline cleanup. The system cleanup identifies
+// a precise deadline by its epoch across display zone/date corrections.
 export function dateNoticeIdSql(kind) {
-  const base = `('${kind}:' || s.id || ':' || s.expire_date)`;
-  return `(CASE WHEN EXISTS (SELECT 1 FROM fable_notice_events previous
-    WHERE previous.id=${base} AND previous.manual_renewal_archive_id IS NOT NULL
-      AND (previous.expire_at_ms IS NOT s.expire_at_ms OR
-        (s.expire_at_ms IS NOT NULL AND previous.expire_timezone IS NOT s.expire_timezone)))
-    THEN ${base} || CASE WHEN s.expire_at_ms IS NULL THEN ':date'
-      ELSE ':' || s.expire_at_ms || ':' || s.expire_timezone END
-    ELSE ${base} END)`;
+  const base = `('${kind}' || ':' || s.id || ':' || s.expire_date)`;
+  return `COALESCE(
+    CASE WHEN s.expire_at_ms IS NOT NULL THEN (
+      SELECT id FROM fable_notice_events INDEXED BY idx_fable_retired_date_occurrence
+      WHERE ${retiredDateNotices} AND server_id=s.id AND kind='${kind}' AND expire_at_ms=s.expire_at_ms
+      LIMIT 1
+    ) END,
+    CASE WHEN EXISTS (SELECT 1 FROM fable_notice_events previous
+      WHERE previous.id=${base} AND (
+        (previous.detail='${offlineRetiredDateDetail}' AND previous.is_deleted=1 AND previous.expire_at_ms IS NOT s.expire_at_ms)
+        OR (previous.detail IS NOT '${offlineRetiredDateDetail}' AND previous.manual_renewal_archive_id IS NOT NULL
+          AND (previous.expire_at_ms IS NOT s.expire_at_ms OR
+            (s.expire_at_ms IS NOT NULL AND previous.expire_timezone IS NOT s.expire_timezone)))))
+      THEN ${base} || CASE WHEN s.expire_at_ms IS NULL THEN ':date'
+        ELSE ':' || s.expire_at_ms || ':' || s.expire_timezone END
+      ELSE ${base} END)`;
 }
 
 function occurrenceIds(id, occurrence) {
@@ -76,7 +86,7 @@ export function linkManualDateNotices(db,id,before,after,actionId,undo,now,setti
       AND e.is_hidden=0 AND e.is_deleted=0 AND e.manual_renewal_archive_id<>'' AND (?=0 OR e.manual_renewal_archive_id=?)
       AND EXISTS (
         SELECT 1 FROM servers s JOIN settings st ON st.key='site_options'
-        WHERE s.id=e.server_id AND s.is_hidden='0' AND trim(s.name) != ''
+        WHERE s.id=e.server_id AND s.is_hidden='0' AND trim(s.name) != '' AND NOT ${longOfflineSql('s')}
           AND json_extract(st.value,'$.public_notice_enabled')='true'
           AND COALESCE(json_extract(st.value,'$.show_expire'),'true')='true'
           AND (e.expire_at_ms IS NOT NULL OR ${dateNoticeZoneSql('st')}=?)
@@ -96,5 +106,5 @@ export function linkManualDateNotices(db,id,before,after,actionId,undo,now,setti
     FROM linked WHERE e.id=linked.id AND changes()>0`).bind(
     ...occurrenceIds(id,before),...occurrenceParams(id,before),
     ...occurrenceIds(id,after),...occurrenceParams(id,after),+undo,actionId,
-    zone,expiryDays,scope,expiryDays,billingDays,billingDays,actionId);
+    staleDateNoticeCutoff(now),zone,expiryDays,scope,expiryDays,billingDays,billingDays,actionId);
 }

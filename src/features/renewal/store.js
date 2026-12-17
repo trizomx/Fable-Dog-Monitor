@@ -1,5 +1,5 @@
 import { ensureEventLog } from '../publicNotices/events.js';
-import { appendRenewalEvent } from '../publicNotices/renewal.js';
+import { autoRenewalStatements } from '../publicNotices/renewal.js';
 import { isExpiryTrafficMode, expiryTrafficBoundary } from '../trafficExpiry/follow.js';
 import { clearServersListCache } from '../../utils/cache.js';
 import { nextRenewal, parseRenewalSchedule } from './schedule.js';
@@ -50,22 +50,23 @@ export async function advanceDueRenewals(db, now = Date.now()) {
         .bind(next.expire_date,next.expire_at_ms,due,row.id,row.expire_date,row.expire_at_ms,row.expire_timezone,row.renewal_schedule,row.traffic_expiry_revision);
     } else if (Object.hasOwn(row,'traffic_reset_recurrence')) {
       update=db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?
-        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND renewal_schedule IS ? AND traffic_reset_recurrence IS ?`)
-        .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.renewal_schedule,row.traffic_reset_recurrence);
+        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ? AND traffic_reset_recurrence IS ?`)
+        .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.expire_timezone,row.renewal_schedule,row.traffic_reset_recurrence);
     } else {
       update=db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?
-        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND renewal_schedule IS ?`)
-        .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.renewal_schedule);
+        WHERE id=? AND expire_date IS ? AND expire_at_ms IS ? AND expire_timezone IS ? AND renewal_schedule IS ?`)
+        .bind(next.expire_date,next.expire_at_ms,row.id,row.expire_date,row.expire_at_ms,row.expire_timezone,row.renewal_schedule);
     }
-    changes.push([update,appendRenewalEvent(db,row.id,'renewal_auto',now,row,{...row,...next})]);
+    changes.push(autoRenewalStatements(db,update,row.id,now,row,{...row,...next}));
   }
   if (!changes.length) return 0;
   await ensureEventLog(db);
+  const stepsPerRenewal=changes[0].length;
   let count = 0;
   try {
     for (let i=0;i<changes.length;i+=20) {
       const results = await db.batch(changes.slice(i,i+20).flat());
-      count += results.reduce((n,r,j)=>n+(j%2===0 ? Number(r.meta?.changes || 0) : 0),0);
+      count += results.reduce((n,r,j)=>n+(j%stepsPerRenewal===0 ? Number(r.meta?.changes || 0) : 0),0);
     }
     return count;
   } finally {

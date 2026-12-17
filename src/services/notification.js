@@ -1596,12 +1596,12 @@ export async function checkExpiringServers(db, options = {}) {
           if (ts !== s.expire_at_ms) {
             const date = expiryWallTime(ts,s.expire_timezone).slice(0,10);
             const update = followTrafficExpiry ? db.prepare(`UPDATE servers SET expire_date=?,expire_at_ms=?,billing_cycle=?,traffic_expiry_due_ms=MAX(COALESCE(traffic_expiry_due_ms,0),?)
-              WHERE id=? AND expire_at_ms=? AND expire_timezone=? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL
+              WHERE id=? AND expire_date IS ? AND expire_at_ms=? AND expire_timezone=? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL
               AND traffic_reset_recurrence='expiry' AND traffic_expiry_revision IS ?`)
-              .bind(date,ts,billingCycle,currentTrafficDue,s.id,s.expire_at_ms,s.expire_timezone,s.traffic_expiry_revision)
+              .bind(date,ts,billingCycle,currentTrafficDue,s.id,s.expire_date,s.expire_at_ms,s.expire_timezone,s.traffic_expiry_revision)
             : db.prepare(`UPDATE servers SET expire_date = ?, expire_at_ms = ?, billing_cycle = ?
-              WHERE id = ? AND expire_at_ms = ? AND expire_timezone = ? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL${trafficRuleGuard}`)
-              .bind(date,ts,billingCycle,s.id,s.expire_at_ms,s.expire_timezone,...trafficGuardParam);
+              WHERE id = ? AND expire_date IS ? AND expire_at_ms = ? AND expire_timezone = ? AND auto_renewal IN ('1','true') AND renewal_schedule IS NULL${trafficRuleGuard}`)
+              .bind(date,ts,billingCycle,s.id,s.expire_date,s.expire_at_ms,s.expire_timezone,...trafficGuardParam);
             const result = await writeRenewalWithEvent(db,update,s.id,'renewal_auto',now,s,{...s,expire_date:date,expire_at_ms:ts});
             if (result.meta?.changes > 0) {
               s.expire_date = date;

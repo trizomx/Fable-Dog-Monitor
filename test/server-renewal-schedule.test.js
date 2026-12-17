@@ -120,7 +120,12 @@ test('D1 keeps legacy behavior and advances opted-in nodes once at due time, inc
     }
     return DB.batch(batch);
   }};
+  const alertId=`expiry-online:${id(1)}:${first.expire_at_ms}`;
+  await DB.prepare(`INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,expires_on,expire_at_ms,expire_timezone)
+    VALUES (?,?,'expiry_online','notice',?,?,?,?)`).bind(alertId,id(1),first.expire_at_ms,first.expire_date,first.expire_at_ms,first.expire_timezone).run();
   await advanceDueRenewals(racingDB,first.expire_at_ms);
+  assert.ok(await DB.prepare('SELECT id FROM fable_notice_events WHERE id=?').bind(alertId).first(),
+    'a stale scheduled renewal cannot clear the alert for an occurrence that did not renew');
   assert.equal(racedPause,true,'pause executed after the cron read and before its stale write');
   const held=await get(1);
   assert.equal(held.expire_at_ms,first.expire_at_ms);

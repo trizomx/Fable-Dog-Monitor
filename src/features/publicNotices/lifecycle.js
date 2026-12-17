@@ -1,3 +1,4 @@
+import { deletableDateNotices, longOfflineSql, offlineRetiredDateDetail, staleDateNoticeCutoff } from './staleDateNotices.js';
 import { ensureEventLog, timedCleanupEvents } from './events.js';
 
 const DAY = 86_400_000;
@@ -39,4 +40,18 @@ export async function maintainPublicNoticeLifecycle(db, settings, now = Date.now
       AND ${timedCleanupEvents} AND is_read=1
       AND read_at IS NOT NULL AND read_at <= ? - ${retentionMs} AND ${policy}`).bind(now)
   ]);
+}
+
+export async function retireLongOfflineDateNotices(db, now = Date.now()) {
+  await ensureEventLog(db);
+  // Only inspect nodes with live date notices, once per node. A reconnected
+  // node's new live report is read in the same statement as the deletion.
+  const {meta} = await db.prepare(`WITH candidates AS MATERIALIZED (
+    SELECT DISTINCT server_id FROM fable_notice_events INDEXED BY idx_fable_open_date_notices WHERE ${deletableDateNotices}
+  ), stale AS MATERIALIZED (
+    SELECT s.id FROM candidates c JOIN servers s ON s.id=c.server_id WHERE ${longOfflineSql('s')}
+  )
+  UPDATE fable_notice_events INDEXED BY idx_fable_open_date_notices SET is_deleted=1,detail=? WHERE ${deletableDateNotices}
+    AND server_id IN (SELECT id FROM stale)`).bind(staleDateNoticeCutoff(now),offlineRetiredDateDetail).run();
+  return Number(meta?.changes || 0);
 }

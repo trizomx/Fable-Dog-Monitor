@@ -66,11 +66,23 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.equal(events[0].expires_on,ISO(edge).slice(0,10));
   assert.equal(events[0].price,undefined);
   const noticeId=events[0].id;
+  // Historical event display fields may differ after an administrator
+  // corrects the timezone without altering the stored expiry instant.
+  await DB.prepare('UPDATE fable_notice_events SET expires_on=?,expire_timezone=? WHERE id=?')
+    .bind(ISO(edge-day).slice(0,10),'America/Los_Angeles',noticeId).run();
+  assert.equal(await scan(),0,'the same exact timestamp retains a single event identity across timezone corrections');
   await saveSiteOptions(DB,{public_notice_enabled:'false'});
   assert.equal((await listNoticeEvents(DB,'public')).events.length,0);
   await saveSiteOptions(DB,{public_notice_enabled:'true'});
-  assert.equal(await updateNoticeEvent(DB,noticeId,{deleted:true}),true);
-  assert.equal(await scan(),0,'deleting does not recreate an event for the same boundary');
+  const fromLedger=key=>DB.prepare('SELECT * FROM fable_notice_events WHERE id=?').bind(key).first();
+  const insertOverdue=(node,date,ms=null,tz=null)=>DB.prepare(`INSERT INTO fable_notice_events
+    (id,server_id,kind,phase,occurred_at,expires_on,expire_at_ms,expire_timezone,is_archived)
+    VALUES (?,?,'expiry_online','notice',?,?,?,?,1)`).bind(`expiry-online:${node}:${ms ?? date}`,node,now,date,ms,tz).run();
+  const otherEdge=edge-1000;
+  const otherId=`expiry-online:${id}:${otherEdge}`;
+  const otherNode=`expiry-online:${privateId}:${edge}`;
+  await insertOverdue(id,ISO(edge).slice(0,10),otherEdge,'UTC');
+  await insertOverdue(privateId,ISO(edge).slice(0,10),edge,'UTC');
 
   const old={expire_date:ISO(edge).slice(0,10),expire_at_ms:edge,expire_timezone:'UTC',renewal_schedule:null};
   const req=(when,expected=old)=>({id,expected_expiry:expected,expire_at_local:ISO(when).slice(0,19),expire_timezone:'UTC'});
@@ -78,6 +90,7 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.equal((await admin('record_manual_renewal',req(newTime),false)).status,401);
   assert.equal((await admin('record_manual_renewal',req(edge))).status,400);
   assert.equal((await admin('record_manual_renewal',req(newTime,{...old,expire_at_ms:1}))).status,400);
+  assert.ok(await fromLedger(noticeId),'rejected requests cannot delete the alert');
   const contenders=await Promise.all([admin('record_manual_renewal',req(newTime)),admin('record_manual_renewal',req(newTime))]);
   assert.deepEqual(contenders.map(r=>r.status).sort(),[200,400]);
   const record=contenders.find(r=>r.status===200);
@@ -87,6 +100,10 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.equal(saved.manual_renewal.before.expire_at_ms,edge);
   assert.equal(saved.manual_renewal.after.expire_at_ms,newTime);
   assert.equal(saved.manual_renewal.can_undo,true);
+  assert.equal(await fromLedger(noticeId),null,'successful manual renewal deletes the exact alert');
+  assert.ok(await fromLedger(otherId),'a different occurrence on the same date survives');
+  assert.ok(await fromLedger(otherNode),'a different node at the exact same timestamp survives');
+  assert.equal(await scan(),0,'a collector cannot recreate the old occurrence after renewal');
   const renewalId=saved.manual_renewal.id;
   const read=()=>DB.prepare('SELECT * FROM servers WHERE id=?').bind(id).first();
   assert.equal((await read()).traffic_expiry_due_ms,edge);
@@ -124,8 +141,12 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.equal((await getLatestMetrics(DB,id,await read())).traffic_period_started_at_ms,edge);
   assert.equal((await getLatestMetrics(DB,id,await read())).net_rx_monthly,999);
   assert.equal((await admin('undo_manual_renewal',{id,renewal_id:renewalId})).status,400);
+  assert.equal(await scan(),1,'undo allows a still-current alert to be collected again');
+  assert.equal(await updateNoticeEvent(DB,noticeId,{deleted:true}),true);
+  assert.equal(await scan(),0,'explicit dismissal still suppresses the same occurrence');
   const second=await (await admin('record_manual_renewal',req(newTime))).json();
   assert.equal(second.server.expire_at_ms,newTime);
+  assert.equal((await fromLedger(noticeId)).is_deleted,1,'renewal preserves the explicit dismissal tombstone');
   const correction=newTime+3*day;
   const edit=await admin('edit',{id,name:'Manual',is_hidden:'0',collect_interval:0,report_interval:60,wss_report_interval:2,
     reset_day:0,connection_mode:'http',ping_mode:'tcp',expire_date:ISO(correction).slice(0,10),expire_mode:'precise',
@@ -141,7 +162,9 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   const autoRecord=await admin('record_manual_renewal',{...req(newTime,{...old,renewal_schedule:autoSchedule}),id:autoId});
   assert.equal(autoRecord.status,200,await autoRecord.clone().text());
   const autoRenewalId=(await autoRecord.json()).server.manual_renewal.id;
+  await insertOverdue(autoId,ISO(newTime).slice(0,10),newTime,'UTC');
   assert.equal(await advanceDueRenewals(DB,newTime),1);
+  assert.equal(await fromLedger(`expiry-online:${autoId}:${newTime}`),null,'scheduled auto renewal deletes the exact alert');
   assert.equal((await admin('undo_manual_renewal',{id:autoId,renewal_id:autoRenewalId})).status,400,
     'auto-advanced expiry cannot be overwritten with a stale undo token');
 
@@ -149,14 +172,30 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   const previousDay=ISO(now-day).slice(0,10);
   await DB.prepare(`INSERT INTO servers(id,name,is_hidden,history_partition_id,expire_date,auto_renewal,billing_cycle)
     VALUES(?,?,'0',25,?,'1','month')`).bind(legacyId,'Legacy',previousDay).run();
+  await insertOverdue(legacyId,previousDay);
   clearServersListCache();
   await checkExpiringServers(DB,{now});
+  assert.equal(await fromLedger(`expiry-online:${legacyId}:${previousDay}`),null,'legacy auto renewal deletes the date-only alert');
+  // A server can be explicitly edited back to the same occurrence and renewed
+  // again. The audit entry stays deduplicated but the old alert still goes.
+  await DB.prepare('UPDATE servers SET expire_date=? WHERE id=?').bind(previousDay,legacyId).run();
+  await insertOverdue(legacyId,previousDay);
+  clearServersListCache();
   await checkExpiringServers(DB,{now});
+  assert.equal(await fromLedger(`expiry-online:${legacyId}:${previousDay}`),null,'an existing auto audit cannot block deletion');
+  const legacyPreciseId='10000000-0000-4000-8000-000000000072';
+  const precise=now-day;
+  await DB.prepare(`INSERT INTO servers(id,name,is_hidden,history_partition_id,expire_date,expire_at_ms,expire_timezone,auto_renewal,billing_cycle)
+    VALUES(?,'Legacy precise','0',26,?,?,'UTC','1','month')`).bind(legacyPreciseId,previousDay,precise).run();
+  await insertOverdue(legacyPreciseId,previousDay,precise,'UTC');
+  clearServersListCache();
+  await checkExpiringServers(DB,{now});
+  assert.equal(await fromLedger(`expiry-online:${legacyPreciseId}:${precise}`),null,'legacy precise auto renewal deletes the exact alert');
   const ledger=await listNoticeEvents(DB,'signed-in');
   const byKind=kind=>ledger.events.filter(e=>e.kind===kind);
   assert.equal(byKind('renewal_manual').length,2);
   assert.equal(byKind('renewal_undo').length,1);
-  assert.equal(byKind('renewal_auto').length,2);
+  assert.equal(byKind('renewal_auto').length,3);
   const undoEvent=byKind('renewal_undo')[0];
   assert.equal(undoEvent.renewal_from_ms,newTime);
   assert.equal(undoEvent.renewal_to_ms,edge);
@@ -171,7 +210,7 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.match(signed.headers.get('Cache-Control'),/no-store/);
   const signedFeed=(await signed.json()).features.fable_notice_events;
   assert.ok(signedFeed.events.some(e=>e.id===undoEvent.id));
-  assert.equal(signedFeed.unread,5);
+  assert.equal(signedFeed.unread,6);
   for (const shared of ['true','false']) {
     await saveSiteOptions(DB,{public_notice_guest_enabled:'true',public_notice_guest_shared:shared});
     const guestFeed=(await (await config(false)).json()).features.fable_notice_events;
@@ -183,6 +222,7 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   assert.equal((await admin('read_public_notice',{id:undoEvent.id})).status,200);
 
   // The date update cannot commit without its notice.
+  await insertOverdue(id,ISO(correction).slice(0,10),correction,'UTC');
   await DB.prepare(`CREATE TRIGGER deny_test_notice BEFORE INSERT ON fable_notice_events
     WHEN NEW.kind='renewal_manual' BEGIN SELECT RAISE(ABORT,'test ledger failure'); END`).run();
   const failure=await admin('record_manual_renewal',req(correction+day,{
@@ -190,8 +230,20 @@ test('manual renewal records and safely undoes expiry while overdue-online notic
   }));
   assert.ok(failure.status >= 400);
   assert.equal((await read()).expire_at_ms,correction);
-
-
+  const pendingAlert=`expiry-online:${id}:${correction}`;
+  assert.ok(await fromLedger(pendingAlert),'a failed audit leaves the alert untouched');
+  await DB.prepare('DROP TRIGGER deny_test_notice').run();
+  await DB.prepare(`CREATE TRIGGER deny_test_overdue_delete BEFORE DELETE ON fable_notice_events
+    WHEN OLD.kind='expiry_online' BEGIN SELECT RAISE(ABORT,'test overdue cleanup failure'); END`).run();
+  const denied=await admin('record_manual_renewal',req(correction+day,{
+    expire_date:ISO(correction).slice(0,10),expire_at_ms:correction,expire_timezone:'UTC',renewal_schedule:null
+  }));
+  assert.equal(denied.status,500);
+  assert.equal((await read()).expire_at_ms,correction,'failed cleanup rolls back the date');
+  assert.ok(await fromLedger(pendingAlert));
+  assert.equal(await DB.prepare(`SELECT COUNT(*) AS n FROM fable_notice_events
+    WHERE kind='renewal_manual' AND server_id=? AND renewal_from_ms=?`).bind(id,correction).first('n'),0,
+    'failed cleanup rolls back the success audit too');
 });
 
 test('manual renewal presets start at the saved expiry and distinguish a calendar month from 30 days', () => {
