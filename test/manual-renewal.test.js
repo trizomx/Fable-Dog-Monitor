@@ -12,7 +12,7 @@ import { saveMetricsHistory, getLatestMetrics } from '../src/database/schema.js'
 import { collectExpiryOnlineNotices } from '../src/features/manualRenewal/overdueNotice.js';
 import { checkExpiringServers } from '../src/services/notification.js';
 import { advanceDueRenewals } from '../src/features/renewal/store.js';
-import { listNoticeEvents,readVisibleNoticeEvent,updateNoticeEvent } from '../src/features/publicNotices/events.js';
+import { collectDateNotices,listNoticeEvents,readVisibleNoticeEvent,updateNoticeEvent } from '../src/features/publicNotices/events.js';
 
 const ISO = ms => new Date(ms).toISOString();
 const day=86400000;
@@ -229,3 +229,150 @@ test('quarterly and annual manual presets advance once and clamp leap-day annive
   }
   assert.equal(manualRenewalPreset({expire_date:'2027-01-31'},'quarter').date,'2027-04-30')
 })
+
+test('manual renewal archives and restores only public reminders for the linked occurrence', async t => {
+  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response()}}',d1Databases:['DB']});
+  t.after(()=>mf.dispose());
+  const DB=await mf.getD1Database('DB'), base='https://local.invalid';
+  const env={DB,API_SECRET:'renewal-date-notice-fixture'},ctx={waitUntil(){}};
+  const realFetch=globalThis.fetch;
+  t.mock.method(globalThis,'fetch',(input,...rest)=>{
+    const hostname=new URL(typeof input==='string'?input: input?.url || input).hostname;
+    return ['api.github.com','github.com','raw.githubusercontent.com'].includes(hostname)
+      ? Promise.resolve(new Response('{}',{status:503})) : realFetch(input,...rest);
+  });
+  const initial=Date.parse('2026-12-17T20:00:00Z');
+  let now=initial;
+  t.mock.method(Date,'now',()=>now);
+  await (await import('../src/database/schema.js?renewal-date-notice-fixture')).initDatabase(DB);
+  await worker.fetch(new Request(base+'/api/config'),env,ctx);
+  const delivery={channels:[],routes:{},publicAlerts:{expiry:'a'.repeat(32)}};
+  await saveSiteOptions(DB,{password:'fixture-hash',jwt_secret:'z'.repeat(36),is_public:'true',show_expire:'true',
+    public_notice_enabled:'true',public_notice_guest_enabled:'true',public_notice_guest_shared:'true',
+    expire_reminder:'3',billing_notice_days:'3',expire_notification_timezone:'UTC',notification_delivery:delivery});
+  const auth='Bearer '+await generateToken(env,await loadSiteSettings(DB));
+  const admin=(action,data={})=>worker.fetch(new Request(base+'/admin/api',{
+    method:'POST',headers:{'Content-Type':'application/json',Authorization:auth},body:JSON.stringify({action,...data})
+  }),env,ctx);
+  const config=async signed=>{
+    const response=await worker.fetch(new Request(base+'/api/config',{headers:signed?{Authorization:auth}:{}}),env,ctx);
+    assert.equal(response.status,200);
+    return (await response.json()).features;
+  };
+  const state=async action=>{
+    const response=await admin('list_public_notices',{ledger:true,archive:action==='archive'});
+    assert.equal(response.status,200,await response.clone().text());
+    return (await response.json()).items;
+  };
+  const a='70000000-0000-4000-8000-000000000001', neighbor='70000000-0000-4000-8000-000000000002';
+  const date='2026-12-18', later='2026-12-18T13:00:00', laterMs=Date.parse(later+'Z');
+  const tzNode='70000000-0000-4000-8000-000000000003';
+  for(const [i,id] of [a,neighbor,tzNode].entries()) {
+    await DB.prepare(`INSERT INTO servers(id,name,is_hidden,history_partition_id,expire_date,auto_renewal)
+      VALUES(?,?,'0',?,?,'0')`).bind(id,'Node '+i,i+1,date).run();
+  }
+  clearServersListCache();
+  await collectDateNotices(DB,await loadSiteSettings(DB),now);
+  const expiry='expiry:'+a+':'+date,bill='billing:'+a+':'+date;
+  const old={expire_date:date,expire_at_ms:null,expire_timezone:null,renewal_schedule:null};
+  const renew=(id=a)=>admin('record_manual_renewal',{id,expected_expiry:old,expire_at_local:later,expire_timezone:'UTC'});
+  const undo=renewal_id=>admin('undo_manual_renewal',{id:a,renewal_id});
+  const idFrom=async response=>{
+    assert.equal(response.status,200,await response.clone().text());
+    return (await response.json()).server.manual_renewal.id;
+  };
+  const setState=(id, change, archive=false)=>admin('set_public_notice_state',{ledger:true,archive,id,...change});
+  assert.equal((await setState(expiry,{read:true})).status,200);
+  assert.equal((await setState(expiry,{pinned:true})).status,200);
+  assert.ok((await config(true)).fable_public_notices.items.some(e=>e.id===expiry));
+  const action=await idFrom(await renew());
+  const alreadyChanged=await renew();
+  assert.equal(alreadyChanged.status,400);
+  const signed=await config(true),guest=await config(false);
+  assert.ok(!signed.fable_public_notices.items.some(e=>e.id===expiry));
+  assert.ok(!guest.fable_public_notices.items.some(e=>e.id===expiry));
+  assert.ok(signed.fable_notice_events.events.every(e=>![expiry,bill].includes(e.id)));
+  assert.ok(signed.fable_notice_events.events.some(e=>e.kind==='renewal_manual'));
+  assert.ok(guest.fable_notice_events.events.every(e=>e.kind!=='renewal_manual'));
+  assert.ok(guest.fable_notice_events.events.some(e=>e.id==='expiry:'+neighbor+':'+date));
+
+  const archived=await state('archive'); // This real admin action also collects the current occurrence.
+  assert.ok(archived.some(e=>e.id===bill && e.archived && !e.expire_at_ms));
+  assert.ok(archived.some(e=>e.id===expiry && e.archived && e.read && e.pinned && !e.expire_at_ms));
+  let active=(await config(true)).fable_notice_events.events;
+  const current=active.filter(e=>e.expire_at_ms===laterMs && ['expiry','billing'].includes(e.kind));
+  assert.equal(current.length,2);
+  assert.ok(current.every(e=>![expiry,bill].includes(e.id)));
+
+  assert.equal((await undo(action)).status,200);
+  assert.equal((await undo(action)).status,400);
+  const restored=await config(true);
+  assert.ok(restored.fable_public_notices.items.some(e=>e.id===expiry));
+  assert.ok(restored.fable_notice_events.events.some(e=>e.id===expiry && e.read && e.pinned));
+  assert.ok(restored.fable_notice_events.events.some(e=>e.id===bill));
+  assert.ok(restored.fable_notice_events.events.every(e=>!current.some(b=>e.id===b.id)));
+  assert.ok((await state('archive')).some(e=>e.id===current[0].id && e.expire_at_ms===laterMs));
+
+  const second=await idFrom(await renew());
+  active=(await config(true)).fable_notice_events.events;
+  for (const item of current) assert.equal(active.filter(e=>e.id===item.id).length,1,'same destination is restored, not duplicated');
+
+  // The original date is now today's date: only date-only billing still qualifies.
+  now=Date.parse('2026-12-18T02:00:00Z');
+  assert.equal((await undo(second)).status,200);
+  active=(await config(true)).fable_notice_events.events;
+  assert.ok(active.some(e=>e.id===bill));
+  assert.ok(active.every(e=>e.id!==expiry));
+
+  // Prove failed CAS/ledger linking rolls back all three writes in the real worker route.
+  now=initial;
+  const neighborExpiry='expiry:'+neighbor+':'+date;
+  await DB.prepare(`CREATE TRIGGER fail_linking BEFORE UPDATE OF is_archived ON fable_notice_events
+    WHEN old.id='${neighborExpiry}' BEGIN SELECT RAISE(ABORT,'fixture archive denied'); END`).run();
+  assert.equal((await renew(neighbor)).status,500);
+  const unchanged=await DB.prepare('SELECT expire_date,expire_at_ms,manual_renewal_record FROM servers WHERE id=?').bind(neighbor).first();
+  assert.equal(unchanged.expire_date,date);
+  assert.equal(unchanged.expire_at_ms,null);
+  assert.equal(unchanged.manual_renewal_record,null);
+  active=(await config(true)).fable_notice_events.events;
+  assert.ok(active.some(e=>e.id===neighborExpiry));
+  assert.ok(!active.some(e=>e.kind==='renewal_manual' && e.name==='Node 1'));
+
+  await DB.prepare('DROP TRIGGER fail_linking').run();
+  assert.equal((await setState(neighborExpiry,{hidden:true})).status,200);
+  const hiddenSource=await idFrom(await renew(neighbor));
+  let hiddenManagement=(await state('active')).find(e=>e.id===neighborExpiry);
+  assert.ok(hiddenManagement?.hidden && !hiddenManagement.archived);
+  assert.ok((await state('archive')).every(e=>e.id!==neighborExpiry));
+  assert.equal((await admin('undo_manual_renewal',{id:neighbor,renewal_id:hiddenSource})).status,200);
+  hiddenManagement=(await state('active')).find(e=>e.id===neighborExpiry);
+  assert.ok(hiddenManagement?.hidden && !hiddenManagement.archived);
+  const afterHiddenUndo=await config(true);
+  assert.ok(afterHiddenUndo.fable_public_notices.items.every(e=>e.id!==neighborExpiry));
+  assert.ok(afterHiddenUndo.fable_notice_events.events.every(e=>e.id!==neighborExpiry));
+
+  // Explicit admin actions take precedence over the automatic link.
+  const third=await idFrom(await renew());
+  assert.equal((await setState(bill,{archived:true},true)).status,200);
+  assert.equal((await setState(expiry,{deleted:true},true)).status,200);
+  assert.equal((await undo(third)).status,200);
+  await state('archive');
+  const moderated=await config(true);
+  assert.ok(moderated.fable_public_notices.items.every(e=>e.id!==expiry));
+  assert.ok(moderated.fable_notice_events.events.every(e=>![expiry,bill].includes(e.id)));
+
+  // The authoritative date can roll over while an isolate still has the old zone.
+  const tzAction=await idFrom(await renew(tzNode));
+  const staleSettings=await loadSiteSettings(DB);
+  await DB.prepare(`UPDATE settings SET value=json_set(value,'$.expire_notification_timezone','Asia/Shanghai')
+    WHERE key='site_options'`).run();
+  assert.equal((await admin('undo_manual_renewal',{id:tzNode,renewal_id:tzAction})).status,200);
+  await collectDateNotices(DB,staleSettings,now);
+  const tzExpiry='expiry:'+tzNode+':'+date, tzBill='billing:'+tzNode+':'+date;
+  assert.ok((await state('archive')).some(e=>e.id===tzExpiry));
+  assert.ok((await config(true)).fable_notice_events.events.every(e=>e.id!==tzExpiry));
+  await collectDateNotices(DB,{...staleSettings,expire_notification_timezone:'Asia/Shanghai'},now);
+  const tzNotices=(await config(true)).fable_notice_events.events;
+  assert.ok(tzNotices.every(e=>e.id!==tzExpiry));
+  assert.ok(tzNotices.some(e=>e.id===tzBill));
+});

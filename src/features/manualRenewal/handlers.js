@@ -35,13 +35,13 @@ function manualResult(row) {
   return {...capture(row,expiryFields),auto_renewal:row.auto_renewal,manual_renewal:currentManualRenewal(row)};
 }
 
-async function persist(db,row,after,record,undo,now) {
+async function persist(db,row,after,record,undo,now,settings) {
   const changes = [...expiryFields,'traffic_expiry_revision','traffic_expiry_due_ms'];
   const update=db.prepare(`UPDATE servers SET ${changes.map(k=>`${k}=?`).join(',')},manual_renewal_record=?
     WHERE id=? AND manual_renewal_record IS ? AND ${protectedFields.map(k=>`${k} IS ?`).join(' AND ')}`)
     .bind(...changes.map(k=>after[k] ?? null),JSON.stringify(record),row.id,row.manual_renewal_record ?? null,
       ...protectedFields.map(k=>row[k] ?? null));
-  const result=await writeRenewalWithEvent(db,update,row.id,undo?'renewal_undo':'renewal_manual',now,row,after,record.id);
+  const result=await writeRenewalWithEvent(db,update,row.id,undo?'renewal_undo':'renewal_manual',now,row,after,record.id,settings);
   return Number(result.meta?.changes || 0)===1;
 }
 
@@ -85,7 +85,7 @@ async function execute({env,data,ctx,sys},undo) {
     }
     record={v:1,id:newExpiryTrafficRevision(),recorded_at:now,before,after,undone_at:null};
   }
-  if (!await persist(db,row,after,record,undo,now)) return createBadRequestResponse('manualRenewalConflict');
+  if (!await persist(db,row,after,record,undo,now,sys)) return createBadRequestResponse('manualRenewalConflict');
   clearServersListCache();
   scheduleAgentConfigChanged(env,ctx,row.id);
   return createSuccessResponse({server:manualResult({...row,...after,manual_renewal_record:JSON.stringify(record)}),

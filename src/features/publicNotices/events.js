@@ -3,11 +3,13 @@ import { NO_AUTO_RENEWAL } from '../renewal/store.js';
 import { ensureServerExpiryColumns } from '../../database/updateDatabase.js';
 import { shiftExpiryDays } from '../../shared/expiry-schedule.js';
 import { EXPIRE_REMINDER_DAYS_MAX, getExpireReminderDays, normalizeNotificationTimezone } from '../../utils/settings.js';
+import { dateNoticeIdSql, dateNoticeSerial, dateNoticeZoneSql } from './renewalDates.js';
 import { normalizeCurrency, normalizeOptionalBillingCycle } from '../../utils/serverBilling.js';
 
 const ready = new WeakMap();
 const LIMIT = 100;
 const DAY = 86400000;
+const canRestoreRenewalArchive = e => `${e}.is_archived=1 AND ${e}.is_deleted=0 AND ${e}.is_hidden=0 AND ${e}.manual_renewal_archive_id<>''`;
 
 export const timedCleanupEvents = `((phase='recovery' AND kind IN ('offline','cloudflare'))
   OR (phase='notice' AND kind IN ('renewal_manual','renewal_auto','renewal_undo')))`;
@@ -19,7 +21,7 @@ export function ensureEventLog(db) {
       phase TEXT NOT NULL, occurred_at INTEGER NOT NULL, metric TEXT, expires_on TEXT,
       is_read INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0,
       is_pinned INTEGER NOT NULL DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
-      is_archived INTEGER NOT NULL DEFAULT 0, read_at INTEGER,
+      is_archived INTEGER NOT NULL DEFAULT 0, read_at INTEGER, manual_renewal_archive_id TEXT,
       price TEXT, currency TEXT, billing_cycle TEXT, expire_at_ms INTEGER, expire_timezone TEXT, usage_percent REAL, detail TEXT,
       renewal_from_date TEXT, renewal_from_ms INTEGER, renewal_from_timezone TEXT,
       renewal_to_date TEXT, renewal_to_ms INTEGER, renewal_to_timezone TEXT
@@ -32,7 +34,7 @@ export function ensureEventLog(db) {
     for (const [name,type] of [['expire_at_ms','INTEGER'],['expire_timezone','TEXT'],['usage_percent','REAL'],['detail','TEXT'],
         ['renewal_from_date','TEXT'],['renewal_from_ms','INTEGER'],['renewal_from_timezone','TEXT'],
         ['renewal_to_date','TEXT'],['renewal_to_ms','INTEGER'],['renewal_to_timezone','TEXT'],
-        ['is_archived','INTEGER NOT NULL DEFAULT 0'],['read_at','INTEGER']]) {
+        ['is_archived','INTEGER NOT NULL DEFAULT 0'],['read_at','INTEGER'],['manual_renewal_archive_id','TEXT']]) {
       if (fields.has(name)) continue;
       try { await db.prepare(`ALTER TABLE fable_notice_events ADD COLUMN ${name} ${type}`).run(); }
       catch (e) { if (!/duplicate column name/i.test(String(e?.message))) throw e; }
@@ -73,12 +75,6 @@ export function appendTransition(db, observations, phase, now) {
     ON CONFLICT(id) DO NOTHING`).bind(phase,phase,phase,now,phase,phase,...(recovery ? [JSON.stringify(observations || [])] : []),...(observations === null ? [] : [JSON.stringify(observations)]));
 }
 
-function serial(now, zone) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
-    timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit'
-  }).formatToParts(now).map(p => [p.type,p.value]));
-  return Date.parse(`${parts.year}-${parts.month}-${parts.day}`);
-}
 const date = serial => new Date(serial).toISOString().slice(0,10);
 
 export async function collectDateNotices(db, settings, now = Date.now()) {
@@ -89,7 +85,8 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
   const scope = settings.notification_delivery?.publicAlerts?.expiry;
   if (!billing && (!expiry || !scope)) return;
   await Promise.all([ensureEventLog(db), ensureServerExpiryColumns(db)]);
-  const today = serial(now, normalizeNotificationTimezone(settings.expire_notification_timezone || settings.notification_timezone));
+  const zone = normalizeNotificationTimezone(settings.expire_notification_timezone || settings.notification_timezone);
+  const today = dateNoticeSerial(now,zone);
   if (expiry && scope) {
     // Preserve existing per-expiry moderation, independent of legacy cleanup.
     await db.prepare(`CREATE TABLE IF NOT EXISTS fable_notice_state (
@@ -97,7 +94,7 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
       is_hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(server_id,expires_on))`).run();
     await db.prepare(`INSERT INTO fable_notice_events
       (id,server_id,kind,phase,occurred_at,expires_on,is_read,is_hidden,price,currency,billing_cycle)
-      SELECT 'expiry:' || s.id || ':' || s.expire_date, s.id, 'expiry', 'notice', ?, s.expire_date,
+      SELECT ${dateNoticeIdSql('expiry')}, s.id, 'expiry', 'notice', ?, s.expire_date,
         COALESCE(old.is_read,0), COALESCE(old.is_hidden,0), s.price, s.currency, s.billing_cycle
       FROM servers s JOIN settings st ON st.key = 'site_options'
       LEFT JOIN fable_notice_state old ON old.server_id = s.id AND old.expires_on = s.expire_date
@@ -108,7 +105,9 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
         AND ${NO_AUTO_RENEWAL}
         AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ?
         AND CAST(json_extract(st.value,'$.expire_reminder') AS TEXT) = ?
-      ON CONFLICT(id) DO NOTHING`).bind(now,date(today+DAY),date(today+expiry*DAY),scope,String(expiry)).run();
+      ON CONFLICT(id) DO UPDATE SET is_archived=0, manual_renewal_archive_id=''
+      WHERE fable_notice_events.expire_at_ms IS NULL AND ${canRestoreRenewalArchive('fable_notice_events')}
+      AND EXISTS (SELECT 1 FROM settings live_zone WHERE live_zone.key='site_options' AND ${dateNoticeZoneSql('live_zone')}=?)`).bind(now,date(today+DAY),date(today+expiry*DAY),scope,String(expiry),zone).run();
   }
   if (billing) {
     // Read both policy values at write time. A stored zero takes precedence over the global default.
@@ -118,16 +117,18 @@ export async function collectDateNotices(db, settings, now = Date.now()) {
         AND json_extract(value,'$.public_notice_enabled') = 'true'
         AND COALESCE(json_extract(value,'$.show_expire'),'true') = 'true'
     ), candidates AS (
-      SELECT s.id,s.expire_date,s.price,s.currency,s.billing_cycle,COALESCE(o.value,p.default_days,0) AS days
+      SELECT ${dateNoticeIdSql('billing')} AS event_id,s.id,s.expire_date,s.price,s.currency,s.billing_cycle,COALESCE(o.value,p.default_days,0) AS days
       FROM policy p JOIN servers s
       LEFT JOIN json_each(p.value,'$.billing_notice_overrides') o ON o.key = s.id AND o.type = 'integer'
       WHERE s.is_hidden = '0' AND s.expire_at_ms IS NULL AND length(trim(s.name)) > 0 AND date(s.expire_date,'+0 days') = s.expire_date
         AND s.expire_date BETWEEN ? AND ?
     )
     INSERT INTO fable_notice_events (id,server_id,kind,phase,occurred_at,expires_on,price,currency,billing_cycle)
-    SELECT 'billing:' || id || ':' || expire_date,id,'billing','notice',?,expire_date,price,currency,billing_cycle
+    SELECT event_id,id,'billing','notice',?,expire_date,price,currency,billing_cycle
     FROM candidates WHERE days BETWEEN 1 AND ${EXPIRE_REMINDER_DAYS_MAX} AND expire_date <= date(?, '+' || days || ' days')
-    ON CONFLICT(id) DO NOTHING`).bind(date(today),date(today+EXPIRE_REMINDER_DAYS_MAX*DAY),now,date(today)).run();
+    ON CONFLICT(id) DO UPDATE SET is_archived=0, manual_renewal_archive_id=''
+    WHERE fable_notice_events.expire_at_ms IS NULL AND ${canRestoreRenewalArchive('fable_notice_events')}
+      AND EXISTS (SELECT 1 FROM settings live_zone WHERE live_zone.key='site_options' AND ${dateNoticeZoneSql('live_zone')}=?)`).bind(date(today),date(today+EXPIRE_REMINDER_DAYS_MAX*DAY),now,date(today),zone).run();
   }
   await collectPreciseDateNotices(db, settings, now);
 }
@@ -142,10 +143,12 @@ export async function collectPreciseDateNotices(db, settings, now = Date.now()) 
   if (maxDays <= 0) return;
   await Promise.all([ensureEventLog(db), ensureServerExpiryColumns(db)]);
   const {results} = await db.prepare(`SELECT s.id,s.expire_at_ms,s.expire_timezone,${NO_AUTO_RENEWAL} AS notify_expiry,
-      NOT EXISTS (SELECT 1 FROM fable_notice_events e WHERE e.id='expiry:' || s.id || ':' || s.expire_date
-        AND (e.is_deleted=1 OR (e.expire_at_ms=s.expire_at_ms AND e.expire_timezone=s.expire_timezone))) AS pending_expiry,
-      NOT EXISTS (SELECT 1 FROM fable_notice_events e WHERE e.id='billing:' || s.id || ':' || s.expire_date
-        AND (e.is_deleted=1 OR (e.expire_at_ms=s.expire_at_ms AND e.expire_timezone=s.expire_timezone))) AS pending_billing
+      NOT EXISTS (SELECT 1 FROM fable_notice_events e WHERE e.id=${dateNoticeIdSql('expiry')}
+        AND (e.is_deleted=1 OR (e.expire_at_ms=s.expire_at_ms AND e.expire_timezone=s.expire_timezone
+          AND NOT COALESCE((${canRestoreRenewalArchive('e')}),0)))) AS pending_expiry,
+      NOT EXISTS (SELECT 1 FROM fable_notice_events e WHERE e.id=${dateNoticeIdSql('billing')}
+        AND (e.is_deleted=1 OR (e.expire_at_ms=s.expire_at_ms AND e.expire_timezone=s.expire_timezone
+          AND NOT COALESCE((${canRestoreRenewalArchive('e')}),0)))) AS pending_billing
     FROM servers s JOIN settings st ON st.key = 'site_options'
     WHERE s.is_hidden = '0' AND trim(s.name) != '' AND s.expire_at_ms BETWEEN ? AND ?
       AND json_extract(st.value,'$.public_notice_enabled') = 'true'
@@ -166,17 +169,21 @@ export async function collectPreciseDateNotices(db, settings, now = Date.now()) 
     await db.batch(due.slice(n,n+40).map(([kind,id,ms,tz,days]) => db.prepare(`
       INSERT INTO fable_notice_events
         (id,server_id,kind,phase,occurred_at,expires_on,price,currency,billing_cycle,expire_at_ms,expire_timezone)
-      SELECT ? || ':' || s.id || ':' || s.expire_date,s.id,?,'notice',?,s.expire_date,s.price,s.currency,s.billing_cycle,s.expire_at_ms,s.expire_timezone
+      SELECT ${dateNoticeIdSql(kind)},s.id,?,'notice',?,s.expire_date,s.price,s.currency,s.billing_cycle,s.expire_at_ms,s.expire_timezone
       FROM servers s JOIN settings st ON st.key = 'site_options'
       WHERE s.id = ? AND s.expire_at_ms = ? AND s.expire_timezone = ? AND s.is_hidden = '0'
         AND trim(s.name) != '' AND json_extract(st.value,'$.public_notice_enabled') = 'true'
         AND COALESCE(json_extract(st.value,'$.show_expire'),'true') = 'true' AND (${kind === 'expiry'
           ? NO_AUTO_RENEWAL + " AND json_extract(st.value,'$.notification_delivery.publicAlerts.expiry') = ? AND CAST(json_extract(st.value,'$.expire_reminder') AS INTEGER) = ?"
           : "COALESCE((SELECT value FROM json_each(st.value,'$.billing_notice_overrides') WHERE key=s.id AND type='integer'),CAST(json_extract(st.value,'$.billing_notice_days') AS INTEGER),0) = ?"})
-      ON CONFLICT(id) DO UPDATE SET expire_at_ms=excluded.expire_at_ms, expire_timezone=excluded.expire_timezone
-        WHERE fable_notice_events.is_deleted = 0 AND (fable_notice_events.expire_at_ms IS NOT excluded.expire_at_ms
-          OR fable_notice_events.expire_timezone IS NOT excluded.expire_timezone)
-      `).bind(kind,kind,now,id,ms,tz,...(kind === 'expiry' ? [scopes.expiry,days] : [days]))));
+      ON CONFLICT(id) DO UPDATE SET expire_at_ms=excluded.expire_at_ms, expire_timezone=excluded.expire_timezone,
+        is_archived=CASE WHEN ${canRestoreRenewalArchive('fable_notice_events')} THEN 0 ELSE fable_notice_events.is_archived END,
+        manual_renewal_archive_id=CASE WHEN ${canRestoreRenewalArchive('fable_notice_events')} THEN '' ELSE fable_notice_events.manual_renewal_archive_id END
+        WHERE (fable_notice_events.is_deleted=0 AND fable_notice_events.manual_renewal_archive_id IS NULL
+          AND (fable_notice_events.expire_at_ms IS NOT excluded.expire_at_ms OR fable_notice_events.expire_timezone IS NOT excluded.expire_timezone))
+          OR (${canRestoreRenewalArchive('fable_notice_events')} AND fable_notice_events.expire_at_ms=excluded.expire_at_ms
+          AND fable_notice_events.expire_timezone=excluded.expire_timezone)
+      `).bind(kind,now,id,ms,tz,...(kind === 'expiry' ? [scopes.expiry,days] : [days]))));
   }
 }
 
@@ -254,8 +261,11 @@ export async function listNoticeEvents(db, view, page = 0) {
 export async function archivedLegacyNoticeIds(db, ids) {
   if (!ids.length) return new Set();
   await ensureEventLog(db);
-  const { results } = await db.prepare(`SELECT id FROM fable_notice_events
-    WHERE is_archived = 1 AND id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
+  const { results } = await db.prepare(`SELECT legacy.value AS id FROM json_each(?) legacy
+    JOIN fable_notice_events e ON e.id=legacy.value OR e.id=legacy.value || ':date'
+    WHERE (e.kind='expiry' AND e.expire_at_ms IS NULL
+      AND (e.is_archived=1 OR e.is_deleted=1 OR e.is_hidden=1))
+      OR (e.kind!='expiry' AND e.id=legacy.value AND e.is_archived=1)`).bind(JSON.stringify(ids)).all();
   return new Set(results.map(row => row.id));
 }
 
@@ -267,7 +277,9 @@ export async function updateNoticeEvent(db, id, data, now = Date.now()) {
   await ensureEventLog(db);
   const key = keys[0];
   const stamp = key === 'read' ? ', read_at = CASE WHEN ? = 1 THEN COALESCE(read_at, ?) END' : '';
-  const {meta} = await db.prepare(`UPDATE fable_notice_events SET ${fields[key]} = ?${stamp} WHERE id = ? AND is_deleted = 0`)
+  const keepOccurrence = key === 'archived' || key === 'hidden' ?
+    ", manual_renewal_archive_id=CASE WHEN manual_renewal_archive_id IS NOT NULL THEN '' END" : '';
+  const {meta} = await db.prepare(`UPDATE fable_notice_events SET ${fields[key]} = ?${stamp}${keepOccurrence} WHERE id = ? AND is_deleted = 0`)
     .bind(+data[key],...(key === 'read' ? [+data.read,now] : []),id).run();
   return meta.changes > 0;
 }
@@ -275,8 +287,8 @@ export async function updateNoticeEvent(db, id, data, now = Date.now()) {
 const batchEdits = Object.freeze({
   read: 'is_read=1, read_at=COALESCE(read_at,?)',
   unread: 'is_read=0, read_at=NULL',
-  archive: 'is_archived=1',
-  restore: 'is_archived=0',
+  archive: "is_archived=1, manual_renewal_archive_id=CASE WHEN manual_renewal_archive_id IS NOT NULL THEN '' END",
+  restore: "is_archived=0, manual_renewal_archive_id=CASE WHEN manual_renewal_archive_id IS NOT NULL THEN '' END",
   delete: 'is_deleted=1',
 });
 export async function batchUpdateNoticeEvents(db, ids, operation, archive, now = Date.now()) {

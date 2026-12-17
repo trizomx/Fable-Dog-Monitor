@@ -1,4 +1,5 @@
 import { ensureEventLog } from './events.js';
+import { linkManualDateNotices } from './renewalDates.js';
 
 export const RENEWAL_KINDS = ['renewal_manual','renewal_auto','renewal_undo'];
 
@@ -17,8 +18,12 @@ export function appendRenewalEvent(db,id,kind,now,before,after,actionId = null) 
       after.expire_date || null,after.expire_at_ms ?? null,after.expire_timezone || null);
 }
 
-export async function writeRenewalWithEvent(db,statement,id,kind,now,before,after,actionId = null) {
+export async function writeRenewalWithEvent(db,statement,id,kind,now,before,after,actionId = null,settings = {}) {
   await ensureEventLog(db);
-  const [update]=await db.batch([statement,appendRenewalEvent(db,id,kind,now,before,after,actionId)]);
+  const statements=[statement,appendRenewalEvent(db,id,kind,now,before,after,actionId)];
+  if (kind==='renewal_manual' || kind==='renewal_undo') {
+    statements.push(linkManualDateNotices(db,id,before,after,actionId,kind==='renewal_undo',now,settings));
+  }
+  const [update]=await db.batch(statements);
   return update;
 }
