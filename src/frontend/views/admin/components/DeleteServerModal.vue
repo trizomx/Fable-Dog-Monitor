@@ -7,6 +7,14 @@
       </div>
       <input type="hidden" :value="deleteServerId">
 
+      <div v-if="fableInstall" class="flex-center-gap-sm mb-3">
+        <button class="btn btn-sm" :aria-pressed="!manualMode" @click="manualMode = false">{{ managedLabels.remote }}</button>
+        <button class="btn btn-sm" :aria-pressed="manualMode" @click="manualMode = true">{{ managedLabels.manual }}</button>
+      </div>
+      <AgentUninstallPane v-if="fableInstall"
+        v-show="!manualMode" :active="show" :node-id="String(deleteServerId)" :node-name="currentServerName"
+        :site="apiIndex" @uninstall-state="managedBusy = $event" @updated="$emit('managed-removed', $event)" />
+      <template v-if="!fableInstall || manualMode">
       <div class="mb-4">
         <div class="flex-center-gap-sm mb-3">
           <span class="danger-icon text-xl">!</span>
@@ -124,7 +132,11 @@
       </div>
 
       <div class="modal-footer flex-justify-between">
-        <button @click="$emit('confirm-delete')" class="btn btn-red">{{ trans.confirmDelete }}</button>
+        <button @click="$emit('confirm-delete')" class="btn btn-red" :disabled="managedBusy">{{ trans.confirmDelete }}</button>
+        <button @click="$emit('close')" class="btn">{{ trans.cancelAction }}</button>
+      </div>
+      </template>
+      <div v-else class="modal-footer">
         <button @click="$emit('close')" class="btn">{{ trans.cancelAction }}</button>
       </div>
     </div>
@@ -134,12 +146,16 @@
 <script setup>
 import { FABLE_AGENT_ALPINE_INSTALL_TARGET, FABLE_AGENT_ALPINE_PREREQUISITES, FABLE_AGENT_INSTALL_TARGET, isFableAgentInstallTarget } from '../../../../shared/fableAgentRelease.js'
 import { computed, ref, watch } from 'vue'
+import AgentUninstallPane from './AgentUninstallPane.vue'
+import { currentLang } from '../../../utils/i18n.js'
+import { uninstallLabels } from '../agentUninstall.js'
 import HelpTooltip from '../../../components/HelpTooltip.vue'
 import { hasInvalidInstanceChars } from '../../../utils/instance-command.js'
 
 const props = defineProps({
   trans: { type: Object, required: true },
   show: { type: Boolean, default: false },
+  apiIndex: { type: Number, default: 0 },
   deleteServerId: { type: [String, Number], default: '' },
   currentServerName: { type: String, default: '' },
   deleteTargetOs: { type: String, default: 'linux' },
@@ -155,6 +171,7 @@ const props = defineProps({
 const emit = defineEmits([
   'close',
   'confirm-delete',
+  'managed-removed',
   'copy-uninstall',
   'update:delete-target-os',
   'update:delete-version',
@@ -164,6 +181,9 @@ const emit = defineEmits([
   'update:delete-all-instances'
 ])
 
+const managedLabels = computed(() => uninstallLabels(currentLang.value))
+const manualMode = ref(false), managedBusy = ref(false)
+watch(() => [props.show, props.deleteServerId, props.apiIndex], () => { manualMode.value = false; managedBusy.value = false })
 const fableInstall = computed(() => isFableAgentInstallTarget(props.deleteTargetOs))
 const CUSTOM_GH_PROXY_VALUE = '__custom__'
 const ghProxyOptions = [

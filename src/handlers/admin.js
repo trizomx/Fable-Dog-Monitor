@@ -15,6 +15,8 @@ import { OFFLINE_HISTORY_BATCH_LIMIT } from '../shared/offline-history-settings.
 import { publicNoticeAdminActions } from '../features/publicNotices/handlers.js';
 import { normalizeNotificationDelivery, notificationDeliveryDraft, withNotificationChannel, NOTIFICATION_CATEGORIES } from '../shared/notification-channels.js';
 import { migrationAdminActions } from '../features/agentMigration/handlers.js';
+import { agentUninstallAdminActions } from '../features/agentUninstall/handlers.js';
+import { ensureAgentUninstall, prepareNodeDeletion, UNINSTALL_ACTIVE, uninstallConflict } from '../features/agentUninstall/store.js';
 import { agentUpgradeAdminActions } from '../features/agentUpgrade/handlers.js';
 import { monitorAdminActions } from '../features/monitoring/handlers.js';
 import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
@@ -276,23 +278,13 @@ async function validateThemeUrlAvailable(themeUrl) {
 }
 
 async function deleteServer(db, id) {
-  try {
-    const stmt1 = db.prepare(`PRAGMA foreign_key_list(metrics_history)`);
-    const result1 = await stmt1.all();
-    if (result1.results.length > 0) {
-      await db.prepare('DELETE FROM metrics_history WHERE server_id = ?').bind(id).run();
-    }
-
-    const stmt2 = db.prepare(`PRAGMA foreign_key_list(metrics_history_old)`);
-    const result2 = await stmt2.all();
-    if (result2.results.length > 0) {
-      await db.prepare('DELETE FROM metrics_history_old WHERE server_id = ?').bind(id).run();
-    }
-
-    await db.prepare('DELETE FROM servers WHERE id = ?').bind(id).run();
-  } catch (err) {
-    throw err;
-  }
+  await ensureAgentUninstall(db);
+  const now = Date.now();
+  const guard = `NOT EXISTS (SELECT 1 FROM fable_agent_uninstall WHERE node_id=? AND ${UNINSTALL_ACTIVE})`;
+  const operations = await prepareNodeDeletion(db, id, guard, [id, now]);
+  const result = await db.batch(operations);
+  if (!result.at(-1)?.meta?.changes && await uninstallConflict(db, id, now)) return false;
+  return true;
 }
 
 async function handleLoginAction({ request, env, sys, data }) {
@@ -788,6 +780,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ...monitorAdminActions,
   ...publicNoticeAdminActions,
   ...agentUpgradeAdminActions,
+  ...agentUninstallAdminActions,
   ...manualRenewalAdminActions,
   ...migrationAdminActions,
   set_offline_history: handleSetOfflineHistory,
@@ -1182,7 +1175,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         return createBadRequestResponse('invalidServerId');
       }
       
-      await deleteServer(env.DB, id);
+      if (!await deleteServer(env.DB, id)) return createErrorResponse(new AppError('agentUninstallBusy', 409));
       
       clearServersListCache();
       
@@ -1383,7 +1376,13 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       }
       
       for (const id of ids) {
-        await deleteServer(env.DB, id);
+        if (await uninstallConflict(env.DB, id)) return createErrorResponse(new AppError('agentUninstallBusy', 409));
+      }
+      for (const id of ids) {
+        if (!await deleteServer(env.DB, id)) {
+          clearServersListCache();
+          return createErrorResponse(new AppError('agentUninstallBusy', 409));
+        }
       }
       
       clearServersListCache();

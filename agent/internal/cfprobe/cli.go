@@ -37,6 +37,8 @@ func Execute(args []string, buildVersion string) error {
 			return err
 		}
 		return Uninstall(opts, buildVersion)
+	case "uninstall-complete":
+		return runAgentUninstallCompletion(args[1:])
 	case "upgrade-apply":
 		instance, err := parseUpgradeApplyOptions(args[1:])
 		if err != nil {

@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: agent/go.sum
       - name: Test compatibility, replay, endpoint migration, and precise traffic resets
         working-directory: agent
-        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|MonitorInline|AgentUpgrade|EndpointMigration|PreciseTraffic|RecurringTraffic|OnceTraffic|ExpiryTraffic|LinuxCPU'
+        run: go test ./internal/cfprobe -run 'OfflineHistory|FableRelease|ParseUpdateVersion|ServiceMonitor|MonitorInline|AgentUpgrade|AgentUninstall|EndpointMigration|PreciseTraffic|RecurringTraffic|OnceTraffic|ExpiryTraffic|LinuxCPU'
       - name: Build and verify release assets
         id: assets
         run: |
@@ -48,6 +48,7 @@ jobs:
           agent/scripts/test-fetch-fable-1.1.5c.sh "$RUNNER_TEMP/fable-legacy"
           agent/scripts/test-fable-linux-installer.sh "$RUNNER_TEMP/fable-agent" "$RUNNER_TEMP/fable-legacy"
           python3 agent/scripts/test-fable-menu-pty.py "$RUNNER_TEMP/fable-agent/fable-dog-agent.sh"
+          python3 agent/scripts/test-fable-managed-uninstall.py "$RUNNER_TEMP/fable-agent/fable-dog-agent.sh"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Exercise actual Alpine OpenRC service in a disposable userspace
         run: |

@@ -289,6 +289,8 @@
 
       <DeleteServerModal
         :trans="trans"
+        :api-index="selectedApiIndex"
+        @managed-removed="managedAgentRemoved"
         :show="showDeleteModal"
         :delete-server-id="deleteServerId"
         :current-server-name="currentServerName"
@@ -2461,6 +2463,11 @@ const saveEdit = async () => {
   }
 }
 
+watch(selectedApiIndex, () => {
+  showDeleteModal.value = false
+  deleteServerId.value = ''
+}, { flush: 'sync' })
+
 const openDeleteModal = (id) => {
   deleteServerId.value = id
   const server = servers.value.find(s => s.id === id)
@@ -2473,6 +2480,11 @@ const openDeleteModal = (id) => {
   deleteAllInstances.value = false
   uninstallCopied.value = false
   showDeleteModal.value = true
+}
+
+const managedAgentRemoved = (message) => {
+  notifySuccess(message)
+  void loadServers({ refresh: true })
 }
 
 const closeDeleteModal = () => {

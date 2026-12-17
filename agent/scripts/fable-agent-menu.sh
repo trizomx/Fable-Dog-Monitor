@@ -4,6 +4,7 @@ set -euo pipefail
 readonly VERSION=__FABLE_AGENT_RELEASE_VERSION__
 readonly SCRIPT_VERSION='__FABLE_AGENT_SCRIPT_VERSION__'
 readonly FABLE_PAIRED_UPGRADE=1
+readonly FABLE_PAIRED_UNINSTALL=1
 readonly RELEASES="https://github.com/trizomx/Fable-Dog-Monitor/releases/download"
 readonly CHANNEL="https://raw.githubusercontent.com/trizomx/Fable-Dog-Monitor/main/agent/updates/stable.txt"
 readonly SCRIPT_PATH=/usr/local/bin/fable-dog-agent.sh
@@ -16,6 +17,7 @@ readonly BINARY=/usr/local/bin/fable-dog-agent
 readonly LEGACY_BINARY=/usr/local/bin/fable-cfsm-agent
 readonly PANEL_OPT_IN="$STATE/panel-upgrade.enabled"
 readonly PANEL_RESULT="$STATE/panel-upgrade-result"
+readonly UNINSTALL_KEY="$STATE/panel-uninstall.key"
 panel_id=''
 panel_source=''
 panel_target=''
@@ -714,7 +716,7 @@ uninstall(){
     rm -f -- "$BINARY"
   fi
   service_reload
-  rm -f -- "$PANEL_OPT_IN" "$PANEL_RESULT" "$STATE/panel-upgrade-job.json"
+  rm -f -- "$PANEL_OPT_IN" "$PANEL_RESULT" "$STATE/panel-upgrade-job.json" "$UNINSTALL_KEY"
   echo "Agent 已卸载。管理脚本、节点配置和 SQLite 历史仍保留（数据目录：$STATE）。"
 }
 validate_purge_state(){
@@ -768,6 +770,79 @@ purge_installation(){
   rm -f -- "$SCRIPT_PATH" "${script_leftovers[@]}"
   echo '已彻底删除本机 Fable Dog Agent、管理脚本和数据。'
 }
+allow_panel_uninstall(){
+  local enabled=$1 key file
+  root_lock
+  case "$enabled" in
+    off) rm -f -- "$UNINSTALL_KEY"; echo '已关闭面板卸载权限。'; return;;
+    on) ;;
+    *) die '用法：fable-dog-agent.sh allow-panel-uninstall on|off';;
+  esac
+  [[ -s "$CONFIG" && -f "$service_file" && ! -L "$service_file" ]] || die '请先安装官方 Fable Dog Agent 服务。'
+  validate_current_service
+  validate_purge_state
+  ! is_present "$legacy_file" || die '此安装仍有旧版服务，请先完成迁移。'
+  if is_present "$UNINSTALL_KEY"; then
+    [[ -f "$UNINSTALL_KEY" && ! -L "$UNINSTALL_KEY" && "$(stat -c '%u:%a' "$UNINSTALL_KEY")" == 0:600 ]] ||
+      die '卸载配对文件不安全，拒绝读取。'
+    key=$(<"$UNINSTALL_KEY")
+  else
+    key=$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]') || die '无法生成卸载配对码。'
+    [[ "$key" =~ ^[a-f0-9]{64}$ ]] || die '无法生成卸载配对码。'
+    file=$(mktemp "$STATE/.panel-uninstall-key.XXXXXX")
+    if ! printf '%s\n' "$key" > "$file" || ! chmod 0600 "$file" || ! mv -fT -- "$file" "$UNINSTALL_KEY"; then
+      rm -f -- "$file"
+      die '无法保存卸载配对码。'
+    fi
+  fi
+  [[ "$key" =~ ^[a-f0-9]{64}$ ]] || die '卸载配对码无效，请先关闭再启用。'
+  printf '%s\n%s\n' '在后台此节点的远程卸载区配对一次。配对码不能共享。' "$key"
+}
+
+panel_uninstall(){
+  local mode=${1:-} expected=${2:-} actual key file ver
+  local -a script_leftovers=()
+  [[ $# == 2 && "$expected" =~ ^[a-f0-9]{64}$ && ( "$mode" == keep || "$mode" == purge ) ]] ||
+    die '无效的 Agent 卸载请求。'
+  root_lock
+  validate_purge_state
+  validate_current_service
+  [[ -f "$service_file" && ! -L "$service_file" && -f "$BINARY" && ! -L "$BINARY" ]] ||
+    die '无法确认目标安装，未卸载。'
+  if is_present "$legacy_file" || is_present "$LEGACY_BINARY" || service_active "$LEGACY_SERVICE"; then
+    die '发现共用配置的旧版 Agent，未卸载。'
+  fi
+  [[ -f "$CONFIG" && ! -L "$CONFIG" && "$(stat -c '%u:%a' "$CONFIG")" == 0:600 &&
+     -f "$UNINSTALL_KEY" && ! -L "$UNINSTALL_KEY" && "$(stat -c '%u:%a' "$UNINSTALL_KEY")" == 0:600 ]] ||
+    die '目标安装或卸载权限已变更，未卸载。'
+  key=$(<"$UNINSTALL_KEY")
+  [[ "$key" =~ ^[a-f0-9]{64}$ ]] || die '卸载配对码已无效。'
+  actual=$(printf '%s\0%s\0%s' "$(read_value WORKER_URL)" "$(read_value SERVER_ID)" "$key" | sha256sum) ||
+    die '无法验证此 Agent 安装。'
+  [[ "${actual%% *}" == "$expected" ]] || die '目标安装或卸载权限已变更，未卸载。'
+  legacy_or_installed_version >/dev/null
+  if [[ "$mode" == purge ]]; then
+    ver=$(read_script_version "$SCRIPT_PATH") && valid_script_version "$ver" ||
+      die '发现无法识别的同名脚本，未卸载。'
+    for file in "$SCRIPT_PATH".?????? "$SCRIPT_PATH".rollback.??????; do
+      if ver=$(read_script_version "$file") && valid_script_version "$ver"; then script_leftovers+=("$file"); fi
+    done
+  fi
+  service_disable || die '无法停止并注销 Agent 服务。'
+  if service_active || service_enabled; then die 'Agent 仍在运行或注册，未删除文件和数据。'; fi
+  validate_purge_state
+  rm -f -- "$service_file" "$BINARY" "$service_file.new" "$BINARY.new"
+  service_reload
+  if [[ "$mode" == purge ]]; then
+    rm -rf --one-file-system -- "$STATE"
+    rm -f -- "$SCRIPT_PATH" "${script_leftovers[@]}"
+    ! is_present "$STATE" && ! is_present "$SCRIPT_PATH" || die '仍有 Agent 文件未删除。'
+  else
+    rm -f -- "$PANEL_OPT_IN" "$PANEL_RESULT" "$STATE/panel-upgrade-job.json" "$UNINSTALL_KEY"
+  fi
+  ! is_present "$service_file" && ! is_present "$BINARY" && ! service_active && ! service_enabled ||
+    die '未能确认 Agent 彻底停止。'
+}
 usage(){
   cat <<'HELP'
 用法：fable-dog-agent.sh [install|update-script|update-agent|status|start|stop|restart|logs|uninstall|purge]
@@ -779,6 +854,7 @@ usage(){
   安装成功会保留 /usr/local/bin/fable-dog-agent.sh。更新 Agent 时会同时切换配套管理脚本；也可单独更新兼容脚本。
   install --panel-upgrade=off：新装默认允许面板手动更新，可用此参数禁止。
   allow-panel-upgrade on|off：在本机更改权限，不影响定时更新（不会启用）。
+  allow-panel-uninstall on|off：单独启用/关闭面板卸载；启用时显示配对码。
   uninstall：卸载 Agent，保留配置、SQLite 历史和管理脚本。
   purge：彻底删除本机 Agent、管理脚本和数据，需输入 DELETE 确认。
 HELP
@@ -855,6 +931,8 @@ case "$op" in
   update-script) [[ $# == 0 ]] || die '更新管理脚本不接受参数。'; update_script;;
   allow-panel-upgrade) [[ $# == 1 ]] || die '用法：fable-dog-agent.sh allow-panel-upgrade on|off'; allow_panel_upgrade "$1";;
   __panel-apply-upgrade) panel_apply_upgrade "$@";;
+  allow-panel-uninstall) [[ $# == 1 ]] || die '用法：fable-dog-agent.sh allow-panel-uninstall on|off'; allow_panel_uninstall "$1";;
+  __panel-uninstall) panel_uninstall "$@";;
   start|stop|restart)
     [[ $# == 0 ]] || die '此操作不接受参数。'
     root_lock

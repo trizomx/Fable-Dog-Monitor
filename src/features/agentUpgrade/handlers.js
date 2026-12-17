@@ -1,3 +1,4 @@
+import { ensureAgentUninstall, UNINSTALL_ACTIVE } from '../agentUninstall/store.js'
 import { getAuthenticatedToken } from '../../middleware/auth.js'
 import { FABLE_AGENT_RELEASE_VERSION, isFableAgentReleaseVersion } from '../../shared/fableAgentRelease.js'
 
@@ -27,7 +28,7 @@ function compareVersions(a, b) {
 function supports(version) {
   return !!version && isFableAgentReleaseVersion(version) && compareVersions(version, OPT_IN_MIN) >= 0
 }
-function ensure(db) {
+export function ensure(db) {
   if (!knownSchemas.has(db)) {
     const pending = db.prepare(`CREATE TABLE IF NOT EXISTS fable_agent_upgrade (
       node_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
@@ -88,6 +89,7 @@ export function createAgentUpgradeAdminActions(targetVersion = FABLE_AGENT_RELEA
       }
       const db = env.DB
       await ensure(db)
+      await ensureAgentUninstall(db)
       const now = Date.now()
       const row = await rowFor(db, id)
       const current = shape(row, now, target)
@@ -100,8 +102,9 @@ export function createAgentUpgradeAdminActions(targetVersion = FABLE_AGENT_RELEA
       await db.prepare(`UPDATE fable_agent_upgrade SET job_id=?,target_version=?,requested_at=?,expires_at=?,
         state='queued',updated_at=?
         WHERE node_id=? AND active_version=? AND seen_at>? AND
-          (job_id IS NULL OR state NOT IN ('queued','running') OR expires_at<=?)`)
-        .bind(job, target, now, now + JOB_LIFETIME, now, id, row.active_version, now - CAPABILITY_LIFETIME, now).run()
+          (job_id IS NULL OR state NOT IN ('queued','running') OR expires_at<=?)
+          AND NOT EXISTS (SELECT 1 FROM fable_agent_uninstall WHERE node_id=? AND ${UNINSTALL_ACTIVE})`)
+        .bind(job, target, now, now + JOB_LIFETIME, now, id, row.active_version, now - CAPABILITY_LIFETIME, now, id, now).run()
       const status = shape(await rowFor(db, id), now, target)
       return ['queued', 'running'].includes(status.job?.state) ? reply(status) : error('agentUpgradeNotReady', 409)
     })

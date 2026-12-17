@@ -275,6 +275,7 @@ func Run(instance, configFile string, debug bool, version string) error {
 	go a.networkWorker(ctx)
 	go a.runServiceMonitors(ctx)
 	a.startAgentUpgradeLane(ctx)
+	a.startAgentUninstallLane(ctx)
 	go a.runEndpointMigration(ctx)
 	if offlineHistorySupported {
 		go a.runOfflineHistory(ctx)

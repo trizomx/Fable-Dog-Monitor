@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { FABLE_AGENT_INSTALL_URL, FABLE_AGENT_INSTALL_SCRIPT_VERSION, FABLE_AGENT_RELEASE_VERSION, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../src/shared/fableAgentRelease.js'
+import { FABLE_AGENT_INSTALL_SHA256, FABLE_AGENT_INSTALL_URL, FABLE_AGENT_INSTALL_SCRIPT_VERSION, FABLE_AGENT_RELEASE_VERSION, fableAgentInstallTargetForOS, isFableAgentReleaseVersion } from '../src/shared/fableAgentRelease.js'
 import {
   buildInstallInstanceFlag,
   buildUninstallScopeFlag,
@@ -362,9 +363,18 @@ test('one-line same-origin command rejects partial responses and runs only a ver
   assert.equal(await (await worker.fetch(new Request(initial, { method: 'HEAD' }), {}, {})).text(), '')
   const bootstrap = await response.text()
   assert.ok(bootstrap.trimEnd().endsWith('# FABLE_DOG_BOOTSTRAP_V1_END'))
-  writeFileSync(wrapper, bootstrap)
-  writeFileSync(official, readSource('agent/scripts/fable-agent-menu.sh')
-    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', FABLE_AGENT_RELEASE_VERSION).replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', FABLE_AGENT_INSTALL_SCRIPT_VERSION))
+  const unpublishedManager = readSource('agent/scripts/fable-agent-menu.sh')
+    .replaceAll('__FABLE_AGENT_RELEASE_VERSION__', FABLE_AGENT_RELEASE_VERSION)
+    .replaceAll('__FABLE_AGENT_SCRIPT_VERSION__', FABLE_AGENT_INSTALL_SCRIPT_VERSION)
+  const fixtureDigest = createHash('sha256').update(unpublishedManager).digest('hex')
+  assert.ok(bootstrap.includes(FABLE_AGENT_INSTALL_SHA256))
+  assert.ok(bootstrap.includes(FABLE_AGENT_INSTALL_URL))
+  writeFileSync(official, unpublishedManager)
+  // The Worker keeps using the real published pin until the next paired
+  // asset is released. Exercise the unchanged verification path separately
+  // with a locally rendered manager fixture and its own expected digest.
+  const fixtureBootstrap = bootstrap.replace(FABLE_AGENT_INSTALL_SHA256, fixtureDigest)
+  writeFileSync(wrapper, fixtureBootstrap)
   function mock(name, content) {
     const path = resolve(fixture, name)
     writeFileSync(path, content)
@@ -426,6 +436,12 @@ printf '%s\\n' "$@" > "$CAPTURE"
     const base = { targetOs, host: HOST + '/', secret: "x'; literal $(echo no)", ua: 'site probe',
       version: '1.1.999', autoUpdate: true, ghProxy: 'https://other.invalid' }
     const install = buildCustomInstallCommand({ ...base, serverId: SERVER_ID, pingSource: ' 192.0.2.1 ' })
+    if (fixtureDigest !== FABLE_AGENT_INSTALL_SHA256) {
+      writeFileSync(wrapper, bootstrap)
+      assert.notEqual(run(install).status, 0, 'the real bootstrap must still reject unpublished manager bytes')
+      assert.throws(() => readFileSync(capture), { code: 'ENOENT' })
+      writeFileSync(wrapper, fixtureBootstrap)
+    }
     for (const bad of ['error', 'incomplete', 'html', 'upstream-error', 'upstream-incomplete']) {
       assert.notEqual(run(install, bad).status, 0)
       assert.throws(() => readFileSync(capture), { code: 'ENOENT' }, 'unsafe response reached the actual installer')

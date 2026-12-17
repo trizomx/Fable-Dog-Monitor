@@ -13,6 +13,7 @@ import { advanceDueRenewals } from './features/renewal/store.js';
 import { maintainPublicNoticeLifecycle, retireLongOfflineDateNotices } from './features/publicNotices/lifecycle.js';
 import { collectPreciseDateNotices } from './features/publicNotices/events.js';
 import { AGENT_MIGRATION_PATH, AGENT_MIGRATION_PROOF_PATH, handleMigrationAgent, handleMigrationProof } from './features/agentMigration/handlers.js';
+import { AGENT_UNINSTALL_PATH, handleAgentUninstall } from './features/agentUninstall/handlers.js';
 import { AGENT_UPGRADE_PATH, handleAgentUpgrade } from './features/agentUpgrade/handlers.js';
 import { pruneMonitorHistory } from './features/monitoring/store.js';
 import { handleMonitorAgent, handleMonitorLatency, MONITOR_LATENCY_PATH } from './features/monitoring/handlers.js';
@@ -244,6 +245,7 @@ export default {
     }
 
     if (path === MONITOR_AGENT_PATH) return handleMonitorAgent(request, env);
+    if (path === AGENT_UNINSTALL_PATH) return handleAgentUninstall(request, env);
     if (path === AGENT_UPGRADE_PATH) return handleAgentUpgrade(request, env);
     if (path === AGENT_MIGRATION_PATH) return handleMigrationAgent(request, env);
     if (path === AGENT_MIGRATION_PROOF_PATH) return handleMigrationProof(request, env);
