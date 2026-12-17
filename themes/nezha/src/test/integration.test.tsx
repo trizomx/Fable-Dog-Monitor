@@ -35,8 +35,8 @@ vi.mock("@/hooks/use-theme", () => ({
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
 		i18n: { changeLanguage: vi.fn() },
-		t: (text: string, values?: { day?: string }) =>
-			values?.day === undefined ? text : `${text} ${values.day}`,
+		t: (text: string, values?: { day?: string; count?: number }) =>
+			(values?.count ?? values?.day) === undefined ? text : `${text} ${values?.count ?? values?.day}`,
 	}),
 }));
 
@@ -224,7 +224,7 @@ test.each([
 });
 
 test.each([
-	[31, "trafficQuota.resetOnDay 28"],
+	[31, "trafficQuota.resetCountdown 1"],
 	[0, "trafficQuota.noReset"],
 ])("quota summary honors reset day %s near the end of February", (resetDay, text) => {
 	vi.useFakeTimers();
@@ -240,6 +240,23 @@ test.each([
 	expect(screen.queryByText(text)).toBeNull();
 	act(() => vi.advanceTimersByTime(1));
 	expect(screen.getByText(text).style.opacity).toBe("1");
+});
+
+test("quota card shows the exact reset countdown instead of day of month", () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-12-17T13:53:00+08:00"));
+	render(
+		<TrafficBar quota={{
+			limit: 1024 ** 3,
+			used: 0,
+			mode: "total",
+			preciseReset: true,
+			nextResetAt: Date.parse("2026-12-23T01:50:00+08:00"),
+		}} />,
+	);
+	act(() => vi.advanceTimersByTime(3000));
+	act(() => vi.advanceTimersByTime(500));
+	expect(screen.getByText("trafficQuota.resetCountdown 6")).toBeTruthy();
 });
 
 describe.each([

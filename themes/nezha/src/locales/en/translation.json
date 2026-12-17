@@ -149,7 +149,8 @@
 		"label": "Traffic quota",
 		"waiting": "Awaiting data",
 		"noReset": "No automatic reset",
-		"resetOnDay": "Traffic reset: day {{day}}",
+		"resetCountdown_one": "Traffic reset: in {{count}} day",
+		"resetCountdown_other": "Traffic reset: in {{count}} days",
 		"modes": {
 			"total": "Upload + download",
 			"ul": "Upload only",

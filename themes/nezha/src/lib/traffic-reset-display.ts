@@ -1,23 +1,19 @@
 import type { TrafficQuota } from "@/types/nezha-api";
 
-type ResetDisplayRule = Pick<TrafficQuota, "preciseReset" | "nextResetAt" | "resetTimezone" | "resetDay">;
+type ResetDisplayRule = Pick<TrafficQuota, "preciseReset" | "nextResetAt" | "resetDay">;
 
-export function trafficResetCalendarDay(rule: ResetDisplayRule, now: number, locale: string): string | undefined {
+const dayMs = 86_400_000;
+
+export function trafficResetDaysRemaining(rule: ResetDisplayRule, now: number): number | undefined {
+	if (!Number.isFinite(now)) return undefined;
 	if (rule.preciseReset) {
-		const { nextResetAt, resetTimezone } = rule;
+		const { nextResetAt } = rule;
 		if (typeof nextResetAt !== "number" || !Number.isSafeInteger(nextResetAt) ||
-			nextResetAt <= now || nextResetAt >= 253402300800000 || !resetTimezone)
+			nextResetAt <= 0 || nextResetAt < now || nextResetAt >= 253402300800000)
 			return undefined;
 
-		try {
-			return new Intl.DateTimeFormat(locale, {
-				timeZone: resetTimezone,
-				calendar: "gregory",
-				day: "numeric",
-			}).formatToParts(nextResetAt).find(part => part.type === "day")?.value;
-		} catch {
-			return undefined;
-		}
+		// Match Halo: count remaining 24-hour periods, rounding up.
+		return Math.ceil((nextResetAt - now) / dayMs);
 	}
 
 	const day = rule.resetDay;
@@ -34,5 +30,5 @@ export function trafficResetCalendarDay(rule: ResetDisplayRule, now: number, loc
 	};
 	const current = resetAt(month);
 	const next = current > now ? current : resetAt(month + 1);
-	return new Intl.NumberFormat(locale, { useGrouping: false }).format(new Date(next).getUTCDate());
+	return Number.isFinite(next) ? Math.ceil((next - now) / dayMs) : undefined;
 }

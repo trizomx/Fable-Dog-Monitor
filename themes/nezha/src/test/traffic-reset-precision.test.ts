@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { projectNode, updateNodes } from "@/lib/monitor-metrics";
 import type { MonitorNode } from "@/lib/monitor-api";
-import { trafficResetCalendarDay } from "@/lib/traffic-reset-display";
+import { trafficResetDaysRemaining } from "@/lib/traffic-reset-display";
 
 test("a live reset observation is accepted only when it matches the displayed rule", () => {
 	const node: MonitorNode = { id:"node", name:"Node", reset_day:1, traffic_reset_time:"08:00:00", traffic_reset_timezone:"UTC" };
@@ -30,19 +30,20 @@ test("a one-time reset distinguishes unsupported, awaiting, missed and completed
 	expect(status()).toBe("completed");
 });
 
-test("traffic cards show only the calendar day in the reset rule's own time zone", () => {
-	const nextResetAt = Date.parse("2030-04-14T16:00:00Z");
-	const now = Date.parse("2030-04-14T00:00:00Z");
-	const rule = { preciseReset: true, nextResetAt, resetTimezone: "Asia/Shanghai" };
-	expect(trafficResetCalendarDay(rule, now, "zh-CN")).toBe("15");
-	expect(trafficResetCalendarDay({...rule, resetTimezone: "UTC"}, now, "zh-CN")).toBe("14");
-	expect(trafficResetCalendarDay({...rule, resetTimezone: "invalid"}, now, "zh-CN")).toBeUndefined();
-	expect(trafficResetCalendarDay(rule, nextResetAt, "zh-CN")).toBeUndefined();
-	expect(trafficResetCalendarDay({preciseReset:true,resetDay:15}, now, "zh-CN")).toBeUndefined();
+test("traffic cards use the exact next reset timestamp, rounded up like Halo", () => {
+	const nextResetAt = Date.parse("2026-12-23T01:50:00+08:00");
+	const rule = { preciseReset: true, nextResetAt };
+	expect(trafficResetDaysRemaining(rule, Date.parse("2026-12-17T13:53:00+08:00"))).toBe(6);
+	expect(trafficResetDaysRemaining(rule, nextResetAt - 86_400_000)).toBe(1);
+	expect(trafficResetDaysRemaining(rule, nextResetAt - 1)).toBe(1);
+	expect(trafficResetDaysRemaining(rule, nextResetAt)).toBe(0);
+	expect(trafficResetDaysRemaining(rule, nextResetAt + 1)).toBeUndefined();
+	expect(trafficResetDaysRemaining({preciseReset:true,resetDay:23}, nextResetAt)).toBeUndefined();
 });
 
-test("legacy reset display rolls over months and clamps to their last day", () => {
-	expect(trafficResetCalendarDay({resetDay:31}, Date.parse("2030-02-01T00:00:00Z"), "zh-CN")).toBe("28");
-	expect(trafficResetCalendarDay({resetDay:31}, Date.parse("2030-02-28T00:00:00Z"), "zh-CN")).toBe("31");
-	expect(trafficResetCalendarDay({}, Date.parse("2030-02-28T00:00:00Z"), "zh-CN")).toBeUndefined();
+test("legacy countdown keeps its UTC rule, short-month clamping and rollover", () => {
+	expect(trafficResetDaysRemaining({resetDay:31}, Date.parse("2030-02-01T00:00:00Z"))).toBe(27);
+	expect(trafficResetDaysRemaining({resetDay:31}, Date.parse("2030-02-27T23:59:00Z"))).toBe(1);
+	expect(trafficResetDaysRemaining({resetDay:31}, Date.parse("2030-02-28T00:00:00Z"))).toBe(31);
+	expect(trafficResetDaysRemaining({}, Date.parse("2030-02-28T00:00:00Z"))).toBeUndefined();
 });

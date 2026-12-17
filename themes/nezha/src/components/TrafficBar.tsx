@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Progress } from "@/components/ui/progress";
 import { formatBytes } from "@/lib/format";
-import { trafficResetCalendarDay } from "@/lib/traffic-reset-display";
+import { trafficResetDaysRemaining } from "@/lib/traffic-reset-display";
 import type { TrafficQuota } from "@/types/nezha-api";
 
 const summaryIntervalMs = 3000;
@@ -10,7 +10,7 @@ const summaryFadeMs = 500;
 
 // Usage colors and the rotating summary are adapted from BITJEBE/nezha-BITJEBE (Apache-2.0).
 export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
 	const [summaryIndex, setSummaryIndex] = useState(0);
 	const [summaryFading, setSummaryFading] = useState(false);
 	useEffect(() => {
@@ -40,13 +40,13 @@ export default function TrafficBar({ quota }: { quota: TrafficQuota }) {
 	const used = quota.used === undefined ? undefined : Math.max(0, quota.used);
 	const percent = used === undefined ? null : (used / quota.limit) * 100;
 	const fill = percent === null ? null : Math.min(100, percent);
-	const resetDay = trafficResetCalendarDay(quota, Date.now(), i18n.resolvedLanguage ?? "en");
+	const resetDays = trafficResetDaysRemaining(quota, Date.now());
 	const amounts = `${used === undefined ? "—" : formatBytes(used)} / ${formatBytes(quota.limit)}`;
 	const summary = [
 		percent === null ? t("trafficQuota.waiting") : `${percent.toFixed(2)}%`,
 		quota.recurrenceStatus
 			? t(`trafficQuota.${quota.recurrenceStatus}`)
-			: resetDay !== undefined ? t("trafficQuota.resetOnDay", { day: resetDay })
+			: resetDays !== undefined ? t("trafficQuota.resetCountdown", { count: resetDays })
 			: quota.preciseReset ? t("trafficQuota.preciseResetPending") : t("trafficQuota.noReset"),
 		t(`trafficQuota.modes.${quota.mode}`),
 	];

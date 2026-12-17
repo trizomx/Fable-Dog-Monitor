@@ -149,7 +149,7 @@
 		"label": "流量配額",
 		"waiting": "等待回報",
 		"noReset": "不自動重設",
-		"resetOnDay": "流量重置：{{day}}日",
+		"resetCountdown": "流量重置：剩 {{count}} 天",
 		"modes": {
 			"total": "雙向合計",
 			"ul": "只計上傳",
