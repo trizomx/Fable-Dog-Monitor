@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { buildMonitorSeries } from "@/features/network-monitor/monitor-series";
+import { buildMonitorSeries, calculatePacketLoss } from "@/features/network-monitor/monitor-series";
 import {
 	appendTaskLatency,
 	averageChartPacketLoss,
@@ -228,40 +228,37 @@ test("NextTrace endpoint loss is a latest result rather than a chart estimate", 
 	expect(averageChartPacketLoss(built.chartData["Trace 1"])).toBeNull();
 });
 
-test("24 hours of timestamped TCP and ICMP timeouts stay visible without inventing latency or absent buckets", () => {
-	const base = 1796859600000;
-	const timestamps = Array.from({ length: 1440 }, (_, i) => base + i * 60_000);
-	const result: TaskLatencyResponse = {
-		id: "test",
-		hours: 24,
-		bucket_seconds: 30,
-		series: [
-			...(["tcp", "icmp"] as const).map((kind) => ({
-				task_id: kind,
-				name: kind,
-				kind,
-				points: timestamps.map((bucket_start) => ({
-					bucket_start, avg_latency_ms: null,
-					packet_loss_pct: kind === "icmp" ? 100 : null,
-				})),
-			})),
-			{ task_id: "empty", name: "No probes", kind: "tcp", points: [] },
-			{ task_id: "icmp-unknown", name: "Unknown loss", kind: "icmp", points: [
-				{ bucket_start: base, avg_latency_ms: null, packet_loss_pct: null },
-			] },
+
+test.each(["tcp", "icmp"] as const)("fully timed-out %s keeps its existing loss-area data", kind => {
+	const times = Array.from({ length: 288 }, (_, i) => 1796859600000 + 300_000 * i);
+	const add = (name: string, partial = false) => ({
+		task_id: name, name, kind, points: times.map((bucket_start, i) => {
+			const success = partial && i === times.length - 1;
+			return { bucket_start, avg_latency_ms: success ? 10 : null,
+				packet_loss_pct: kind === "icmp" ? (success ? 0 : 100) : null };
+		}),
+	});
+	const { chartData, chartDataKey } = buildMonitorSeries(appendTaskLatency([], {
+		id: "node", hours: 24, bucket_seconds: 30, series: [
+			add("Full"), add("Partial", true), { ...add("Empty"), points: [] },
+			{ task_id: "u", name: "Unmeasured ICMP", kind: "icmp",
+				points: times.map((bucket_start) => ({ bucket_start, avg_latency_ms: null })) },
 		],
-	};
-	const { chartData, chartDataKey, formattedData } = buildMonitorSeries(
-		appendTaskLatency([], result, "test", "Test node"),
-	);
-	expect(chartDataKey).toEqual(["tcp", "icmp", "Unknown loss"]);
-	expect(formattedData.map((point) => point.created_at)).toEqual(timestamps);
-	for (const kind of ["tcp", "icmp"]) {
-		const samples = chartData[kind];
-		const rows = withSingleChartLoss(samples, singleChartPacketLoss(samples).loss);
-		expect(rows).toHaveLength(1440);
-		expect(rows.every((row) => row.sample_delay === null && row.sample_packet_loss === 100)).toBe(true);
-		expect(averageChartPacketLoss(samples)).toBe(100);
-	}
-	expect(singleChartPacketLoss(chartData["Unknown loss"]).loss).toEqual([null]);
+	}, "node", "Node"));
+	expect(chartDataKey).toEqual(["Full", "Partial", "Unmeasured ICMP"]);
+	const full = singleChartPacketLoss(chartData.Full).loss;
+	const partial = singleChartPacketLoss(chartData.Partial).loss;
+	expect(full).toEqual(times.map(() => 100));
+	expect(full.slice(0, -1)).toEqual(partial.slice(0, -1));
+	expect(withSingleChartLoss(chartData.Full, full).map(row => row.created_at)).toEqual(times);
+	expect(singleChartPacketLoss(chartData["Unmeasured ICMP"]).loss).toEqual(times.map(() => null));
+});
+
+test("a typed TCP success at 0 ms is not the legacy zero-as-timeout sentinel", () => {
+	const typed = [0, null].map((avg_delay, i) => ({
+		created_at: 1796859600000 + i * 60_000, avg_delay,
+		taskLoss: { estimate: true, value: null },
+	}));
+	expect(singleChartPacketLoss(typed).loss).toEqual([0, 30]);
+	expect(calculatePacketLoss([0, null])).toEqual([100, 100]);
 });

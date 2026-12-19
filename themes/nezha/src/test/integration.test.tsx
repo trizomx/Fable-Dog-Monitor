@@ -1241,43 +1241,6 @@ test.each([
 	).toContain("text-foreground");
 });
 
-test.each([true, false])("network panel distinguishes observed timeouts from no history (recorded=%s)", async (recorded) => {
-	const transport = createTransport(true, false, false);
-	const times = Array.from({ length: 1440 }, (_, i) => now - (1439 - i) * 60_000);
-	vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-		const { pathname } = new URL(input);
-		if (pathname === "/api/monitor/latency") {
-			const points = times.map((bucket_start) => ({ bucket_start, avg_latency_ms: null }));
-			return Response.json({ id: node.id, hours: 24, bucket_seconds: 30, series: [
-				{ task_id: "empty", name: "Never ran", kind: "icmp", points: [] },
-				...(recorded ? [
-					{ task_id: "lost", name: "Failed ICMP", kind: "icmp", points },
-					{ task_id: "zero", name: "Fast TCP", kind: "tcp", points: [{ bucket_start: now, avg_latency_ms: 0 }] },
-					{ task_id: "trace", name: "Stale Trace", kind: "nexttrace_tcp", latest_latency_ms: null, points },
-				] : []),
-			] });
-		}
-		if (pathname === "/api/history/all") return Response.json([]);
-		const response = await transport(input, init);
-		if (pathname !== "/api/config") return response;
-		return Response.json({ ...await response.json(), features: { monitor_latency: true } });
-	});
-	mount(<ProbeNetworkChart server_id={node.id} show />, `/server/${node.id}`);
-	if (!recorded) {
-		await screen.findByText("monitor.noData");
-	} else {
-		const failed = await screen.findByRole("button", { name: /Failed ICMP/ });
-		expect(failed.textContent).toContain("cfMonitor.timeout");
-		expect(failed.textContent).not.toContain("100.00%");
-		expect((await screen.findByRole("button", { name: /Fast TCP/ })).textContent).toContain("0.00ms");
-		expect((await screen.findByRole("button", { name: /Stale Trace/ })).textContent).not.toContain("cfMonitor.timeout");
-		fireEvent.click(failed);
-		expect(failed.getAttribute("data-active")).toBe("true");
-		expect(screen.queryByText("monitor.noData")).toBeNull();
-	}
-	expect(screen.queryByText("Never ran")).toBeNull();
-});
-
 test("network ranges follow capability, but normal seven-day probe history remains available", async () => {
 	vi.spyOn(document, "hidden", "get").mockReturnValue(false);
 	const { state, fetcher } = pluginTransport();

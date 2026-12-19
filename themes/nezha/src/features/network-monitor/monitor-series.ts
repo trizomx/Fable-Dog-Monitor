@@ -12,7 +12,7 @@ export interface MonitorChartPoint {
  */
 export const calculatePacketLoss = (
 	delays: readonly (number | null | undefined)[],
-	zeroIsTimeout = true, // Legacy Nezha uses 0 as a sentinel; typed task history uses null.
+	zeroIsTimeout = true, // Nezha legacy sentinel, not a typed probe result.
 ): number[] => {
 	if (!delays || delays.length === 0) return [];
 
