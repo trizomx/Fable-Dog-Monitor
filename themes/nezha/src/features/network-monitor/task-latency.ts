@@ -10,11 +10,18 @@ export const isPacketLoss = (value: unknown): value is number =>
 	value >= 0 &&
 	value <= 100;
 
+// NextTrace has independent latest/freshness semantics; its latest may itself be null.
+export function onlyRecordedTimeouts(samples: ServerMonitorChart[string]) {
+	const task = samples[0]?.taskLoss;
+	return !!task && task.latest === undefined &&
+		samples.every((sample) => sample.avg_delay === null);
+}
+
 export function singleChartPacketLoss(samples: ServerMonitorChart[string]) {
 	// Do not generate missing buckets or turn unknown legacy/ICMP points into zero.
 	const estimated = samples[0]?.taskLoss?.estimate === true;
 	const loss = estimated
-		? calculatePacketLoss(samples.map((point) => point.avg_delay))
+		? calculatePacketLoss(samples.map((point) => point.avg_delay), false)
 		: samples.map((point) =>
 				point.taskLoss ? point.taskLoss.value : point.packet_loss,
 			);
@@ -88,7 +95,10 @@ export function appendTaskLatency(
 							point.avg_latency_ms >= 0)),
 			);
 		const isTrace = item.kind?.startsWith("nexttrace_") === true;
-		if (!points.some((point) => point.avg_latency_ms !== null) && !(isTrace && points.length)) continue;
+		// A timestamped probe can fail without yielding a latency. Only an
+		// empty history (or an ambiguous legacy series) should be hidden.
+		const knownTask = isTrace || item.kind === "icmp" || item.kind === "tcp";
+		if (!points.length || (!knownTask && !points.some((point) => point.avg_latency_ms !== null))) continue;
 		const base = item.name.trim();
 		let label = base;
 		// The existing chart's horizontal axis and packet-loss keys are reserved.

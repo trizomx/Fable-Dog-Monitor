@@ -146,7 +146,7 @@ test("the Nezha estimate applies only to explicitly identified TCP series", () =
 	);
 	expect(singleChartPacketLoss(chartData.TCP)).toEqual({
 		estimated: true,
-		loss: [100, 70, 79, 55.3, 41.71, 47.2, 58.54],
+		loss: [0, 0, 30, 21, 17.7, 30.39, 46.77],
 	});
 	expect(singleChartPacketLoss(chartData["Unknown protocol"])).toEqual({
 		estimated: false,
@@ -226,4 +226,42 @@ test("NextTrace endpoint loss is a latest result rather than a chart estimate", 
 	const built = buildMonitorSeries(monitors);
 	expect(built.chartData["Trace 1"][0]?.taskLoss?.latest).toBe(50);
 	expect(averageChartPacketLoss(built.chartData["Trace 1"])).toBeNull();
+});
+
+test("24 hours of timestamped TCP and ICMP timeouts stay visible without inventing latency or absent buckets", () => {
+	const base = 1796859600000;
+	const timestamps = Array.from({ length: 1440 }, (_, i) => base + i * 60_000);
+	const result: TaskLatencyResponse = {
+		id: "test",
+		hours: 24,
+		bucket_seconds: 30,
+		series: [
+			...(["tcp", "icmp"] as const).map((kind) => ({
+				task_id: kind,
+				name: kind,
+				kind,
+				points: timestamps.map((bucket_start) => ({
+					bucket_start, avg_latency_ms: null,
+					packet_loss_pct: kind === "icmp" ? 100 : null,
+				})),
+			})),
+			{ task_id: "empty", name: "No probes", kind: "tcp", points: [] },
+			{ task_id: "icmp-unknown", name: "Unknown loss", kind: "icmp", points: [
+				{ bucket_start: base, avg_latency_ms: null, packet_loss_pct: null },
+			] },
+		],
+	};
+	const { chartData, chartDataKey, formattedData } = buildMonitorSeries(
+		appendTaskLatency([], result, "test", "Test node"),
+	);
+	expect(chartDataKey).toEqual(["tcp", "icmp", "Unknown loss"]);
+	expect(formattedData.map((point) => point.created_at)).toEqual(timestamps);
+	for (const kind of ["tcp", "icmp"]) {
+		const samples = chartData[kind];
+		const rows = withSingleChartLoss(samples, singleChartPacketLoss(samples).loss);
+		expect(rows).toHaveLength(1440);
+		expect(rows.every((row) => row.sample_delay === null && row.sample_packet_loss === 100)).toBe(true);
+		expect(averageChartPacketLoss(samples)).toBe(100);
+	}
+	expect(singleChartPacketLoss(chartData["Unknown loss"]).loss).toEqual([null]);
 });

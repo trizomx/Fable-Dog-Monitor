@@ -11,6 +11,8 @@ import {
 	Line,
 	XAxis,
 	YAxis,
+	usePlotArea,
+	useXAxisScale,
 } from "recharts";
 import ChartSkeleton from "@/components/loading/ChartSkeleton";
 import {
@@ -40,6 +42,7 @@ import {
 } from "@/features/network-monitor/monitor-series";
 import {
 	appendTaskLatency,
+	onlyRecordedTimeouts,
 	withSingleChartLoss,
 	averageChartPacketLoss,
 	isPacketLoss,
@@ -76,6 +79,34 @@ const PROBE_NAMES = [
 	["node_3", "node_3_name", "Node 3"],
 	["node_4", "node_4_name", "Node 4"],
 ] as const;
+
+// A failed observation has a time but no y value. Paint observed pixel
+// columns, never join them across a gap or plot failures as 0 ms.
+function TimeoutMarks({ names, chartData, onlyFailures, color }: {
+	names: string[];
+	chartData: ServerMonitorChart;
+	onlyFailures: boolean;
+	color: (key: string) => string;
+}) {
+	const { t } = useTranslation();
+	const scale = useXAxisScale();
+	const plot = usePlotArea();
+	if (!scale || !plot || !names.length) return null;
+	const height = onlyFailures ? plot.height / names.length : Math.min(7, plot.height / names.length);
+	return names.map((name, i) => {
+		const columns = new Set<number>();
+		for (const sample of chartData[name]) {
+			const x = scale(sample.created_at);
+			if (x !== undefined && x >= plot.x && x <= plot.x + plot.width)
+				columns.add(Math.round(x));
+		}
+		const top = plot.y + plot.height - height * (names.length - i);
+		const d = [...columns].map((x) => `M${x},${top}v${Math.max(1, height - 1)}`).join("");
+		return <path key={name} role="img" aria-label={`${name}: ${t("cfMonitor.timeout")}`}
+			d={d} stroke={color(name)} strokeOpacity={onlyFailures ? 0.35 : 0.8}
+			fill="none" pointerEvents="none" />;
+	});
+}
 
 function SingleLatencyTooltip({
 	point,
@@ -280,6 +311,7 @@ export function NetworkChart({
 					chartData={chartData}
 					serverName={monitors[0].server_name}
 					formattedData={formattedData}
+					rangeEnd={taskHistory.dataUpdatedAt}
 					isPeriodLoading={isPlaceholderData}
 					period={period}
 					onPeriodChange={setPeriod}
@@ -300,6 +332,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 	isPeriodLoading,
 	period,
 	onPeriodChange,
+	rangeEnd,
 	isLogin,
 	showMonth,
 }: {
@@ -311,6 +344,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 	isPeriodLoading: boolean;
 	period: MonitorPeriod;
 	onPeriodChange: (period: MonitorPeriod) => void;
+	rangeEnd?: number;
 	isLogin: boolean;
 	showMonth: boolean;
 }) {
@@ -370,13 +404,25 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 
 	// Change from string to string array for multi-selection
 	const [selectedCharts, setActiveCharts] = React.useState<string[]>([]);
-	const activeCharts = useMemo(
-		() =>
-			selectedCharts.filter(
-				(key) => chartDataKey.includes(key) && chartData[key],
-			),
+	const explicitCharts = useMemo(
+		() => selectedCharts.filter((key) => chartDataKey.includes(key) && chartData[key]),
 		[selectedCharts, chartDataKey, chartData],
 	);
+	// If only one series exists and none of its probes returned latency, open
+	// its detail directly: the latency-only overview would otherwise look blank.
+	const activeCharts = useMemo(() => {
+		if (explicitCharts.length || chartDataKey.length !== 1) return explicitCharts;
+		const samples = chartData[chartDataKey[0]];
+		return onlyRecordedTimeouts(samples ?? [])
+			? chartDataKey
+			: explicitCharts;
+	}, [explicitCharts, chartDataKey, chartData]);
+	const visibleCharts = activeCharts.length ? activeCharts : chartDataKey;
+	const timeoutCharts = useMemo(() => visibleCharts.filter((key) =>
+		onlyRecordedTimeouts(chartData[key] ?? [])), [visibleCharts, chartData]);
+	const allFailed = timeoutCharts.length > 0 && timeoutCharts.length === visibleCharts.length;
+	const windowEnd = Math.max(rangeEnd || 0, formattedData[formattedData.length - 1]?.created_at || 0);
+	const windowStart = windowEnd - ({ "1d": 1, "7d": 7, "30d": 30 }[period] * 86_400_000);
 	const [isPeakEnabled, setIsPeakEnabled] = React.useState(forcePeakCutEnabled);
 
 	// Function to clear all selected charts
@@ -429,6 +475,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 				const latestDelay = monitorData[0]?.taskLoss?.latestDelay;
 				const lastDelay = latestDelay === undefined ? monitorData[monitorData.length - 1]?.avg_delay : latestDelay;
 				const stats = chartStats[key];
+				const allTimedOut = onlyRecordedTimeouts(monitorData);
 
 				const latestPacketLoss = monitorData[0]?.taskLoss?.latest;
 				const loss = latestPacketLoss === undefined ? averageChartPacketLoss(monitorData) : latestPacketLoss;
@@ -438,7 +485,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 				return (
 					<button
 						key={key}
-						data-active={activeCharts.includes(key)}
+						data-active={explicitCharts.includes(key)}
 						className={`relative z-30 flex cursor-pointer grow basis-0 flex-col justify-center gap-1 border-b border-neutral-200 dark:border-neutral-800 px-6 py-4 text-left data-[active=true]:bg-muted/50 sm:border-l sm:border-t-0 sm:px-6`}
 						onClick={() => handleButtonClick(key)}
 					>
@@ -447,7 +494,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 						</span>
 						<div className="flex flex-col gap-0.5">
 							<span className="text-md font-semibold leading-none sm:text-xl">
-								{lastDelay == null ? "—" : `${lastDelay.toFixed(2)}ms`}
+								{allTimedOut ? t("cfMonitor.timeout") : lastDelay == null ? "—" : `${lastDelay.toFixed(2)}ms`}
 							</span>
 							<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
 								<span className="text-green-600 dark:text-green-400">
@@ -467,7 +514,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 					</button>
 				);
 			}),
-		[chartDataKey, activeCharts, chartData, chartStats, handleButtonClick, t],
+		[chartDataKey, explicitCharts, chartData, chartStats, handleButtonClick, t],
 	);
 
 	const chartElements = useMemo(() => {
@@ -479,6 +526,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 			elements.push(
 				<Area
 					key="packet-loss-area"
+					hide={allFailed}
 					isAnimationActive={false}
 					dataKey="packet_loss"
 					stroke="none"
@@ -536,7 +584,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 		}
 
 		return elements;
-	}, [activeCharts, chartDataKey, getColorByIndex]);
+	}, [activeCharts, allFailed, chartDataKey, getColorByIndex]);
 
 	const singleSeries = activeCharts.length === 1 ? chartData[activeCharts[0]] : undefined;
 	const singleLoss = useMemo(
@@ -761,7 +809,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 								{t("monitor.noData")}
 							</p>
 						)}
-						{activeCharts.length > 0 && (
+						{explicitCharts.length > 0 && (
 							<button
 								className="absolute -top-2 right-1 z-10 text-xs px-2 py-1 bg-stone-100/80 dark:bg-stone-800/80 backdrop-blur-xs rounded-[5px] text-muted-foreground hover:text-foreground transition-colors"
 								onClick={clearAllSelections}
@@ -786,12 +834,13 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 								<CartesianGrid vertical={false} />
 								<XAxis
 									dataKey="created_at"
+									{...(timeoutCharts.length ? { type: "number" as const, domain: [windowStart, windowEnd], allowDataOverflow: true } : {})}
 									tickLine={true}
 									tickSize={3}
 									axisLine={false}
 									tickMargin={8}
 									minTickGap={80}
-									ticks={processedData
+									ticks={timeoutCharts.length ? [windowStart, (windowStart + windowEnd) / 2, windowEnd] : processedData
 										.filter((item, index, array) => {
 											if (array.length < 6) {
 												return index === 0 || index === array.length - 1;
@@ -828,6 +877,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									}}
 								/>
 								<YAxis
+									hide={allFailed}
 									yAxisId="delay"
 									tickLine={false}
 									axisLine={false}
@@ -837,6 +887,7 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 								/>
 								{activeCharts.length === 1 && (
 									<YAxis
+										hide={allFailed}
 										yAxisId="packet-loss"
 										orientation="right"
 										tickLine={false}
@@ -897,6 +948,8 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 									/>
 								)}
 								{chartElements}
+								{timeoutCharts.length > 0 && <TimeoutMarks names={timeoutCharts} chartData={chartData}
+									onlyFailures={allFailed} color={getColorByIndex} />}
 							</ComposedChart>
 						</ChartContainer>
 						{showPeriodLoading && (
