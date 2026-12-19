@@ -773,6 +773,8 @@ export const NetworkChartClient = React.memo(function NetworkChart({
 							config={chartConfig}
 							className={cn(
 								"aspect-auto h-62.5 w-full transition-opacity [@media(pointer:coarse)]:[-webkit-tap-highlight-color:transparent]",
+								// Recharts portal groups can take pointer focus but are not keyboard tab stops.
+								"[&_.recharts-surface>g[tabindex='-1']:focus]:outline-none",
 								showPeriodLoading && "opacity-60",
 							)}
 						>
