@@ -234,7 +234,10 @@ export async function handleServerAPI(request, env, sys) {
   server.latestReportUpdates = projectLegacyLiveUpdates(realtimeState.latestReportUpdates, new Map([[String(id), disabledSlots]]));
   server.sysConfig = {
     monitor_latency: true,
-    long_history_points: Number(normalizeLongHistoryPoints(sys.long_history_points))
+    long_history_points: Number(normalizeLongHistoryPoints(sys.long_history_points)),
+    // A fresh, authorized detail response can anchor the first chart request
+    // wave without an extra round trip to obtain the server's clock.
+    latency_seed_clock: { v: 1, now: Date.now() }
   };
   
   return createSuccessResponse(omitNullLossProbeFields(withoutPrivateServerFields(projectLegacyServer(server, disabledSlots), sys.show_expire === 'true')));

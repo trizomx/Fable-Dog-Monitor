@@ -69,6 +69,10 @@ export async function handleMonitorLatency(request, env, sys) {
     const overview=grain==='300';
     const partParam=searchParams.get('part'), anchorParam=searchParams.get('anchor');
     const part=partParam===null?null:Number(partParam);
+    const primeParam=searchParams.get('prime');
+    const prime=primeParam==='1';
+    if (primeParam!==null && (!prime || part===null || part>2 || anchorParam===null))
+      throw new MonitorInputError('monitorInvalidHistory');
     if ((partParam!==null && (view!=='window' || overview || !/^[0-8]$/.test(partParam))) ||
         (anchorParam!==null && (part===null || !/^\d{1,16}$/.test(anchorParam))) ||
         (part!==null && part!==0 && anchorParam===null) ||
@@ -100,6 +104,11 @@ export async function handleMonitorLatency(request, env, sys) {
     const anchor=part===null?null:anchorParam===null?Math.floor(now/10_000)*10_000:Number(anchorParam);
     if (anchor!==null && (!Number.isSafeInteger(anchor) || anchor%10_000 || anchor>now || anchor<now-2*60_000))
       throw new MonitorInputError('monitorInvalidHistory');
+    // Accelerated requests must use exactly the ordinary current slot. Even
+    // an old cached response whose hint looks newly received cannot pull an
+    // older chart. Return a specific compatibility error before any scans.
+    if (prime && anchor!==Math.floor(now/10_000)*10_000)
+      throw new MonitorInputError('monitorLatencySeedAnchorStale',409);
     const hour=anchor===null?null:Math.floor(anchor/HOUR)*HOUR;
     // Half-open older edges, with a current inclusive endpoint. Aligned UTC
     // interior hours keep coarse coverage and exact raw samples continuous.
@@ -153,7 +162,7 @@ export async function handleMonitorLatency(request, env, sys) {
         // chart once. Re-parsing a full-day body only to append lease metadata
         // is observable CPU/heap overhead with every historical response.
         const {_stream_current_direct,...windowed}=payload;
-        if (slice) windowed.window={...windowed.window,seed_part:slice.index,seed_count:slice.count,seed_end:slice.until};
+        if (slice) windowed.window={...windowed.window,seed_part:slice.index,seed_count:slice.count,seed_end:slice.until,seed_prime_version:1};
         return {...windowed,live_ws_until:_stream_current_direct &&
           windowed.series.some(t=>t.kind==='tcp'||t.kind==='icmp')?liveUntil:null};
       },Date.now,compat?(packed?5*60_000:0):undefined,compat?15*60_000:undefined);
