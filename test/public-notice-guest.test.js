@@ -16,11 +16,14 @@ test('guest display options are independent and only a logged-in public detail c
   const ctx = {waitUntil(){}};
   const fetch = globalThis.fetch;
   let upstreamRequests = 0;
+  let releaseUpstream;
+  const delayedUpstream=new Promise(resolve=>{releaseUpstream=resolve;});
+  t.after(()=>releaseUpstream());
   t.mock.method(globalThis,'fetch',(input,...args) => {
     const u = new URL(typeof input === 'string' ? input : input.url || input);
     if (['github.com','api.github.com','raw.githubusercontent.com'].includes(u.hostname)) {
       upstreamRequests++;
-      return Promise.resolve(Response.json(u.hostname === 'raw.githubusercontent.com'
+      return delayedUpstream.then(()=>Response.json(u.hostname === 'raw.githubusercontent.com'
         ? {workers:'2.8.8beta3'} : {tag_name:'v1.1.5',draft:false,prerelease:false}));
     }
     return fetch(input,...args);
@@ -50,7 +53,30 @@ test('guest display options are independent and only a logged-in public detail c
   assert.equal((await (await configRequest('admin')).json()).authorization,false);
   assert.equal((await configRequest('admin-version')).status,401);
   assert.equal(upstreamRequests,0);
-  const versions = await (await configRequest('admin-version',admin)).json();
+  const coldFront=await configRequest('',admin);
+  assert.equal(coldFront.status,200);
+  const cold=await coldFront.json();
+  assert.equal(cold.authorization,true);
+  assert.equal(cold.last_workers_version,undefined);
+  assert.equal(cold.last_agent_version,undefined);
+  assert.equal(cold.upstream_version_checks,undefined);
+  assert.equal(upstreamRequests,0,'authenticated frontend boot does not start an upstream lookup');
+
+  const pending=configRequest('admin-version',admin);
+  // Confirm the explicit version request started; the frontend must work
+  // while it is unresolved, not merely when version data is already cached.
+  try {
+    const until=performance.now()+3000;
+    while(upstreamRequests===0&&performance.now()<until) await new Promise(resolve=>setTimeout(resolve,10));
+    assert.ok(upstreamRequests>0);
+    const concurrent=await configRequest('',admin);
+    assert.equal(concurrent.status,200);
+    const front=await concurrent.json();
+    assert.equal(front.features.monitor_latency,true);
+    assert.equal(front.last_workers_version,undefined);
+    assert.equal(front.last_agent_version,undefined);
+  } finally { releaseUpstream(); }
+  const versions = await (await pending).json();
   assert.equal(versions.last_agent_version,'v1.1.5');
   assert.equal(versions.upstream_version_checks.agent.status,'fresh');
   assert.equal(versions.features,undefined);
@@ -58,6 +84,11 @@ test('guest display options are independent and only a logged-in public detail c
   assert.equal(counted,2);
   await configRequest('admin-version',admin);
   assert.equal(upstreamRequests,counted,'warm version check uses cache');
+  const cachedFront=await (await configRequest('',admin)).json();
+  assert.equal(cachedFront.last_workers_version,'2.8.8beta3');
+  assert.equal(cachedFront.last_agent_version,'v1.1.5');
+  assert.equal(cachedFront.upstream_version_checks.agent.status,'fresh');
+  assert.equal(upstreamRequests,counted,'frontend can read confirmed cached versions without a fetch');
   const ledger = async headers => (await config(headers)).fable_notice_events;
   assert.deepEqual(await ledger({}),await ledger(admin));
   assert.equal((await ledger({})).unread,2);

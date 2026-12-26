@@ -375,17 +375,15 @@ export default {
         const adminBootstrap = view === 'admin';
         const headers = { 'Cache-Control': 'private, no-store' };
         const isLoggedIn = await checkAuth(request, env, sys);
-        const versionFields = async () => {
+        if (view === 'admin-version') {
+          if (!isLoggedIn) return simpleAuthResponse();
           const remote = await getRemoteVersion();
-          return {
+          return createSuccessResponse({
+            version: CURRENT_VERSION,
             last_workers_version: remote?.workers || null,
             last_agent_version: remote?.agent || null,
             upstream_version_checks: getUpstreamVersionChecks()
-          };
-        };
-        if (view === 'admin-version') {
-          if (!isLoggedIn) return simpleAuthResponse();
-          return createSuccessResponse({ version: CURRENT_VERSION, ...await versionFields() }, headers);
+          }, headers);
         }
         const appearanceOptions = await loadAppearanceOptions(env.DB);
         const turnstileEnabled = sys.turnstile_enabled === 'true';
@@ -408,9 +406,18 @@ export default {
 
         const noticePageParam = url.searchParams.get('notice_page') ?? '0';
         const noticePage = /^\d{1,5}$/.test(noticePageParam) ? Number(noticePageParam) : 0;
+        // The normal frontend config must not start, wait for, or depend on
+        // an optional upstream release request (including one from another
+        // request context). The authenticated version view owns that lookup.
+        const checks = isLoggedIn && !adminBootstrap ? getUpstreamVersionChecks() : null;
+        const cachedVersions = checks?.workers.version || checks?.agent.version ? {
+          ...(checks.workers.version ? {last_workers_version: checks.workers.version} : {}),
+          ...(checks.agent.version ? {last_agent_version: checks.agent.version} : {}),
+          upstream_version_checks: checks
+        } : {};
         return createSuccessResponse({
           version: CURRENT_VERSION,
-          ...(isLoggedIn && !adminBootstrap ? await versionFields() : {}),
+          ...cachedVersions,
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
           ...(!adminBootstrap ? {
