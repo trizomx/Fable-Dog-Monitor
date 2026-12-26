@@ -23,7 +23,7 @@ export function assembleTaskLatencySeed(parts:readonly TaskLatencyResponse[]):Ta
 		edge=w.replace_from;
 	}
 	if (edge!==first.start) return null;
-	const {seed_part:_p,seed_count:_n,seed_end:_e,...window}=first;
+	const {seed_part:_p,seed_count:_n,seed_end:_e,seed_prime_version:_v,...window}=first;
 	return {...latest,window:{...window,replace_from:window.start},
 		series:tasks.map(t=>({...t,points:t.points.sort((a,b)=>a.bucket_start-b.bucket_start)}))};
 }

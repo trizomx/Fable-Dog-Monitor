@@ -1060,3 +1060,37 @@ test('restored worker-side direct 30s chart clips edges and matches original raw
   assert.equal((await segment(1)).status,404);
   f.local.close();
 });
+
+test('primed latency slices accept one current server slot, never do historical reads for a stale hint',async(t)=>{
+  const f=fixture(), task=await f.task('tcp');
+  let now=from+2*HOUR+23_456;
+  t.mock.method(Date,'now',()=>now);
+  const anchor=Math.floor(now/10_000)*10_000;
+  const request=async(part,pinned=true,at=anchor,id=a)=>{
+    const mode=part===0?'window':'seed';
+    return handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+id+'&hours=24&view='+mode+
+      '&part='+part+(pinned?'&prime=1&anchor='+at:'')),f.env,{is_public:'true'});
+  };
+  await storeMonitorResults(f.db,a,[report(task,anchor-20_000)],anchor-20_000);
+  const start=f.changes.pointQueries;
+  const stale=await request(0,true,anchor-10_000);
+  assert.equal(stale.status,409);
+  assert.equal((await stale.json()).error,'monitorLatencySeedAnchorStale');
+  assert.equal(f.changes.pointQueries,start);
+  assert.equal((await request(3)).status,400);
+  assert.equal((await request(0,true,anchor+10_000)).status,400);
+  const first=await Promise.all([0,1,2].map(part=>request(part)));
+  assert.deepEqual(first.map(r=>r.status),[200,200,200]);
+  const payload=await Promise.all(first.map(r=>r.json()));
+  assert.deepEqual(payload.map(p=>p.window.through),[anchor,anchor,anchor]);
+  assert.deepEqual(payload.map(p=>p.window.seed_part),[0,1,2]);
+  assert.deepEqual(payload.map(p=>p.window.seed_prime_version),[1,1,1]);
+  f.local.prepare("UPDATE servers SET is_hidden='1' WHERE id=?").run(a);
+  assert.equal((await request(1)).status,404);
+  f.local.prepare("UPDATE servers SET is_hidden='0' WHERE id=?").run(a);
+  now+=10_000;
+  assert.equal((await request(1)).status,409);
+  const fallback=await request(0,false);
+  assert.equal((await fallback.json()).window.through,anchor+10_000);
+  f.local.close();
+});

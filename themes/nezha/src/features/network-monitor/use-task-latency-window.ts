@@ -49,10 +49,10 @@ export function useTaskLatencyWindow(
 	const key = taskLatencyQueryKey(id, period, scope);
 	const [namespace, origin] = key;
 	const slot = JSON.stringify(key);
-	const policy = useRef({slot, failures:0, until:0, force:false, revoked:false});
-	if (policy.current.slot !== slot) policy.current = {slot, failures:0, until:0, force:false, revoked:false};
+	const policy = useRef({slot, failures:0, until:0, force:false, revoked:false, primeDisabled:false});
+	if (policy.current.slot !== slot) policy.current = {slot, failures:0, until:0, force:false, revoked:false, primeDisabled:false};
 	const lane = policy.current;
-	const {subscribeTaskLatency} = useWebSocketContext();
+	const {subscribeTaskLatency,getTaskLatencySeedAnchor} = useWebSocketContext();
 	const ledger = useMemo(emptyLatencyLedger, [slot,enabled]);
 	const [liveVersion,bump] = useState(0);
 	const hasTransport = Boolean(subscribeTaskLatency);
@@ -92,21 +92,58 @@ export function useTaskLatencyWindow(
 			if (signal.aborted) cancel();
 			else signal.addEventListener("abort", cancel, { once:true });
 			const timeout = setTimeout(() => controller.abort(new Error("Task latency request timed out")), REQUEST_MS);
-			const read = async (view?: TaskLatencyView, after?: number, signal=controller.signal, part?:number, anchor?:number) => {
-				const data = await fetchTaskLatency(id, period, signal, view, after, part, anchor);
+			const read = async (view?: TaskLatencyView, after?: number, signal=controller.signal, part?:number, anchor?:number, prime=false) => {
+				const data = await fetchTaskLatency(id, period, signal, view, after, part, anchor, prime);
 				if (!data || data.id !== id || data.hours !== Number(key[4]) || !Array.isArray(data.series) ||
 					(data.window !== undefined && (!hasLatencyWindow(data) || data.window.mode !== view)))
 					throw new Error("Invalid task latency history");
 				return data;
 			};
 			const readSeed=async()=>{
-				const head=await read("window",undefined,controller.signal,0);
-				if (head.window?.seed_part===undefined) return head; // previous server
-				if (head.window.seed_part!==0 || head.window.seed_count!==LATENCY_SEED_PARTS || head.bucket_seconds!==30)
-					throw new Error("Invalid task latency seed header");
-				const parts=[head],anchor=head.window.through;
 				try {
-					for (let begin=1;begin<LATENCY_SEED_PARTS;begin+=3) {
+					const anchorHint=!lane.primeDisabled?getTaskLatencySeedAnchor?.(id)??null:null;
+					let parts:TaskLatencyResponse[]=[];
+					if (anchorHint!==null) {
+						const wave=await Promise.allSettled([0,1,2].map(part=>
+							read("window",undefined,controller.signal,part,anchorHint,true).catch(error=>{
+								if (denied(error)) controller.abort(error);
+								throw error;
+							})));
+						const rejected=wave.flatMap(p=>p.status==="rejected"?[p.reason]:[]);
+						const noAccess=rejected.find(denied);
+						if (noAccess) throw noAccess;
+						controller.signal.throwIfAborted();
+						const head=wave[0];
+						// A preceding Worker can ignore part on the first request
+						// and already produce the whole chart. Never ask it twice.
+						if (head.status==="fulfilled" && head.value.window?.seed_part===undefined) {
+							lane.primeDisabled=true;
+							return head.value;
+						}
+						if (!rejected.length) {
+							const proposed=wave.map(p=>(p as PromiseFulfilledResult<TaskLatencyResponse>).value);
+							if (proposed.some((p,i)=>p.window?.seed_part!==i || p.window.seed_count!==LATENCY_SEED_PARTS ||
+								p.window.through!==anchorHint || p.bucket_seconds!==30))
+								throw new Error("Inconsistent task latency prime window");
+							// During a rollback/rolling deploy the detail endpoint can advertise V1
+							// while an older history isolate merely echoes this anchor. It cannot
+							// confirm freshness; repeat only the ordinary first-anchor handshake.
+							if (proposed.every(p=>p.window?.seed_prime_version===1)) parts=proposed;
+							else lane.primeDisabled=true;
+						}
+						else if (rejected.every(error=>error instanceof ApiError &&
+							((error.status===409 && error.message==="monitorLatencySeedAnchorStale") ||
+							 (error.status===400 && error.message==="monitorInvalidHistory"))))
+							lane.primeDisabled=true; // exactly one next attempt through the old handshake
+						else throw rejected[0];
+					}
+					if (!parts.length) parts=[await read("window",undefined,controller.signal,0)];
+					const head=parts[0];
+					if (head.window?.seed_part===undefined) return head;
+					if (head.window.seed_part!==0 || head.window.seed_count!==LATENCY_SEED_PARTS || head.bucket_seconds!==30)
+						throw new Error("Invalid task latency seed header");
+					const anchor=head.window.through;
+					for (let begin=parts.length;begin<LATENCY_SEED_PARTS;begin+=3) {
 						const batch=await Promise.all(Array.from({length:Math.min(3,LATENCY_SEED_PARTS-begin)},(_,i)=>
 							read("window",undefined,controller.signal,begin+i,anchor)));
 						parts.push(...batch);

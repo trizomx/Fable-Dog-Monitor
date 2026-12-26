@@ -14,6 +14,7 @@ export interface WebSocketContextType {
 	messageHistory: NezhaWebsocketResponse[];
 	reconnect: () => void;
 	loadError: Error | null;
+	getTaskLatencySeedAnchor?: (id: string) => number | null;
 	subscribeTaskLatency?: (id: string, listener: (event: TaskLatencyEvent) => void) => () => void;
 	subscribeLinkTraffic: (id: string, listener: TrafficListener) => () => void;
 }

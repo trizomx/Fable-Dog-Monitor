@@ -1,3 +1,4 @@
+import { sampleLatencySeedClock, type SampledLatencySeedClock } from './task-latency-clock';
 import type { TrafficPreviewPoint } from "@/types/nezha-api";
 import { readServiceLinkSubscription, type ServiceLinkSubscription } from "./service-link-subscription";
 import { ApiError, requestJson } from "./http";
@@ -70,6 +71,7 @@ export type DashboardDisplay = {
 };
 
 type NodeSnapshot = {
+	latencySeedClock?: SampledLatencySeedClock | null;
 	servers: MonitorNode[];
 	latestReportUpdates?: MonitorUpdate[];
 	trafficPreview?: { serverId: string; points: TrafficPreviewPoint[] }[];
@@ -304,12 +306,14 @@ export async function fetchNodes(
 	signal: AbortSignal,
 ): Promise<NodeSnapshot> {
 	if (id) {
-		const node = await read<MonitorNode>(
+		const started=performance.now();
+		const node = await read<MonitorNode & {sysConfig?:{latency_seed_clock?:unknown}}>(
 			`/api/server?${new URLSearchParams({ id })}`,
 			signal,
 		);
 		return {
 			servers: [node],
+			latencySeedClock:node.id===id?sampleLatencySeedClock(node.sysConfig?.latency_seed_clock,started,performance.now()):null,
 			// The detail endpoint omits these fields when expiry display is disabled.
 			sysConfig: { show_expire: typeof node.expire_at_ms === "number" && !!node.expire_timezone },
 			latestReportUpdates: (node.latestReportUpdates ?? []) as MonitorUpdate[],
@@ -385,7 +389,7 @@ export type TaskLatencyResponse = {
 	id: string;
 	hours: number;
 	bucket_seconds: number;
-	window?: { mode: TaskLatencyView; through: number; start: number; replace_from: number; has_more?: boolean; repair_hour?: number; seed_part?: number; seed_count?: number; seed_end?: number };
+	window?: { mode: TaskLatencyView; through: number; start: number; replace_from: number; has_more?: boolean; repair_hour?: number; seed_part?: number; seed_count?: number; seed_end?: number; seed_prime_version?: number };
 	repair_supported?: boolean;
 	/** Client-local pending reconciliation, never sent to the server. */
 	repair_hours?: number[];
@@ -414,11 +418,12 @@ export function taskLatencyQueryKey(id: string, period: TaskLatencyPeriod, scope
 	return ["monitor-task-latency-v2", monitorOrigin, scope, id, latencyHours[period]] as const;
 }
 
-export function fetchTaskLatency(id: string, period: TaskLatencyPeriod, signal: AbortSignal, view?: TaskLatencyView, after?: number, part?: number, anchor?: number) {
+export function fetchTaskLatency(id: string, period: TaskLatencyPeriod, signal: AbortSignal, view?: TaskLatencyView, after?: number, part?: number, anchor?: number, prime=false) {
 	const params = new URLSearchParams({ id, hours: latencyHours[period] });
 	if (view) params.set("view", part!==undefined && part>0 ? "seed" : view);
 	if (after !== undefined) params.set("after", String(after));
 	if (part !== undefined) params.set("part", String(part));
 	if (anchor !== undefined) params.set("anchor", String(anchor));
+	if (prime) params.set("prime","1");
 	return read<TaskLatencyResponse>(`/api/monitor/latency?${params}`, signal);
 }

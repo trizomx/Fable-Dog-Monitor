@@ -31,3 +31,20 @@ For local Workerd billing and byte comparison with the last deployed worker:
 ```bash
 BASELINE_ROOT=../fable-main-d1-overview-5m node scripts/bench-monitor-worker-fine.mjs
 ```
+
+## Parallel first chart slices
+
+The authorized detail response advertises a short-lived Worker clock sample.
+With a recent sample, the browser can request parts 0, 1 and 2 together under
+one shared anchor. The Worker accepts only its current 10-second slot for this
+first wave. The remaining six requests use the ordinary anchored protocol.
+This reduces four request rounds to three without changing the original
+30-second graph, adding requests normally, or increasing concurrency above
+three. There is no new preflight or background polling.
+
+A stale or unsupported hint falls back to the ordinary first-anchor handshake
+once. An older Worker that already returned a complete unsliced chart is not
+asked to do it again. Authorization failures are not retried as a fallback.
+Mixed Worker versions use `window.seed_prime_version: 1` to verify that the
+first three parts came from Workers that enforce the strict freshness check.
+The assembler removes this protocol-only field.

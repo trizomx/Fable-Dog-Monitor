@@ -1,3 +1,4 @@
+import { latencySeedPrimeAnchor,type SampledLatencySeedClock } from '@/lib/task-latency-clock';
 import { useQuery } from "@tanstack/react-query";
 import {
 	type ReactNode,
@@ -91,9 +92,14 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 	);
 	const latencyFeed=useMemo(()=>({
 		listeners:new Set<(event:TaskLatencyEvent)=>void>(),
+		clock:null as SampledLatencySeedClock | null,
 		ready:false,
 		sync:()=>{},
 	}),[detailId,identity]);
+	const getTaskLatencySeedAnchor=useCallback((id:string)=>{
+		if (detailId!==id) return null;
+		return latencySeedPrimeAnchor(latencyFeed.clock,performance.now());
+	},[detailId,latencyFeed]);
 	const subscribeTaskLatency=useCallback((id:string,listener:(event:TaskLatencyEvent)=>void)=>{
 		if (!detailId||id!==detailId) return ()=>{};
 		latencyFeed.listeners.add(listener);
@@ -456,6 +462,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			try {
 				const result = await fetchNodes(detailId, request.signal);
 				if (!canRun() || request.signal.aborted) return;
+				latencyFeed.clock=result.latencySeedClock??null;
 				const nodes = new Map(result.servers.map((node) => [node.id, node]));
 				attachTrafficPreview(nodes, result.trafficPreview);
 				const updates = result.latestReportUpdates ?? [];
@@ -481,6 +488,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					[401, 403, 404].includes(cause.status)
 				) {
 					accessDenied = true;
+					latencyFeed.clock=null;
 					finishHomeRestore();
 					if (home) snapshots.current.homeFrame = null;
 					stop();
@@ -575,6 +583,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				reconnect: () => resume.current(),
 				loadError,
 				subscribeLinkTraffic,
+				getTaskLatencySeedAnchor,
 				subscribeTaskLatency,
 			}}
 		>
