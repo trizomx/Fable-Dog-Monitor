@@ -127,13 +127,22 @@ export const emptyMonitorHistorySources = Object.freeze({
 
 // Restrict physical reads before opening JSON. The caller reconciles hot
 // samples with each overlapping sealed block before hot takes precedence.
-export function packedSources(context, { node, from, now, grain = 0, hotParameter = null, legacySpans = null }) {
+export function packedSources(context, { node, from, now, wallNow = now, grain = 0, hotParameter = null, legacySpans = null }) {
+  if (grain===BLOCK) {
+    const raw=packedSources(context,{node,from,now,wallNow,grain:30_000,hotParameter,legacySpans});
+    return {hour:raw.hour,fine:`(SELECT f.node_id,f.task_id,f.series_id,
+      CASE WHEN tk.kind IN ('nexttrace_tcp','nexttrace_icmp','nexttrace_udp') THEN 30000 ELSE ${BLOCK} END grain_ms,
+      CASE WHEN tk.kind IN ('nexttrace_tcp','nexttrace_icmp','nexttrace_udp') THEN f.bucket_start
+        ELSE (f.bucket_start/${BLOCK})*${BLOCK} END bucket_start,SUM(total_count) total_count,SUM(latency_sum) latency_sum,
+      SUM(latency_count) latency_count,SUM(packets_sent) packets_sent,SUM(packets_lost) packets_lost
+      FROM ${raw.fine} f JOIN monitor_tasks tk ON tk.id=f.task_id WHERE f.grain_ms=30000 AND ${"bucket_start BETWEEN "+bucket(from,HOUR)+" AND "+now+(node?" AND node_id="+quote(node):"")} GROUP BY 1,2,3,4,5)`};
+  }
   if (!context) return { hour:'monitor_hourly', fine:'monitor_subhour' };
   const cutoff = context.from;
   const until = context.until;
   const legacyBoundary = '(bucket_start < '+cutoff+(until ? ' OR bucket_start >= '+until : '')+')';
   const packedNow = Math.min(now,until===null||until===undefined?now:until-1);
-  const hourNow = bucket(now,HOUR);
+  const hourNow = bucket(wallNow,HOUR);
   const open = hotParameter || "'{}'";
   const hotNode = quote(node ?? '');
   const hotBlocks = node
@@ -156,7 +165,7 @@ export function packedSources(context, { node, from, now, grain = 0, hotParamete
   const legacyNode = node ? ' AND node_id=' + quote(node) : '';
   const startHour = bucket(from,HOUR);
   const hour = '(' + summary +
-    ' SELECT task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_hourly WHERE bucket_start >= ' + startHour + ' AND ' + legacyBoundary + legacyNode + spansPredicate('bucket_start',legacySpans,HOUR) +
+    ' SELECT task_id,series_id,bucket_start,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_hourly WHERE bucket_start BETWEEN ' + startHour + ' AND ' + now + ' AND ' + legacyBoundary + legacyNode + spansPredicate('bucket_start',legacySpans,HOUR) +
     ' UNION ALL SELECT task_id,series_id,(half/3600000)*3600000,node_id,SUM(ok_count),SUM(total_count),SUM(latency_sum),SUM(latency_count),SUM(packets_sent),SUM(packets_lost) FROM packed GROUP BY 1,2,3,4)';
   const fineSelect = grain === 1800000
     ? summary + ' SELECT node_id,task_id,series_id,1800000 grain_ms,half bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM packed'
@@ -165,8 +174,8 @@ export function packedSources(context, { node, from, now, grain = 0, hotParamete
       ' ELSE 0 END) latency_sum,SUM(' + val('s',4) + ') latency_count,SUM(COALESCE(' + val('s',6) + ',0)) packets_sent,SUM(COALESCE(' + val('s',7) +
       ',0)) packets_lost FROM ' + raw(Math.max(startHour,cutoff),packedNow) + ' b,json_each(b.payload) s WHERE CAST('+val('s',3)+' AS INTEGER)<='+now+' GROUP BY 1,2,3,4,5';
   const fine = '(' + fineSelect +
-    ' UNION ALL SELECT node_id,task_id,series_id,grain_ms,bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_subhour WHERE bucket_start >= ' +
-    startHour + ' AND ' + legacyBoundary + ' AND grain_ms=' + grain + legacyNode + spansPredicate('bucket_start',legacySpans,grain||BLOCK) + ')';
+    ' UNION ALL SELECT node_id,task_id,series_id,grain_ms,bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM monitor_subhour WHERE bucket_start BETWEEN ' +
+    startHour + ' AND ' + now + ' AND ' + legacyBoundary + ' AND grain_ms=' + grain + legacyNode + spansPredicate('bucket_start',legacySpans,grain||BLOCK) + ')';
   return { hour, fine };
 }
 
@@ -194,7 +203,7 @@ export function includeDirectSources(legacy,{node,from,now,grain=0,directSpans=n
     // Fine view already reads raw points through its own materialized
     // source. Coarse fallback only needs sealed summaries for gaps in that
     // view; expanding dirty/current raw rows again is wasted work.
-    (grain===30000?'':' UNION ALL SELECT b.node_id,'+val('s',0)+','+val('s',1)+','+quarter+raw+' FROM '+physicalRaw+
+    (grain===30000||grain===BLOCK?'':' UNION ALL SELECT b.node_id,'+val('s',0)+','+val('s',1)+','+quarter+raw+' FROM '+physicalRaw+
     ' WHERE '+range(sourceStart,now,node,BLOCK)+spansPredicate('b.at',directSpans,BLOCK)+cutoff+
     ' AND (b.at>='+bucket(now,HOUR)+' OR EXISTS(SELECT 1 FROM monitor_direct_dirty d WHERE d.node_id=b.node_id AND d.at=(b.at/3600000)*3600000)) GROUP BY 1,2,3,4')+')';
   const cte='WITH direct(node_id,task_id,series_id,half,total_count,ok_count,latency_sum,latency_count,packets_sent,packets_lost) AS MATERIALIZED '+effectiveHours;
@@ -204,7 +213,16 @@ export function includeDirectSources(legacy,{node,from,now,grain=0,directSpans=n
     ' UNION ALL SELECT task_id,series_id,(half/3600000)*3600000,node_id,ok_count,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM direct)'+
     ' SELECT task_id,series_id,bucket_start,node_id,'+aggregate+' FROM combined GROUP BY 1,2,3,4)';
   const fineNames='node_id,task_id,series_id,grain_ms,bucket_start,total_count,latency_sum,latency_count,packets_sent,packets_lost';
-  const directFine=grain===1800000
+  // A partially in-range edge block, an old block, or a block touched
+  // by an old writer stays exact via the existing events representation.
+  const summaryValid=`b.summary_5m IS NOT NULL AND b.at+${BLOCK}-1<=${now}
+    AND json_extract(b.summary_5m,'$.n')=length(CAST(b.events AS BLOB))`;
+  const directBlocks=range(sourceStart,now,node,BLOCK)+spansPredicate('b.at',directSpans,BLOCK);
+  const overview='SELECT b.node_id,'+val('s',0)+','+val('s',1)+','+BLOCK+',b.at,'+[3,4,5,6,7].map(i=>val('s',i)).join(',')+
+    " FROM monitor_direct_blocks b CROSS JOIN json_each(json_extract(b.summary_5m,'$.s')) s WHERE "+directBlocks+' AND ('+summaryValid+')'+
+    ' UNION ALL SELECT b.node_id,'+val('s',0)+','+val('s',1)+','+BLOCK+',b.at'+raw.replace(',SUM('+val('s',4)+')','')+
+    ' FROM '+physicalRaw+' WHERE '+directBlocks+' AND NOT COALESCE(('+summaryValid+'),0)'+cutoff+' GROUP BY 1,2,3,4,5';
+  const directFine=grain===BLOCK ? overview : grain===1800000
     ? 'SELECT node_id,task_id,series_id,1800000,half,total_count,latency_sum,latency_count,packets_sent,packets_lost FROM direct'
     : 'SELECT b.node_id,'+val('s',0)+','+val('s',1)+',30000,('+time+'/30000)*30000'+raw.replace(',SUM('+val('s',4)+')','')+
       ' FROM '+physicalRaw+' WHERE '+range(sourceStart,now,node,BLOCK)+spansPredicate('b.at',directSpans,BLOCK)+cutoff+' GROUP BY 1,2,3,4,5';

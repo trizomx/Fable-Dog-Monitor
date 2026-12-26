@@ -1,4 +1,5 @@
-import { directHistorySpans, hasDirectFence, ensureDirect, neededLegacyHotNodes } from './direct.js';
+import { taskLatencyStreamUntil } from './live.js';
+import { summarizeDirectBlock,directHistorySpans, hasDirectFence, ensureDirect, neededLegacyHotNodes } from './direct.js';
 import { MonitorSnapshotUnavailable, readMonitorFleet } from './snapshot.js';
 import { emptyMonitorHistorySources, includeDirectSources, ensurePacked, packedSources, readHot, reconcilePackedHot } from './packed.js';
 import { LEGACY_MONITOR_MIN_INTERVAL_SECONDS, LEGACY_MONITOR_MAX_INTERVAL_SECONDS } from '../../shared/monitorTiming.js';
@@ -381,15 +382,52 @@ function primary(db) {
 const groupSizeSeconds = h => h <= 1 ? 0 : h <= 24 ? 3600 : h <= 168 ? 14_400 : 86_400;
 const nodeBucketSeconds = hours => hours <= 1 ? 0 : hours <= 24 ? 30 : hours <= 168 ? 1800 : 7200;
 
-export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.now(), packed = null) {
-  const read = primary(db);
-  // The current visibility check also runs inside the series query. This
-  // avoids serving a hidden node even if it changed during a concurrent read.
-  const nodeFilter = canViewPrivate ? '1=1' : visibleNode;
-  const known = await read.prepare(`SELECT s.id FROM servers s WHERE s.id=? AND ${nodeFilter}`).bind(id).first();
-  if (!known) throw new MonitorInputError('monitorNodeMissing', 404);
+export async function assertMonitorNodeVisible(db,id,canViewPrivate) {
+  const filter=canViewPrivate?'1=1':visibleNode;
+  const known=await primary(db).prepare(`SELECT s.id,s.is_hidden FROM servers s WHERE s.id=? AND ${filter}`).bind(id).first();
+  if (!known) throw new MonitorInputError('monitorNodeMissing',404);
+  return known;
+}
+
+// Bind cached response bodies to the precise visible task roster as well as
+// the user access class. An assignment/revision change cannot reuse old data.
+export async function monitorLatencyScope(db,id,canViewPrivate) {
   await ensure(db);
-  const bucket_seconds = nodeBucketSeconds(hours);
+  const sql=`SELECT s.is_hidden,(SELECT json_group_array(json_array(id,series_id,revision))
+    FROM (SELECT t.id,t.series_id,t.revision FROM monitor_tasks t WHERE t.enabled=1 AND t.deleted_at IS NULL
+      AND ${latencyTask} AND (${assignment('t','s.id')}) ORDER BY t.id LIMIT ${MAX_TASKS_PER_NODE})) roster
+    FROM servers s WHERE s.id=? AND ${canViewPrivate?'1=1':visibleNode}`;
+  const row=await primary(db).prepare(sql).bind(id).first();
+  if (!row) throw new MonitorInputError('monitorNodeMissing',404);
+  return JSON.stringify([String(row.is_hidden??'0'),JSON.parse(row.roster)]);
+}
+
+// Direct blocks are append-only during the 24h display horizon. The hourly
+// total persists through compaction, while a dirty generation detects late
+// blocks that have not compacted yet. Both tables already exist; no new write.
+async function directLatencyRevisions(read,id,from,to) {
+  const {results}=await read.prepare(`WITH RECURSIVE slots(at) AS
+    (SELECT ?1 UNION ALL SELECT at+3600000 FROM slots WHERE at+3600000<=?2)
+    SELECT slots.at,h.summary,d.generation FROM slots
+    LEFT JOIN monitor_direct_hours h ON h.node_id=?3 AND h.at=slots.at
+    LEFT JOIN monitor_direct_dirty d ON d.node_id=?3 AND d.at=slots.at
+    WHERE h.at IS NOT NULL OR d.at IS NOT NULL ORDER BY slots.at`)
+    .bind(floorHour(from),floorHour(to),id).all();
+  return results.map(({at,summary,generation})=>[at,
+    summary==null?null:JSON.parse(summary).reduce((sum,entry)=>sum+entry[3],0),
+    generation??null]);
+}
+
+const directOverviewCurrent="b.summary_5m IS NOT NULL AND b.at+299999<=?2 AND json_extract(b.summary_5m,'$.n')=length(CAST(b.events AS BLOB))";
+
+export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.now(), packed = null, view = null, gap = null, repair = null, latestOnly = false, overview = false) {
+  const read = primary(db);
+  // The visibility check also runs in the series query, including when
+  // visibility changes while a result is being calculated.
+  const nodeFilter = canViewPrivate ? '1=1' : visibleNode;
+  await assertMonitorNodeVisible(db,id,canViewPrivate);
+  await ensure(db);
+  const bucket_seconds = latestOnly ? 0 : overview ? 300 : nodeBucketSeconds(hours);
   const size = bucket_seconds * 1000;
   // Project exactly the same capped task set an Agent receives, even when a
   // new node joins a fleet with more dynamic tasks than one probe can run.
@@ -398,28 +436,39 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       AND ${latencyTask} AND (${assignment('t','?3')}) ORDER BY t.id LIMIT ${MAX_TASKS_PER_NODE}
   )`;
   const scope = `FROM servers s JOIN eligible e JOIN monitor_tasks t ON t.id=e.id`;
-  const from = now - hours * HOUR_MS;
+  const windowFrom=(gap?.through??now)-hours*HOUR_MS;
+  // Whole-hour replacement lets legacy hourly fallbacks and fine observations
+  // agree with a full query. Minimum overlap covers sealing and ordinary delay.
+  const from=repair!==null?Math.max(repair,windowFrom):gap?.from??(view==='tail'?floorHour(now-15*60_000):windowFrom);
+  // Clip both physical JSON sources and the final points/coverage SQL. A
+  // repair may overlap the left edge of the 24h window, but doesn't widen it.
+  const until=repair!==null?repair+HOUR_MS-1:now;
   if (packed) await ensurePacked(db);
-  const earliest=floorHour(Math.min(from,now-2*HOUR_MS));
-  const directSchema=packed && await hasDirectFence({ ...packed.env,DB:packed.env?.DB??db },id,now);
-  const spans=directSchema?await directHistorySpans(db,id,earliest,now):null;
+  const earliest=floorHour(repair!==null?from:Math.min(from,now-2*HOUR_MS));
+  const directSchema=packed && !latestOnly && await hasDirectFence({ ...packed.env,DB:packed.env?.DB??db },id,now);
+  // Read this before the point query: a concurrent replay may still cause
+  // one redundant repair, but cannot mark unseen data as synchronized.
+  const directRevisions=view&&!gap&&directSchema
+    ?await directLatencyRevisions(read,id,repair??windowFrom,until):undefined;
+  const spans=directSchema?await directHistorySpans(db,id,earliest,until):null;
   const directEnabled=Boolean(spans?.direct.length);
   const hotFrom=now-2*HOUR_MS;
-  const directWarm=Boolean(spans?.direct.some(([,hi])=>hi>=now-420000));
-  const needsLegacyHot=Boolean(bucket_seconds&&packed&&(!directEnabled||spans.legacy.some(([,hi])=>hi>=hotFrom)));
+  const directWarm=repair===null&&Boolean(spans?.direct.some(([,hi])=>hi>=now-420000));
+  const needsLegacyHot=Boolean(bucket_seconds&&packed&&until>=hotFrom&&(!directEnabled||spans.legacy.some(([,hi])=>hi>=hotFrom)));
   const hot = needsLegacyHot?await readHot(packed,id,now-2*HOUR_MS):null;
   if (hot) {
-    const cooked=await reconcilePackedHot(read,Object.entries(hot.blocks??{}).map(([at,rows])=>[id,Number(at),rows]));
+    const cooked=await reconcilePackedHot(read,Object.entries(hot.blocks??{}).filter(([at])=>repair===null||(Number(at)>=repair&&Number(at)<=until))
+      .map(([at,rows])=>[id,Number(at),rows]));
     hot.blocks=Object.fromEntries(cooked.map(([,at,rows])=>[at,rows]));
   }
-  const options={node:id,from,now,grain:size,hotParameter:packed&&bucket_seconds?'?4':null,
+  const options={node:id,from,now:until,wallNow:now,grain:size,hotParameter:packed&&bucket_seconds?'?4':null,
     legacySpans:directEnabled?spans.legacy:null,directSpans:directEnabled?spans.direct:null};
   const previousSources=directEnabled&&!spans.legacy.length ? emptyMonitorHistorySources : packedSources(packed,options);
   const sources=directEnabled ? includeDirectSources(previousSources,options) : previousSources;
   // Direct raw blocks are retained for 25h. A wholly direct 30s view
   // requested for <=24h cannot need an hourly fallback: only legacy
   // intervals can lack fine rows while retaining hourly aggregates.
-  if (size===30000 && previousSources===emptyMonitorHistorySources) sources.hour=emptyMonitorHistorySources.hour;
+  if ((size===30000||overview) && previousSources===emptyMonitorHistorySources) sources.hour=emptyMonitorHistorySources.hour;
   let pointSql;
   let start;
   if (!bucket_seconds) {
@@ -437,24 +486,24 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
     pointSql = `${eligibility},
       fine AS MATERIALIZED (
         SELECT b.* FROM eligible e JOIN monitor_tasks t ON t.id=e.id
-        JOIN ${sources.fine} b ON b.node_id=?3 AND b.task_id=t.id AND b.series_id=t.series_id AND b.grain_ms=${size}
+        JOIN ${sources.fine} b ON b.node_id=?3 AND b.task_id=t.id AND b.series_id=t.series_id AND b.grain_ms=${overview?`(CASE WHEN ${traceTask} THEN 30000 ELSE ${size} END)`:size}
         WHERE b.bucket_start BETWEEN (?1/${HOUR_MS})*${HOUR_MS} AND ?2
       ), coverage AS MATERIALIZED (
         SELECT task_id,(bucket_start/${HOUR_MS})*${HOUR_MS} AS hr,SUM(total_count) AS count FROM fine GROUP BY task_id,hr
       ), coarse AS MATERIALIZED (
-        SELECT h.task_id,h.bucket_start,h.latency_sum,h.latency_count,h.packets_sent,h.packets_lost
+        SELECT h.task_id,h.bucket_start,h.latency_sum,h.latency_count,h.packets_sent,h.packets_lost,h.total_count
         FROM eligible e JOIN monitor_tasks t ON t.id=e.id
         JOIN ${sources.hour} h ON h.task_id=t.id AND h.series_id=t.series_id AND h.node_id=?3
         LEFT JOIN coverage c ON c.task_id=h.task_id AND c.hr=h.bucket_start
         WHERE h.bucket_start BETWEEN ?1 AND ?2 AND h.total_count > COALESCE(c.count,0)
       ), points AS (
-        SELECT task_id,bucket_start,latency_sum,latency_count,packets_sent,packets_lost,3600 AS resolution_seconds FROM coarse
+        SELECT task_id,bucket_start,latency_sum,latency_count,packets_sent,packets_lost,total_count,3600 AS resolution_seconds FROM coarse
         UNION ALL
-        SELECT f.task_id,f.bucket_start,f.latency_sum,f.latency_count,f.packets_sent,f.packets_lost,NULL FROM fine f
+        SELECT f.task_id,f.bucket_start,f.latency_sum,f.latency_count,f.packets_sent,f.packets_lost,f.total_count,NULL FROM fine f
         LEFT JOIN coarse c ON c.task_id=f.task_id AND c.bucket_start=(f.bucket_start/${HOUR_MS})*${HOUR_MS}
         WHERE f.bucket_start>=?1 AND c.task_id IS NULL
       )
-      SELECT t.id AS task_id,t.name,t.kind,h.bucket_start,h.resolution_seconds,
+      SELECT t.id AS task_id,t.name,t.kind,t.revision,t.series_id,h.bucket_start,h.resolution_seconds,h.total_count,h.latency_count,
           ROUND(1.0*h.latency_sum/NULLIF(h.latency_count,0),2) AS avg_latency_ms,
           CASE WHEN t.kind='icmp' THEN ${packetLoss('h.packets_sent','h.packets_lost')} END AS packet_loss_pct
       ${scope} LEFT JOIN points h ON h.task_id=t.id WHERE s.id=?3 AND ${nodeFilter}
@@ -468,18 +517,48 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
          AND h.bucket_start BETWEEN ?1 AND ?2
        WHERE s.id=?3 AND ${nodeFilter} GROUP BY t.id,bucket_start ORDER BY ${taskDisplayOrder},bucket_start`;
   }
-  const { results } = await primary(db).prepare(pointSql).bind(start, now, id,...(packed&&bucket_seconds&&previousSources!==emptyMonitorHistorySources?[JSON.stringify(hot?.blocks??{})]:[])).all();
+  let results,overviewBlocks;
+  if (overview && previousSources===emptyMonitorHistorySources) {
+    // One indexed physical row per five-minute block: let the Worker expand
+    // the small summary, not SQLite's join/virtual table for every raw event.
+    ({results:overviewBlocks}=await read.prepare(`SELECT b.at,CASE WHEN ${directOverviewCurrent} THEN b.summary_5m END summary,
+         CASE WHEN ${directOverviewCurrent} THEN NULL ELSE b.events END events
+         FROM monitor_direct_blocks b JOIN servers s ON s.id=b.node_id
+         WHERE b.node_id=?3 AND b.at BETWEEN ?1 AND ?2 AND ${nodeFilter} ORDER BY b.at`)
+      .bind(start,until,id).all());
+    ({results}=await read.prepare(`${eligibility}
+      SELECT t.id task_id,t.name,t.kind,t.series_id,t.revision ${scope}
+      WHERE (?1 IS NOT NULL AND ?2 IS NOT NULL) AND s.id=?3 AND ${nodeFilter} ORDER BY ${taskDisplayOrder}`)
+      .bind(start,until,id).all());
+  } else {
+    ({results}=await read.prepare(pointSql).bind(start,until,id,...(packed&&bucket_seconds&&previousSources!==emptyMonitorHistorySources?
+      [JSON.stringify(hot?.blocks??{})]:[])).all());
+  }
   const byTask = new Map();
   for (const row of results) {
-    if (!byTask.has(row.task_id)) byTask.set(row.task_id, { task_id: row.task_id, name: row.name, kind: row.kind, points: [] });
+    if (!byTask.has(row.task_id)) byTask.set(row.task_id, { task_id: row.task_id, name: row.name, kind: row.kind,
+      ...(view?{series_id:row.series_id,revision:row.revision}:{}), points: [] });
     if (row.bucket_start != null) byTask.get(row.task_id).points.push({
       bucket_start: row.bucket_start, avg_latency_ms: row.avg_latency_ms, packet_loss_pct: row.packet_loss_pct,
-      ...(row.resolution_seconds ? { resolution_seconds: row.resolution_seconds } : {})
+      ...(row.resolution_seconds ? { resolution_seconds: row.resolution_seconds } : {}),
+      ...(overview && row.total_count!=null ? {probe_count:row.total_count,success_count:row.latency_count} : {})
     });
+  }
+  if (overviewBlocks) for (const row of overviewBlocks) {
+    const data=row.summary===null?summarizeDirectBlock(JSON.parse(row.events),until):JSON.parse(row.summary).s;
+    for (const [task,series,_revision,total,delay,ok,sent,lost] of data) {
+      const out=byTask.get(task);
+      // A cosmetic task change increments revision but preserves its prior
+      // series. The same physical direct block belongs to a single epoch.
+      if (!out || out.series_id!==series) continue;
+      out.points.push({bucket_start:row.at,avg_latency_ms:ok?Math.round(100*delay/ok)/100:null,
+        packet_loss_pct:out.kind==='icmp'&&sent?Math.round(10000*lost/sent)/100:null,
+        probe_count:total,success_count:ok});
+    }
   }
   // A NextTrace card shows the latest fresh endpoint result, not an average
   // of the chart's buckets. Keep ICMP/TCP history and rollups unchanged.
-  if ([...byTask.values()].some(task => MONITOR_TRACE_KINDS.includes(task.kind))) {
+  if (repair===null && [...byTask.values()].some(task => MONITOR_TRACE_KINDS.includes(task.kind))) {
     for (const task of byTask.values()) {
       if (MONITOR_TRACE_KINDS.includes(task.kind)) Object.assign(task, {
         latest_packet_loss_pct: null, latest_latency_ms: null, latest_checked_at: null
@@ -499,7 +578,7 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       });
     }
   }
-  if (packed && (directWarm || !bucket_seconds || [...byTask.values()].some(t=>MONITOR_TRACE_KINDS.includes(t.kind)))) {
+  if (packed && repair===null && (directWarm || !bucket_seconds || [...byTask.values()].some(t=>MONITOR_TRACE_KINDS.includes(t.kind)))) {
     const shared=await safeMonitorFleet(packed,[id]);
     if (!shared) for (const task of byTask.values()) {
       // A pre-cutover legacy latest value must not reappear as current
@@ -524,28 +603,38 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       // Append only genuine healthy-path Snapshot observations newer than
       // the archive. This single shared read never triggers a D1 poll or
       // makes up an observation that the Agent did not report.
-      if (directEnabled && bucket_seconds===30 && point.monitor_direct===true) {
+      if (directEnabled && (bucket_seconds===30||overview) && point.monitor_direct===true) {
         const last=out.points.at(-1)?.bucket_start??0;
         const warm=new Map();
+        const preview=[];
         for (const sample of point.link_observations??[]) {
           const [at,ok,sent,lost,latency]=sample;
-          const key=Math.floor(at/30000)*30000;
+          const key=Math.floor(at/size)*size;
           if (!Number.isSafeInteger(at)||at<Math.max(from,now-420000)||at>now||key<=last) continue;
-          const acc=warm.get(key)??{latency:0,n:0,sent:0,lost:0};
+          if (overview) preview.push(sample);
+          const acc=warm.get(key)??{latency:0,n:0,total:0,sent:0,lost:0};
+          acc.total++;
           if (ok&&Number.isFinite(latency)) {acc.latency+=latency;acc.n++;}
           if (Number.isFinite(sent)&&sent>0&&Number.isFinite(lost)) {acc.sent+=sent;acc.lost+=lost;}
           warm.set(key,acc);
         }
+        if (overview && preview.length) out.preview_samples=preview;
         for (const [key,acc] of [...warm].sort(([a],[b])=>a-b)) out.points.push({bucket_start:key,
           avg_latency_ms:acc.n?Math.round(100*acc.latency/acc.n)/100:null,
-          packet_loss_pct:t.kind==='icmp'&&acc.sent?Math.round(10000*acc.lost/acc.sent)/100:null});
+          packet_loss_pct:t.kind==='icmp'&&acc.sent?Math.round(10000*acc.lost/acc.sent)/100:null,
+          ...(overview?{provisional:true,probe_count:acc.total,success_count:acc.n}:{})});
       }
       if (MONITOR_TRACE_KINDS.includes(t.kind) && point.checked_at>=Math.max(out.latest_checked_at??0,now-Math.max(t.interval_seconds*2,180)*1000)) {
         Object.assign(out,{latest_packet_loss_pct:point.ok?loss:null,latest_latency_ms:point.ok?point.latency_ms:null,latest_checked_at:point.checked_at});
       }
     }
   }
-  return { id, hours, bucket_seconds, series: [...byTask.values()] };
+  return { id, hours, bucket_seconds, series: [...byTask.values()],
+    ...(view?{window:{mode:view,through:repair!==null?repair+HOUR_MS:(gap?.through??now),start:Math.ceil(windowFrom/size)*size,replace_from:start,
+      ...(repair!==null?{repair_hour:repair}:{}),
+      ...(gap?{has_more:gap.hasMore}:{})}}:{}),
+    ...(directRevisions?{direct_revisions:directRevisions,repair_supported:true}:{}),
+    ...(view && directWarm && !gap?.hasMore ? {_stream_current_direct:true} : {}) };
 }
 
 export async function readMonitorHistory(db, { id, days, node }, now = Date.now(), packed = null) {
@@ -641,6 +730,39 @@ export async function pruneMonitorHistory(db, now = Date.now(), {paced=false} = 
     SELECT id FROM monitor_tasks WHERE deleted_at<? LIMIT 32
   )`).bind(end).run();
 }
+
+export async function publicTaskLatencyRoster(db,nodes,now=Date.now()) {
+  // One primary SQL snapshot of current policy, visibility and task assignment.
+  // Older settings stores without a site_options row safely use the HTTP fallback.
+  const sql=`WITH public_nodes AS (
+    SELECT s.id,
+      COALESCE(json_extract(policy.value,'$.wss_report_enabled'),
+        (SELECT value FROM settings WHERE key='wss_report_enabled'),'true') AS enabled,
+      COALESCE(json_extract(policy.value,'$.wss_report_hours'),
+        (SELECT value FROM settings WHERE key='wss_report_hours')) AS hours
+    FROM servers s JOIN settings policy ON policy.key='site_options'
+    WHERE s.id IN (SELECT value FROM json_each(?1)) AND ${visibleNode}
+      AND json_valid(policy.value)
+      AND COALESCE(json_extract(policy.value,'$.is_public'),
+        (SELECT value FROM settings WHERE key='is_public'))='true'
+      AND COALESCE(json_extract(policy.value,'$.turnstile_enabled'),
+        (SELECT value FROM settings WHERE key='turnstile_enabled'),'false') IN ('false',0)
+      AND COALESCE((SELECT e.owned FROM monitor_direct_epochs e
+        WHERE e.node_id=s.id AND e.starts<=?2 ORDER BY e.starts DESC LIMIT 1),0)=1
+  ), ranked AS (
+    SELECT s.id node,t.id,t.kind,t.revision,t.series_id, s.enabled, s.hours,
+      ROW_NUMBER() OVER(PARTITION BY s.id ORDER BY t.id) rank
+    FROM public_nodes s JOIN monitor_tasks t
+      ON t.enabled=1 AND t.deleted_at IS NULL AND ${latencyTask} AND (${assignment('t','s.id')})
+  ) SELECT node,id,revision,series_id,enabled,hours FROM ranked
+    WHERE rank<=${MAX_TASKS_PER_NODE} AND kind IN ('tcp','icmp')`;
+  const {results}=await primary(db).prepare(sql).bind(JSON.stringify(nodes),now).all();
+  if (!results.length) return {until:null,tasks:new Set()};
+  const {enabled,hours}=results[0];
+  const until=taskLatencyStreamUntil({is_public:'true',wss_report_enabled:enabled,wss_report_hours:hours},now);
+  return {until,tasks:new Set(until===null?[]:results.map(r=>[r.node,r.id,r.series_id,r.revision].join(':')))};
+}
+
 
 export async function serviceLinkOptions(db) {
   await ensure(db);

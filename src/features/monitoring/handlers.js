@@ -1,16 +1,19 @@
+import { taskLatencyStreamUntil } from './live.js';
 import { directPlansForAgent, directWindow, hasDirectFence, hasDirectSamples, MONITOR_DIRECT_CAPABILITY_HEADER, readDirectControl, setDirectControl, storeDirectBlock } from './direct.js';
 import { monitorSnapshotStub } from './snapshot.js';
-import { packedContext, packedCutover, packedEnd, stubFor } from './packed.js';
+import { HOUR, packedContext, packedCutover, packedEnd, stubFor } from './packed.js';
 import { MONITOR_INTERVAL_CAPABILITY_HEADER } from '../../shared/monitorTiming.js';
 import { checkExtendedMetricHistory } from '../../plugins/advancedHistory/index.js';
 import { checkAuth, hasAppPasswordAccess } from '../../middleware/auth.js';
+import { mergeTaskLatencyRepair, mergeTaskLatencyWindow } from '../../shared/taskLatencyWindow.js';
+import { MonitorLatencyBusyError, readCachedLatency } from './latency-read-cache.js';
 import {
-  MONITOR_ID, MONITOR_SCHEMA, MONITOR_LEASE_SECONDS, MONITOR_TRACE_CAPABILITY_HEADER, MonitorInputError,
+  MONITOR_ID, MONITOR_SCHEMA, MONITOR_LEASE_SECONDS, MONITOR_TRACE_CAPABILITY_HEADER, MONITOR_TRACE_KINDS, MonitorInputError,
   normalizeMonitorTask, normalizeMonitorRemoval, normalizeMonitorReorder, normalizeMonitorHistory, readMonitorResultBatch, parseMonitorResultBatch
 } from './protocol.js';
 import {
   listMonitorTasks, saveMonitorTask, removeMonitorTask, reorderMonitorTasks, isKnownMonitorNode,
-  listMonitorPlan, storeMonitorResults, readMonitorHistory, readNodeLatency
+  listMonitorPlan, storeMonitorResults, readMonitorHistory, readNodeLatency, assertMonitorNodeVisible, monitorLatencyScope
 } from './store.js';
 
 function completeJSON(value, status = 200, headers = {}) {
@@ -59,9 +62,20 @@ export async function handleMonitorLatency(request, env, sys) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const hours = Number(searchParams.get('hours') ?? 24);
-    if (!id || !MONITOR_ID.test(id) || !LATENCY_HOURS.has(hours)) throw new MonitorInputError('monitorInvalidHistory');
+    const view = searchParams.get('view');
+    const grain=searchParams.get('grain');
+    const overview=grain==='300';
+    const cursor = searchParams.get('after');
+    const after = cursor===null?null:Number(cursor);
+    if (!id || !MONITOR_ID.test(id) || !LATENCY_HOURS.has(hours) ||
+        (grain!==null&&(!overview||view===null)) ||
+        (view!==null&&(hours!==24||!['window','tail','repair'].includes(view))) ||
+        (cursor!==null&&(!['tail','repair'].includes(view)||!/^\d{1,16}$/.test(cursor)||!Number.isSafeInteger(after)||after<=0)) ||
+        (view==='repair'&&(after===null||after%HOUR!==0)))
+      throw new MonitorInputError('monitorInvalidHistory');
     const isLoggedIn = await checkAuth(request, env, sys);
-    const canViewPrivate = isLoggedIn || hasAppPasswordAccess(request, sys);
+    const viaApp = !isLoggedIn && hasAppPasswordAccess(request,sys);
+    const canViewPrivate = isLoggedIn || viaApp;
     if (hours === 720) {
       const denied = await checkExtendedMetricHistory(env.DB, hours, isLoggedIn);
       if (denied) return denied;
@@ -69,8 +83,83 @@ export async function handleMonitorLatency(request, env, sys) {
     if ((sys.is_public !== 'true' || hours > 24) && !canViewPrivate) {
       return completeJSON({ error: 'Unauthorized', code: 401 }, 401);
     }
-    return completeJSON(await readNodeLatency(env.DB, id, hours, canViewPrivate, Date.now(), packedContext(env)));
-  } catch (error) { return failure(error); }
+    if (!view && hours!==24) return completeJSON(await readNodeLatency(env.DB,id,hours,canViewPrivate,Date.now(),packedContext(env)));
+    // Old clients still send plain 24h requests; the warm Worker bridges them.
+    const compat=!view;
+    const access=isLoggedIn?'session':viaApp?'app-password':'public';
+    const {DB}=env;
+    const now=Date.now();
+    const packed=packedContext(env,now);
+    const repair=view==='repair'?after:null;
+    if(repair!==null&&repair+HOUR>now) throw new MonitorInputError('monitorInvalidHistory');
+    if(after!==null&&after>now) throw new MonitorInputError('monitorInvalidHistory');
+    if(after!==null&&(repair===null?after:repair+HOUR)<=now-24*HOUR) {
+      await assertMonitorNodeVisible(DB,id,canViewPrivate);
+      throw new MonitorInputError('monitorLatencyGapExpired',409);
+    }
+    // Paused viewers resume at their cursor. Group all cursors in the same
+    // hour into one canonical cached chunk; never scan over 60 min per chunk.
+    const gapStart=view==='tail'&&after!==null?Math.floor(after/HOUR)*HOUR:null;
+    const through=gapStart===null?now:Math.min(now,gapStart+HOUR);
+    const gap=gapStart===null?null:{from:gapStart,through,hasMore:through<now};
+    // Every request has already passed authentication. Give the waiting
+    // request's current primary visibility the final say even on a cache hit.
+    const roster=await monitorLatencyScope(DB,id,canViewPrivate);
+    const read=(mode,at=through,chunk=gap,hour=repair)=>readNodeLatency(
+      DB,id,hours,canViewPrivate,chunk?.hasMore?at-1:at,packed,mode,chunk,hour,false,overview);
+    // Old tabs do not understand cursors: retain one canonical seed in the
+    // same bounded cache. While it is warm they get the same five-minute
+    // tail/repair algorithm and their original JSON shape, not a 24h rescan.
+    let body=await readCachedLatency(DB,`${access}:${id}:${hours}:${overview?'5m':'raw'}:${view??"plain24"}:${repair??gapStart??""}:${roster}`,
+      async prior=>{
+        let payload;
+        if (compat && prior) {
+          const previous=JSON.parse(prior);
+          const tail=await read('tail');
+          payload=mergeTaskLatencyWindow(previous,tail);
+          const hour=payload?.repair_hours?.[0];
+          if (hour!==undefined) {
+            const patch=await read('repair',now,null,hour);
+            payload=mergeTaskLatencyRepair(payload,patch,hour)??payload;
+          }
+        }
+        payload??=await read(view??'window');
+        const ids=payload.series.map(t=>[t.task_id,t.series_id,t.revision]).sort(([a],[b])=>a<b?-1:a>b?1:0);
+        if (JSON.stringify(ids)!==JSON.stringify(JSON.parse(roster)[1])) throw new MonitorLatencyBusyError();
+        return payload;
+      },Date.now,compat?(packed?5*60_000:0):undefined,compat?15*60_000:undefined);
+    if (compat) {
+      const {window,direct_revisions,repair_supported,repair_hours,_stream_current_direct,series,...plain}=JSON.parse(body);
+      // An old renderer treats NextTrace's latest endpoint loss as live, not
+      // as a five-minute historical aggregate. Refresh only the indexed
+      // latest values (and existing snapshot), never re-expand history.
+      if (packed && window?.through!==now && series.some(t=>MONITOR_TRACE_KINDS.includes(t.kind))) {
+        const fresh=await readNodeLatency(DB,id,24,canViewPrivate,now,packed,null,null,null,true);
+        const values=new Map(fresh.series.map(t=>[t.task_id,t]));
+        for(const task of series) if (MONITOR_TRACE_KINDS.includes(task.kind)) {
+          const t=values.get(task.task_id);
+          task.latest_packet_loss_pct=t?.latest_packet_loss_pct??null;
+          task.latest_latency_ms=t?.latest_latency_ms??null;
+          task.latest_checked_at=t?.latest_checked_at??null;
+        }
+      }
+      body=JSON.stringify({...plain,series:series.map(({series_id,revision,...task})=>task)});
+    }
+    if (roster!==await monitorLatencyScope(DB,id,canViewPrivate)) throw new MonitorLatencyBusyError();
+    if (!compat) {
+      const publicNode=String(JSON.parse(roster)[0])==='0';
+      const {_stream_current_direct, ...windowed}=JSON.parse(body);
+      const until=publicNode && env.METRICS_BROADCASTER && view!=='repair' &&
+        _stream_current_direct && windowed.series.some(t=>t.kind==='tcp'||t.kind==='icmp')
+        ? taskLatencyStreamUntil(sys,now) : null;
+      body=JSON.stringify({...windowed,live_ws_until:until});
+    }
+    return new Response(body,{headers:{'Content-Type':'application/json','Cache-Control':'private, no-store'}});
+  } catch (error) {
+    if (error instanceof MonitorLatencyBusyError)
+      return completeJSON({error:'monitorUnavailable',code:503},503,{'Retry-After':'30'});
+    return failure(error);
+  }
 }
 
 async function agentAuthorized(header, secret) {
@@ -165,7 +254,7 @@ function inlineMonitorAck(events, receipt, id) {
 
 // The old lanes retain their existing receipts. The new compact archive
 // ACK represents the entire hash-matched validated batch, never a subset.
-export async function persistMonitoringFrame(env,node,input,backlog,historyCheck,direct,now=Date.now(),checkActive=null) {
+export async function persistMonitoringFrame(env,node,input,backlog,historyCheck,direct,now=Date.now(),checkActive=null,capturePreview=null) {
   const legacy=await persistInlineMonitorReport(env,node,input,backlog,historyCheck,now,checkActive);
   if (!direct || !MONITOR_ID.test(node) || !packedContext(env,now)) return legacy;
   const saved={};
@@ -174,7 +263,7 @@ export async function persistMonitoringFrame(env,node,input,backlog,historyCheck
     if (!await isKnownMonitorNode(env.DB,node) || !await hasDirectFence(env,node,now)) return legacy;
     checkActive?.();
     if (direct.live) {
-      try { saved.directPreview=await publishDirectPreview(env,node,direct.live,now,checkActive); }
+      try { saved.directPreview=await publishDirectPreview(env,node,direct.live,now,checkActive,capturePreview); }
       catch { /* archive ACK does not depend on snapshot success */ }
     }
     checkActive?.();
@@ -189,7 +278,7 @@ export async function persistMonitoringFrame(env,node,input,backlog,historyCheck
   return legacy||saved.directArchive||saved.directPreview ? {...legacy,...saved} : null;
 }
 
-async function publishDirectPreview(env,node,live,now,checkActive) {
+async function publishDirectPreview(env,node,live,now,checkActive,capturePreview) {
   const samples=inlineMonitorEvents(live,false);
   if (!samples || samples.some(r=>r.checked_at<now-600000||r.checked_at>now+60000)) return null;
   const stamps=samples.map(r=>r.checked_at);
@@ -214,7 +303,11 @@ async function publishDirectPreview(env,node,live,now,checkActive) {
     ...(checkActive?{}:{signal:AbortSignal.timeout(1500)})
   });
   checkActive?.();
-  return response?.ok ? live.id : null;
+  if (!response?.ok) return null;
+  // Only authenticated, validated preview samples from the WSS path can
+  // feed the chart. Optional presentation must never change the normal ACK.
+  try { capturePreview?.({samples,roster:current}); } catch {}
+  return live.id;
 }
 
 export async function persistInlineMonitorReport(env, node, input, backlog, historyCheck, now = Date.now(), checkActive = null) {

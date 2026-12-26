@@ -1,3 +1,5 @@
+import { liveLatencyRows,taskLatencySocketScope } from '../features/monitoring/live.js';
+import { publicTaskLatencyRoster } from '../features/monitoring/store.js';
 import { TrafficPreview } from "../utils/trafficPreview.js";
 import { supportsPreciseTrafficReset, supportsTrafficRecurrence, supportsExpiryTrafficReset } from '../shared/traffic-reset-schedule.js';
 // Durable Object: 服务器监控指标广播中心
@@ -1524,8 +1526,19 @@ export class MetricsBroadcaster {
     if (data.monitor_live || data.monitor_direct) {
       // Normal preview and receipt have already been sent. Storage and its
       // separate receipt can't reset report pacing or live failure state.
-      const replay = persistMonitoringFrame(this.env, context.serverId, data.monitor_live, data.monitor_replay, data.monitor_replay_check, data.monitor_direct)
-        .then(ack => { if (ack) this._sendWsJson(ws, {type:'monitor_inline_ack', ...ack}); })
+      let preview;
+      const beforeGate=Number(attachment.wssScheduleCheckAfter);
+      const capture=data.monitor_direct?.live && Number.isSafeInteger(beforeGate) &&
+        Date.now()<beforeGate && this._taskLatencyViewers(context.serverId).length
+        ? frame=>{preview=frame;} : null;
+      const replay = persistMonitoringFrame(this.env, context.serverId, data.monitor_live, data.monitor_replay,
+        data.monitor_replay_check, data.monitor_direct, reportTs, null, capture)
+        .then(async ack => {
+          if (!ack) return;
+          this._sendWsJson(ws, {type:'monitor_inline_ack', ...ack});
+          if (preview && Date.now()<beforeGate)
+            await this._broadcastTaskLatency(context.serverId,preview);
+        })
         .catch(() => {});
       if (typeof this.state.waitUntil === 'function') this.state.waitUntil(replay);
       else await replay;
@@ -1644,7 +1657,7 @@ export class MetricsBroadcaster {
       this.state.acceptWebSocket(server);
 
       // 将订阅 scope 和空 serverIds 附加到 WebSocket（休眠后仍保留）
-      server.serializeAttachment({ scope, serverIds: [] });
+      server.serializeAttachment({ scope, serverIds: [], latencyScope:scope==='all'?null:scope });
 
       // Count the newly accepted browser before sending its first frame.
       const visitors = this._getOnlineVisitorSockets();
@@ -2227,6 +2240,33 @@ export class MetricsBroadcaster {
     }
   }
 
+  _taskLatencyViewers(node) {
+    return this._getFrontendWebSockets().filter(ws=>{
+      const a=ws.deserializeAttachment()??{};
+      return a.latencyNode===node && taskLatencySocketScope(a,{node})===node;
+    });
+  }
+
+  async _broadcastTaskLatency(node,preview) {
+    const viewers=this._taskLatencyViewers(node);
+    if (!viewers.length) return;
+    try {
+      // No HTTP reports enter here, and no extra DO request or connection
+      // is used. The primary DB verifies schedule, visibility and roster
+      // together before any sample is projected or sent to a browser.
+      const {until,tasks}=await publicTaskLatencyRoster(this.env.DB,[node]);
+      if (until===null || Date.now()>=until || !tasks.size) return;
+      const live=liveLatencyRows(preview.samples,preview.roster).filter(row=>tasks.has([node,...row.slice(0,3)].join(':')));
+      if (!live.length) return;
+      const body=JSON.stringify({type:'taskLatency',node,live,archive:[]});
+      for (const ws of viewers) {
+        const a=ws.deserializeAttachment()??{};
+        if (a.latencyNode!==node || !taskLatencySocketScope(a,{node})) continue;
+        try { ws.send(body); } catch {}
+      }
+    } catch { /* no optional chart failure is an Agent error */ }
+  }
+
   async webSocketMessage(ws, message) {
     const attachment = ws.deserializeAttachment() || {};
     if (attachment.kind === AGENT_REPORT_KIND) {
@@ -2242,6 +2282,17 @@ export class MetricsBroadcaster {
     // 保留处理扩展消息的入口
     try {
       const msg = JSON.parse(message || '{}');
+      if (msg?.type==='taskLatencySubscribe') {
+        const node=taskLatencySocketScope(attachment,msg);
+        if (!node) return;
+        ws.serializeAttachment({...attachment,latencyNode:node});
+        this._sendWsJson(ws,{type:'taskLatencyReady',node});
+        return;
+      }
+      if (msg?.type==='taskLatencyUnsubscribe') {
+        ws.serializeAttachment({...attachment,latencyNode:null});
+        return;
+      }
       if (msg && msg.type === 'subscribe') {
         const current = ws.deserializeAttachment() || {};
         const rawScope = this._getSubscribeScope(msg, current);
@@ -2263,7 +2314,9 @@ export class MetricsBroadcaster {
         }
 
         const serverIds = normalizedServerIds.ids;
-        ws.serializeAttachment({ scope, serverIds });
+        const latencyScope=current.latencyScope??null;
+        ws.serializeAttachment({ scope, serverIds, latencyScope,
+          latencyNode:current.latencyNode===scope&&latencyScope===scope&&serverIds.includes(scope)?scope:null });
         try {
           ws.send(JSON.stringify({
             type: 'subscribed',

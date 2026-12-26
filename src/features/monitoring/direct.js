@@ -15,7 +15,7 @@ const statements = [
 
   'CREATE TABLE IF NOT EXISTS monitor_direct_epochs (node_id TEXT NOT NULL, starts INTEGER NOT NULL, owned INTEGER NOT NULL CHECK(owned IN (0,1)), roster TEXT NOT NULL, PRIMARY KEY(node_id,starts)) WITHOUT ROWID',
   'CREATE INDEX IF NOT EXISTS monitor_direct_owned_starts ON monitor_direct_epochs(node_id,starts) WHERE owned=1',
-  'CREATE TABLE IF NOT EXISTS monitor_direct_blocks (node_id TEXT NOT NULL, at INTEGER NOT NULL, epoch INTEGER NOT NULL, events TEXT NOT NULL CHECK(length(CAST(events AS BLOB))<=131072), PRIMARY KEY(node_id,at)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS monitor_direct_blocks (node_id TEXT NOT NULL, at INTEGER NOT NULL, epoch INTEGER NOT NULL, events TEXT NOT NULL CHECK(length(CAST(events AS BLOB))<=131072), summary_5m TEXT, PRIMARY KEY(node_id,at)) WITHOUT ROWID',
   'CREATE INDEX IF NOT EXISTS monitor_direct_blocks_age ON monitor_direct_blocks(at)',
   'CREATE TABLE IF NOT EXISTS monitor_direct_hours (node_id TEXT NOT NULL, at INTEGER NOT NULL, summary TEXT NOT NULL, PRIMARY KEY(node_id,at)) WITHOUT ROWID',
   'CREATE INDEX IF NOT EXISTS monitor_direct_hours_age ON monitor_direct_hours(at)',
@@ -32,7 +32,20 @@ const initial = Object.freeze({ starts:0,d1:false,tasks:Object.freeze([]) });
 export async function ensureDirect(db) {
   let ready=schemas.get(db);
   if (!ready) {
-    ready=db.batch(statements.map(sql=>db.prepare(sql))).catch(err=>{schemas.delete(db);throw err;});
+    ready=(async()=>{
+      await db.batch(statements.map(sql=>db.prepare(sql)));
+      const exists=()=>db.prepare("SELECT 1 FROM pragma_table_info('monitor_direct_blocks') WHERE name='summary_5m'").first();
+      if (!await exists()) {
+        try { await db.prepare('ALTER TABLE monitor_direct_blocks ADD COLUMN summary_5m TEXT').run(); }
+        catch (err) { if (!await exists()) throw err; } // concurrent Worker migrated first
+      }
+      // Old rollout/rollback binaries can change events without touching the
+      // new column. Invalidate even an equal-length legacy overwrite.
+      await db.prepare(`CREATE TRIGGER IF NOT EXISTS monitor_direct_summary_invalidate
+        AFTER UPDATE OF events ON monitor_direct_blocks
+        WHEN new.events<>old.events AND new.summary_5m IS NOT NULL AND new.summary_5m=old.summary_5m
+        BEGIN UPDATE monitor_direct_blocks SET summary_5m=NULL WHERE node_id=new.node_id AND at=new.at; END`).run();
+    })().catch(err=>{schemas.delete(db);throw err;});
     schemas.set(db,ready);
   }
   await ready;
@@ -221,13 +234,38 @@ export async function assignDirectEpoch(db,node,tasks,wanted,now,allowNew=true) 
   return decode({starts,owned:Number(d1),roster});
 }
 
-const mergeSQL=`INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)
- ON CONFLICT(node_id,at) DO UPDATE SET events=json_patch(monitor_direct_blocks.events,(
- SELECT json_group_object(incoming.key,json(incoming.value)) FROM json_each(excluded.events) incoming
- WHERE (monitor_direct_blocks.events -> ('$."' || incoming.key || '"')) IS NULL))
+// The same physical row atomically holds exact sums and the authoritative
+// deduped events. The length guard also detects append-only writes by an old
+// Worker during a rolling deployment (and allows an exact raw fallback).
+const additionSQL=`SELECT json_group_object(incoming.key,json(incoming.value)) FROM json_each(excluded.events) incoming
+ WHERE (monitor_direct_blocks.events -> ('$."' || incoming.key || '"')) IS NULL`;
+const mergedSQL=`json_patch(monitor_direct_blocks.events,(${additionSQL}))`;
+const summarySQL=`(SELECT json_object('n',length(CAST(body.p AS BLOB)),'s',json((
+   SELECT json_group_array(json_array(task,series,revision,total,latency,ok,sent,lost)) FROM (
+     SELECT j.value->>0 task,j.value->>1 series,j.value->>2 revision,COUNT(*) total,
+     SUM(CASE WHEN j.value->>4=1 THEN j.value->>5 ELSE 0 END) latency,SUM(j.value->>4) ok,
+     SUM(COALESCE(j.value->>6,0)) sent,SUM(COALESCE(j.value->>7,0)) lost
+     FROM json_each(body.p) j GROUP BY 1,2,3 ORDER BY 1,2,3
+   )))) FROM (SELECT ${mergedSQL} p) AS body)`;
+const mergeSQL=`INSERT INTO monitor_direct_blocks(node_id,at,epoch,events,summary_5m) VALUES (?,?,?,?,?)
+ ON CONFLICT(node_id,at) DO UPDATE SET events=${mergedSQL}, summary_5m=${summarySQL}
  WHERE monitor_direct_blocks.epoch=excluded.epoch AND EXISTS(
  SELECT 1 FROM json_each(excluded.events) incoming
  WHERE (monitor_direct_blocks.events -> ('$."' || incoming.key || '"')) IS NULL)`;
+
+export function summarizeDirectBlock(rows,before=Infinity) {
+  const groups=new Map();
+  for (const [task,series,revision,at,ok,delay,sent,lost] of Object.values(rows)) {
+    if (at>before) continue;
+    const key=task+':'+series+':'+revision;
+    const a=groups.get(key)??[task,series,revision,0,0,0,0,0];
+    a[3]++; if (ok) {a[4]+=delay;a[5]++;}
+    a[6]+=sent??0;a[7]+=lost??0;
+    groups.set(key,a);
+  }
+  return [...groups.values()].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:a[1]-b[1]||a[2]-b[2]);
+}
+
 const identity = r => ({id:r.id,revision:r.revision,checked_at:r.checked_at});
 
 export async function directDigest(input) {
@@ -261,7 +299,8 @@ export async function storeDirectBlock(db,node,input,now) {
   if (events.length>MAX_HISTORY_ROWS || encoder.encode(payload).byteLength>maxStorageBytes) throw malformed();
   // Once the bucket is closed its persisted epoch cannot be changed.
   // A retry of exactly committed identities does not consume a row write.
-  const result=await db.prepare(mergeSQL).bind(node,at,input.epoch,payload).run();
+  const frozen=JSON.stringify({n:encoder.encode(payload).byteLength,s:summarizeDirectBlock(records)});
+  const result=await db.prepare(mergeSQL).bind(node,at,input.epoch,payload,frozen).run();
   if (!result.meta?.changes) {
     // An unexpected conflicting stored fixture / bad prior migration is not
     // an ACK. Distinguish it from an exact idempotent replay without turning
