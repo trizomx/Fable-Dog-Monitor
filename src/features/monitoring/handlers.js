@@ -55,6 +55,7 @@ export const monitorAdminActions = {
 };
 
 export const MONITOR_LATENCY_PATH = '/api/monitor/latency';
+const LATENCY_SEED_EDGES = [0,2,5,8,11,14,17,20,22];
 const LATENCY_HOURS = new Set([0.167, 0.5, 1, 6, 12, 24, 48, 96, 168, 720]);
 
 export async function handleMonitorLatency(request, env, sys) {
@@ -62,9 +63,16 @@ export async function handleMonitorLatency(request, env, sys) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const hours = Number(searchParams.get('hours') ?? 24);
-    const view = searchParams.get('view');
+    const wireView=searchParams.get('view');
+    const view = wireView==='seed'?'window':wireView;
     const grain=searchParams.get('grain');
     const overview=grain==='300';
+    const partParam=searchParams.get('part'), anchorParam=searchParams.get('anchor');
+    const part=partParam===null?null:Number(partParam);
+    if ((partParam!==null && (view!=='window' || overview || !/^[0-8]$/.test(partParam))) ||
+        (anchorParam!==null && (part===null || !/^\d{1,16}$/.test(anchorParam))) ||
+        (part!==null && part!==0 && anchorParam===null) ||
+        ((wireView==='seed')!==(part!==null && part>0))) throw new MonitorInputError('monitorInvalidHistory');
     const cursor = searchParams.get('after');
     const after = cursor===null?null:Number(cursor);
     if (!id || !MONITOR_ID.test(id) || !LATENCY_HOURS.has(hours) ||
@@ -89,6 +97,17 @@ export async function handleMonitorLatency(request, env, sys) {
     const access=isLoggedIn?'session':viaApp?'app-password':'public';
     const {DB}=env;
     const now=Date.now();
+    const anchor=part===null?null:anchorParam===null?Math.floor(now/10_000)*10_000:Number(anchorParam);
+    if (anchor!==null && (!Number.isSafeInteger(anchor) || anchor%10_000 || anchor>now || anchor<now-2*60_000))
+      throw new MonitorInputError('monitorInvalidHistory');
+    const hour=anchor===null?null:Math.floor(anchor/HOUR)*HOUR;
+    // Half-open older edges, with a current inclusive endpoint. Aligned UTC
+    // interior hours keep coarse coverage and exact raw samples continuous.
+    const slice=part===null?null:{
+      index:part,count:LATENCY_SEED_EDGES.length,anchor,
+      from:part===LATENCY_SEED_EDGES.length-1?Math.ceil((anchor-24*HOUR)/30_000)*30_000:hour-LATENCY_SEED_EDGES[part+1]*HOUR,
+      until:part===0?anchor:hour-LATENCY_SEED_EDGES[part]*HOUR-1,
+    };
     const packed=packedContext(env,now);
     const repair=view==='repair'?after:null;
     if(repair!==null&&repair+HOUR>now) throw new MonitorInputError('monitorInvalidHistory');
@@ -105,12 +124,15 @@ export async function handleMonitorLatency(request, env, sys) {
     // Every request has already passed authentication. Give the waiting
     // request's current primary visibility the final say even on a cache hit.
     const roster=await monitorLatencyScope(DB,id,canViewPrivate);
+    const rosterScope=JSON.parse(roster);
+    const liveUntil=!compat && rosterScope[0]==='0' && env.METRICS_BROADCASTER && view!=='repair'
+      ? taskLatencyStreamUntil(sys,now) : null;
     const read=(mode,at=through,chunk=gap,hour=repair)=>readNodeLatency(
-      DB,id,hours,canViewPrivate,chunk?.hasMore?at-1:at,packed,mode,chunk,hour,false,overview);
+      DB,id,hours,canViewPrivate,slice?.anchor??(chunk?.hasMore?at-1:at),packed,mode,chunk,hour,false,overview,slice);
     // Old tabs do not understand cursors: retain one canonical seed in the
     // same bounded cache. While it is warm they get the same five-minute
     // tail/repair algorithm and their original JSON shape, not a 24h rescan.
-    let body=await readCachedLatency(DB,`${access}:${id}:${hours}:${overview?'5m':'raw'}:${view??"plain24"}:${repair??gapStart??""}:${roster}`,
+    let body=await readCachedLatency(DB,`${access}:${id}:${hours}:${overview?'5m':'raw'}:${view??"plain24"}:${repair??gapStart??""}:${anchor??""}:${part??""}:${liveUntil??""}:${roster}`,
       async prior=>{
         let payload;
         if (compat && prior) {
@@ -125,8 +147,15 @@ export async function handleMonitorLatency(request, env, sys) {
         }
         payload??=await read(view??'window');
         const ids=payload.series.map(t=>[t.task_id,t.series_id,t.revision]).sort(([a],[b])=>a<b?-1:a>b?1:0);
-        if (JSON.stringify(ids)!==JSON.stringify(JSON.parse(roster)[1])) throw new MonitorLatencyBusyError();
-        return payload;
+        if (JSON.stringify(ids)!==JSON.stringify(rosterScope[1])) throw new MonitorLatencyBusyError();
+        if (compat) return payload;
+        // Include schedule in the scoped cache key and serialize the raw
+        // chart once. Re-parsing a full-day body only to append lease metadata
+        // is observable CPU/heap overhead with every historical response.
+        const {_stream_current_direct,...windowed}=payload;
+        if (slice) windowed.window={...windowed.window,seed_part:slice.index,seed_count:slice.count,seed_end:slice.until};
+        return {...windowed,live_ws_until:_stream_current_direct &&
+          windowed.series.some(t=>t.kind==='tcp'||t.kind==='icmp')?liveUntil:null};
       },Date.now,compat?(packed?5*60_000:0):undefined,compat?15*60_000:undefined);
     if (compat) {
       const {window,direct_revisions,repair_supported,repair_hours,_stream_current_direct,series,...plain}=JSON.parse(body);
@@ -146,14 +175,6 @@ export async function handleMonitorLatency(request, env, sys) {
       body=JSON.stringify({...plain,series:series.map(({series_id,revision,...task})=>task)});
     }
     if (roster!==await monitorLatencyScope(DB,id,canViewPrivate)) throw new MonitorLatencyBusyError();
-    if (!compat) {
-      const publicNode=String(JSON.parse(roster)[0])==='0';
-      const {_stream_current_direct, ...windowed}=JSON.parse(body);
-      const until=publicNode && env.METRICS_BROADCASTER && view!=='repair' &&
-        _stream_current_direct && windowed.series.some(t=>t.kind==='tcp'||t.kind==='icmp')
-        ? taskLatencyStreamUntil(sys,now) : null;
-      body=JSON.stringify({...windowed,live_ws_until:until});
-    }
     return new Response(body,{headers:{'Content-Type':'application/json','Cache-Control':'private, no-store'}});
   } catch (error) {
     if (error instanceof MonitorLatencyBusyError)

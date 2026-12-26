@@ -1,3 +1,4 @@
+import { appendDirectFinePoints } from './direct-fine.js';
 import { taskLatencyStreamUntil } from './live.js';
 import { summarizeDirectBlock,directHistorySpans, hasDirectFence, ensureDirect, neededLegacyHotNodes } from './direct.js';
 import { MonitorSnapshotUnavailable, readMonitorFleet } from './snapshot.js';
@@ -420,7 +421,7 @@ async function directLatencyRevisions(read,id,from,to) {
 
 const directOverviewCurrent="b.summary_5m IS NOT NULL AND b.at+299999<=?2 AND json_extract(b.summary_5m,'$.n')=length(CAST(b.events AS BLOB))";
 
-export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.now(), packed = null, view = null, gap = null, repair = null, latestOnly = false, overview = false) {
+export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.now(), packed = null, view = null, gap = null, repair = null, latestOnly = false, overview = false, slice = null) {
   const read = primary(db);
   // The visibility check also runs in the series query, including when
   // visibility changes while a result is being calculated.
@@ -439,21 +440,21 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
   const windowFrom=(gap?.through??now)-hours*HOUR_MS;
   // Whole-hour replacement lets legacy hourly fallbacks and fine observations
   // agree with a full query. Minimum overlap covers sealing and ordinary delay.
-  const from=repair!==null?Math.max(repair,windowFrom):gap?.from??(view==='tail'?floorHour(now-15*60_000):windowFrom);
+  const from=slice?slice.from:repair!==null?Math.max(repair,windowFrom):gap?.from??(view==='tail'?floorHour(now-15*60_000):windowFrom);
   // Clip both physical JSON sources and the final points/coverage SQL. A
   // repair may overlap the left edge of the 24h window, but doesn't widen it.
-  const until=repair!==null?repair+HOUR_MS-1:now;
+  const until=slice?slice.until:repair!==null?repair+HOUR_MS-1:now;
   if (packed) await ensurePacked(db);
   const earliest=floorHour(repair!==null?from:Math.min(from,now-2*HOUR_MS));
   const directSchema=packed && !latestOnly && await hasDirectFence({ ...packed.env,DB:packed.env?.DB??db },id,now);
   // Read this before the point query: a concurrent replay may still cause
   // one redundant repair, but cannot mark unseen data as synchronized.
-  const directRevisions=view&&!gap&&directSchema
+  const directRevisions=view&&!gap&&directSchema&&(!slice||slice.index===0)
     ?await directLatencyRevisions(read,id,repair??windowFrom,until):undefined;
   const spans=directSchema?await directHistorySpans(db,id,earliest,until):null;
   const directEnabled=Boolean(spans?.direct.length);
   const hotFrom=now-2*HOUR_MS;
-  const directWarm=repair===null&&Boolean(spans?.direct.some(([,hi])=>hi>=now-420000));
+  const directWarm=repair===null&&(!slice||slice.index===0)&&Boolean(spans?.direct.some(([,hi])=>hi>=now-420000));
   const needsLegacyHot=Boolean(bucket_seconds&&packed&&until>=hotFrom&&(!directEnabled||spans.legacy.some(([,hi])=>hi>=hotFrom)));
   const hot = needsLegacyHot?await readHot(packed,id,now-2*HOUR_MS):null;
   if (hot) {
@@ -517,15 +518,21 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
          AND h.bucket_start BETWEEN ?1 AND ?2
        WHERE s.id=?3 AND ${nodeFilter} GROUP BY t.id,bucket_start ORDER BY ${taskDisplayOrder},bucket_start`;
   }
-  let results,overviewBlocks;
-  if (overview && previousSources===emptyMonitorHistorySources) {
+  let results,overviewBlocks,directFineBlocks;
+  const workerFine=hours===24 && size===30_000 && previousSources===emptyMonitorHistorySources &&
+    (Boolean(slice)||view==='tail'||view==='repair');
+  if ((overview && previousSources===emptyMonitorHistorySources)||workerFine) {
     // One indexed physical row per five-minute block: let the Worker expand
     // the small summary, not SQLite's join/virtual table for every raw event.
-    ({results:overviewBlocks}=await read.prepare(`SELECT b.at,CASE WHEN ${directOverviewCurrent} THEN b.summary_5m END summary,
-         CASE WHEN ${directOverviewCurrent} THEN NULL ELSE b.events END events
+    const columns=workerFine?'b.at,b.events':`b.at,CASE WHEN ${directOverviewCurrent} THEN b.summary_5m END summary,
+         CASE WHEN ${directOverviewCurrent} THEN NULL ELSE b.events END events`;
+    const physicalStart=workerFine?Math.floor(start/300_000)*300_000:start;
+    const {results:blocks}=await read.prepare(`SELECT ${columns}
          FROM monitor_direct_blocks b JOIN servers s ON s.id=b.node_id
          WHERE b.node_id=?3 AND b.at BETWEEN ?1 AND ?2 AND ${nodeFilter} ORDER BY b.at`)
-      .bind(start,until,id).all());
+      .bind(physicalStart,until,id).all();
+    if (workerFine) directFineBlocks=blocks;
+    else overviewBlocks=blocks;
     ({results}=await read.prepare(`${eligibility}
       SELECT t.id task_id,t.name,t.kind,t.series_id,t.revision ${scope}
       WHERE (?1 IS NOT NULL AND ?2 IS NOT NULL) AND s.id=?3 AND ${nodeFilter} ORDER BY ${taskDisplayOrder}`)
@@ -544,6 +551,7 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       ...(overview && row.total_count!=null ? {probe_count:row.total_count,success_count:row.latency_count} : {})
     });
   }
+  if (directFineBlocks) appendDirectFinePoints(directFineBlocks,results,byTask,start,until);
   if (overviewBlocks) for (const row of overviewBlocks) {
     const data=row.summary===null?summarizeDirectBlock(JSON.parse(row.events),until):JSON.parse(row.summary).s;
     for (const [task,series,_revision,total,delay,ok,sent,lost] of data) {
@@ -558,7 +566,7 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
   }
   // A NextTrace card shows the latest fresh endpoint result, not an average
   // of the chart's buckets. Keep ICMP/TCP history and rollups unchanged.
-  if (repair===null && [...byTask.values()].some(task => MONITOR_TRACE_KINDS.includes(task.kind))) {
+  if (repair===null && (!slice||slice.index===0) && [...byTask.values()].some(task => MONITOR_TRACE_KINDS.includes(task.kind))) {
     for (const task of byTask.values()) {
       if (MONITOR_TRACE_KINDS.includes(task.kind)) Object.assign(task, {
         latest_packet_loss_pct: null, latest_latency_ms: null, latest_checked_at: null
@@ -578,7 +586,7 @@ export async function readNodeLatency(db, id, hours, canViewPrivate, now = Date.
       });
     }
   }
-  if (packed && repair===null && (directWarm || !bucket_seconds || [...byTask.values()].some(t=>MONITOR_TRACE_KINDS.includes(t.kind)))) {
+  if (packed && repair===null && (!slice||slice.index===0) && (directWarm || !bucket_seconds || [...byTask.values()].some(t=>MONITOR_TRACE_KINDS.includes(t.kind)))) {
     const shared=await safeMonitorFleet(packed,[id]);
     if (!shared) for (const task of byTask.values()) {
       // A pre-cutover legacy latest value must not reappear as current
