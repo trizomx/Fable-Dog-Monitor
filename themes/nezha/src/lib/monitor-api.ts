@@ -379,14 +379,24 @@ export function liveUrl(id: string | null) {
 	return url;
 }
 
+export type TaskLatencyView = "window" | "tail" | "repair";
 export type TaskLatencyResponse = {
+	live_ws_until?: number | null;
 	id: string;
 	hours: number;
 	bucket_seconds: number;
+	window?: { mode: TaskLatencyView; through: number; start: number; replace_from: number; has_more?: boolean; repair_hour?: number };
+	repair_supported?: boolean;
+	/** Client-local pending reconciliation, never sent to the server. */
+	repair_hours?: number[];
+	direct_revisions?: [hour: number, sealedPoints: number | null, dirtyGeneration: number | null][];
 	series: {
 		task_id: string;
+		series_id?: number;
+	revision?: number;
 		name: string;
 		kind?: "tcp" | "icmp" | "nexttrace_tcp" | "nexttrace_icmp" | "nexttrace_udp";
+		preview_samples?: [at:number,ok:number,sent:number|null,lost:number|null,latency:number|null][];
 		latest_packet_loss_pct?: number | null;
 		latest_latency_ms?: number | null;
 		points: {
@@ -394,34 +404,25 @@ export type TaskLatencyResponse = {
 			avg_latency_ms: number | null;
 			packet_loss_pct?: number | null;
 			resolution_seconds?: number;
+			provisional?: boolean;
+			probe_count?: number;
+			success_count?: number;
 		}[];
 	}[];
 };
 
-export function taskLatencyQuery(
-	id: string,
-	period: "1d" | "7d" | "30d",
-	scope: string,
-) {
-	const hours = { "1d": "24", "7d": "168", "30d": "720" }[period];
-	return {
-		queryKey: [
-			"monitor-task-latency-v1",
-			monitorOrigin,
-			scope,
-			id,
-			hours,
-		] as const,
-		queryFn: ({ signal }: { signal: AbortSignal }) =>
-			read<TaskLatencyResponse>(
-				`/api/monitor/latency?${new URLSearchParams({ id, hours })}`,
-				signal,
-			),
-		gcTime: period === "1d" ? 60_000 : 0,
-		staleTime: 60_000,
-		// Reopening the network panel should pick up a recent admin reorder.
-		refetchOnMount: "always" as const,
-		refetchInterval: 60_000,
-		retry: false,
-	};
+export type TaskLatencyPeriod = "1d" | "7d" | "30d";
+export type TaskLatencyGrain = "overview" | "raw";
+const latencyHours = { "1d": "24", "7d": "168", "30d": "720" } as const;
+
+export function taskLatencyQueryKey(id: string, period: TaskLatencyPeriod, scope: string, grain?: TaskLatencyGrain) {
+	return ["monitor-task-latency-v2", monitorOrigin, scope, id, latencyHours[period], period==="1d"?grain:null] as const;
+}
+
+export function fetchTaskLatency(id: string, period: TaskLatencyPeriod, signal: AbortSignal, view?: TaskLatencyView, after?: number, grain?: TaskLatencyGrain) {
+	const params = new URLSearchParams({ id, hours: latencyHours[period] });
+	if (view) params.set("view", view);
+	if (view && period==="1d" && grain==="overview") params.set("grain","300");
+	if (after !== undefined) params.set("after", String(after));
+	return read<TaskLatencyResponse>(`/api/monitor/latency?${params}`, signal);
 }

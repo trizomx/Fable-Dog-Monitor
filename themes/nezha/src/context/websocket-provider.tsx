@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useMatch } from "react-router-dom";
 import { useSiteConfig } from "@/context/site-config";
+import { parseTaskLatencyFrame, type TaskLatencyEvent } from "@/lib/task-latency-stream";
 import { ApiError } from "@/lib/http";
 import {
 	dispatchLinkTraffic,
@@ -88,6 +89,21 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		},
 		[trafficScope, trafficListeners],
 	);
+	const latencyFeed=useMemo(()=>({
+		listeners:new Set<(event:TaskLatencyEvent)=>void>(),
+		ready:false,
+		sync:()=>{},
+	}),[detailId,identity]);
+	const subscribeTaskLatency=useCallback((id:string,listener:(event:TaskLatencyEvent)=>void)=>{
+		if (!detailId||id!==detailId) return ()=>{};
+		latencyFeed.listeners.add(listener);
+		latencyFeed.sync();
+		if (latencyFeed.ready) listener({type:"ready"});
+		return ()=>{
+			latencyFeed.listeners.delete(listener);
+			latencyFeed.sync();
+		};
+	},[detailId,latencyFeed]);
 	const snapshots = useRef({
 		authorization: trafficScope.authorization,
 		historySession: trafficScope.historySession,
@@ -181,6 +197,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		let socketAttempts = 0;
 		let snapshotAttempts = 0;
 		let subscription = "";
+		let chartSubscribed=false;
+		const notifyLatency=(event:TaskLatencyEvent)=>{for(const listener of latencyFeed.listeners)listener(event);};
 		let received = false;
 		let previouslyOnline = new Set<string>();
 		let keepOnlineUntil = 0;
@@ -264,6 +282,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				ws.close();
 				ws = undefined;
 			}
+			chartSubscribed=false;
+			if (latencyFeed.ready) {
+				latencyFeed.ready=false;
+				notifyLatency({type:"disconnected"});
+			}
 			setConnected(false);
 		}
 
@@ -317,6 +340,16 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				subscription = key;
 		}
 
+		function syncLatency() {
+			if(!ws||ws.readyState!==WebSocket.OPEN||!detailId||subscription!==detailId)return;
+			const wants=latencyFeed.listeners.size>0;
+			if(wants===chartSubscribed)return;
+			if(send(ws,{type:wants?"taskLatencySubscribe":"taskLatencyUnsubscribe",node:detailId})){
+				chartSubscribed=wants;
+				if(!wants)latencyFeed.ready=false;
+			}
+		}
+		latencyFeed.sync=syncLatency;
 		function connect() {
 			if (!canRun() || ws || !cached?.nodes.size) return;
 			let socket: WebSocket;
@@ -333,6 +366,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			socket.onopen = () => {
 				window.clearTimeout(handshakeTimer);
 				syncSubscription();
+				syncLatency();
 				if (ws !== socket) return;
 				setConnected(true);
 				setVisitorFeed("waiting");
@@ -364,6 +398,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					type?: string;
 					updates?: MonitorUpdate[];
 					onlineVisitors?: unknown;
+					node?: unknown;
+					live?: unknown;
+					archive?: unknown;
 				} | null;
 				try {
 					message = JSON.parse(data);
@@ -371,6 +408,18 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 					return;
 				}
 				if (!message || typeof message !== "object") return;
+				if (chartSubscribed&&detailId&&message.node===detailId) {
+					if(message.type==="taskLatencyReady"&&!latencyFeed.ready) {
+						latencyFeed.ready=true;
+						notifyLatency({type:"ready"});
+						return;
+					}
+					if(message.type==="taskLatency"&&latencyFeed.ready) {
+						const feed=parseTaskLatencyFrame(message);
+						if(feed)notifyLatency(feed);
+						return;
+					}
+				}
 				if (message.type === "hello" || message.type === "visitorCount") {
 					const count = parseOnlineVisitors(message.onlineVisitors);
 					if (count !== null) {
@@ -495,6 +544,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 			finishHomeRestore();
 			stop();
 			resume.current = () => {};
+			latencyFeed.sync=()=>{};
 			document.removeEventListener("visibilitychange", onVisibility);
 			window.removeEventListener("online", start);
 			window.removeEventListener("offline", onOffline);
@@ -507,6 +557,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 		scope,
 		trafficScope,
 		trafficListeners,
+		latencyFeed,
 	]);
 
 	return (
@@ -524,6 +575,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 				reconnect: () => resume.current(),
 				loadError,
 				subscribeLinkTraffic,
+				subscribeTaskLatency,
 			}}
 		>
 			{children}

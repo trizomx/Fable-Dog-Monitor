@@ -7,8 +7,8 @@ try{
  await ensureDirect(db);
  const node='00000000-0000-0000-0000-000000000001',at=1800000000000;
  const m=async(sql,...args)=>(await db.prepare(sql).bind(...args).run()).meta.rows_written;
- const raw=await m('INSERT INTO monitor_direct_blocks VALUES (?,?,?,?)',node,at,at,'{}');
- const next=await m('INSERT INTO monitor_direct_blocks VALUES (?,?,?,?)',node,at+300000,at,'{}');
+ const raw=await m('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)',node,at,at,'{}');
+ const next=await m('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)',node,at+300000,at,'{}');
  const late=await m("UPDATE monitor_direct_blocks SET events='{}' WHERE node_id=? AND at=?",node,at);
  const summary=await m("INSERT INTO monitor_direct_hours VALUES (?,?,'[]')",node,at);
  const dirty=await m('DELETE FROM monitor_direct_dirty WHERE node_id=? AND at=?',node,at);

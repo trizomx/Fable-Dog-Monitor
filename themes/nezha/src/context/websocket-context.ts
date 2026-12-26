@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { TrafficListener } from "@/lib/link-traffic-feed";
+import type { TaskLatencyEvent } from "@/lib/task-latency-stream";
 import type { NezhaWebsocketResponse } from "@/types/nezha-api";
 
 /** Number = received on the frontend socket. Null = network unavailable. */
@@ -13,6 +14,7 @@ export interface WebSocketContextType {
 	messageHistory: NezhaWebsocketResponse[];
 	reconnect: () => void;
 	loadError: Error | null;
+	subscribeTaskLatency?: (id: string, listener: (event: TaskLatencyEvent) => void) => () => void;
 	subscribeLinkTraffic: (id: string, listener: TrafficListener) => () => void;
 }
 

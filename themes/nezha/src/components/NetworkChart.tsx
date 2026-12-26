@@ -1,3 +1,4 @@
+import { useState } from 'react';
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
@@ -46,10 +47,10 @@ import {
 	singleChartPacketLoss,
 } from "@/features/network-monitor/task-latency";
 import { useActiveIndicator } from "@/hooks/use-active-indicator";
+import { useTaskLatencyWindow } from "@/features/network-monitor/use-task-latency-window";
 import { historyAccess } from "@/lib/history-access";
 import {
 	historyQuery,
-	taskLatencyQuery,
 	monitorOrigin,
 	type SiteConfig,
 	type MonitorRow,
@@ -192,10 +193,9 @@ export function NetworkChart({
 				? previous
 				: undefined,
 	});
-	const taskHistory = useQuery({
-		...taskLatencyQuery(server_id, period, access.scope),
-		enabled: show && config.features?.monitor_latency === true,
-	});
+	const taskEnabled = show && config.features?.monitor_latency === true;
+	const [rawDay, setRawDay]=useState(false);
+	const taskHistory = useTaskLatencyWindow(server_id, period, access.scope, taskEnabled, rawDay?'raw':'overview');
 	const monitors = useMemo(
 		() =>
 			appendTaskLatency(
@@ -223,13 +223,17 @@ export function NetworkChart({
 			}) satisfies ChartConfig,
 		[chartDataKey, t],
 	);
-	const hasError = isError;
-	const hasCachedData = !!rows;
+	const taskError = taskEnabled && taskHistory.isError;
+	const hasError = isError || taskError;
+	const hasCachedData = !!rows || !!taskHistory.data;
 	const retryButton = (
 		<button
 			type="button"
-			disabled={isFetching}
-			onClick={() => void refetch()}
+			disabled={isFetching || (taskEnabled && taskHistory.isFetching)}
+			onClick={() => {
+				if (isError) void refetch({ cancelRefetch: false });
+				if (taskError) taskHistory.refreshFull();
+			}}
 			className="rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50"
 		>
 			{t("monitor.retry")}
@@ -257,6 +261,27 @@ export function NetworkChart({
 
 	return (
 		<div className="space-y-4">
+			{taskEnabled && (!taskError || period==="1d") && (
+				<div className="flex flex-wrap items-center justify-end gap-2">
+					{period==="1d" && (
+						<>
+							<span className="text-xs text-muted-foreground">{t(rawDay ? "monitor.rawHistoryLabel" : taskHistory.data?.bucket_seconds===30 ?
+								"monitor.legacyHistoryLabel" : "monitor.overviewHistoryLabel")}</span>
+							<button type="button"
+								onClick={()=>setRawDay(shown=>!shown)}
+								className="rounded-md border px-3 py-1.5 text-xs font-medium">
+								{t(rawDay?"monitor.showOverviewHistory":"monitor.showRawHistory")}
+							</button>
+						</>
+					)}
+					<button type="button"
+						disabled={taskHistory.isFetching}
+						onClick={taskHistory.refreshFull}
+						className="rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50">
+						{t("monitor.refreshHistory")}
+					</button>
+				</div>
+			)}
 			{hasError && (
 				<div
 					role="status"

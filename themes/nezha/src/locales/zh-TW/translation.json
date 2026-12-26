@@ -291,6 +291,12 @@
 		"period30d": "30 天",
 		"loginRequired": "請先登入才能查看",
 		"loadError": "無法載入監控資料。",
+		"overviewHistoryLabel": "TCP / ICMP 5 分鐘概覽 · 延遲為成功探測均值",
+		"legacyHistoryLabel": "舊版後台：30 秒歷史",
+		"rawHistoryLabel": "30 秒明細 · 不自動更新",
+		"showRawHistory": "查看 30 秒明細",
+		"showOverviewHistory": "返回 5 分鐘概覽",
+		"refreshHistory": "重新整理監控紀錄",
 		"staleData": "監控資料更新失敗，正在顯示上次取得的資料。",
 		"retry": "重試"
 	},

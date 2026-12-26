@@ -2,9 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readMonitorFleet } from '../src/features/monitoring/snapshot.js';
+import { generateToken } from '../src/middleware/auth.js';
+import { ensureDirect, runDirectMaintenance, directDigest, storeDirectBlock } from '../src/features/monitoring/direct.js';
+import { MonitorLatencyBusyError, readCachedLatency } from '../src/features/monitoring/latency-read-cache.js';
 import { MonitorSnapshot } from '../src/durable/MonitorSnapshot.js';
 import { MonitorBuffer } from '../src/durable/MonitorBuffer.js';
-import { HOUR,BLOCK,ensurePacked,prunePacked } from '../src/features/monitoring/packed.js';
+import { HOUR,BLOCK,ensurePacked,prunePacked,packedContext } from '../src/features/monitoring/packed.js';
 import { handleMonitorAgent,handleMonitorLatency,persistInlineMonitorReport } from '../src/features/monitoring/handlers.js';
 import { saveMonitorTask,storeMonitorResults,readNodeLatency,readMonitorHistory,serviceLinkEvidence,listMonitorTasks,pruneMonitorHistory,listMonitorPlan } from '../src/features/monitoring/store.js';
 
@@ -13,8 +16,8 @@ const a='00000000-0000-0000-0000-000000000001', b='00000000-0000-0000-0000-00000
 const report=(task,time,extra={})=>({id:task.id,revision:task.revision,checked_at:time,ok:true,latency_ms:10,code:'ok',...extra});
 const fixture=()=>{
   const local=new DatabaseSync(':memory:');
-  local.exec("CREATE TABLE servers (id TEXT PRIMARY KEY,name TEXT,is_hidden TEXT,timestamp INTEGER,history_partition_id INTEGER); INSERT INTO servers VALUES ('"+a+"','public','0',0,1),('"+b+"','private','1',0,2)");
-  const changes={ n:0, blockReads:0 };
+  local.exec("PRAGMA temp_store=MEMORY; CREATE TABLE servers (id TEXT PRIMARY KEY,name TEXT,is_hidden TEXT,timestamp INTEGER,history_partition_id INTEGER); INSERT INTO servers VALUES ('"+a+"','public','0',0,1),('"+b+"','private','1',0,2)");
+  const changes={ n:0, blockReads:0, sqlReads:0, pointQueries:0, pointRows:0 };
   const fault={match:null,count:0,dropInlineReceipt:false}; const rpc={inline:0,hot:0,shared:0,publishes:0,failPublish:false,failRead:false,lastRead:[]};
   const db={
     prepare(sql){
@@ -27,6 +30,12 @@ const fixture=()=>{
           const m=Math.max(0,...indexes);
           const before=local.prepare('SELECT total_changes() n').get().n;
           const val=indexes.length?ps[mode](Object.fromEntries(indexes.map(i=>['?'+i,args[i-1]])),...args.slice(m)):ps[mode](...args);
+          if(mode!=='run' && /^WITH eligible AS/.test(sql) && sql.includes('fine AS MATERIALIZED')) {
+            changes.pointQueries++;
+            changes.lastPointFrom=args[0];
+            changes.pointRows+=val.length;
+          }
+          if(mode!=='run') changes.sqlReads++;
           const mut=local.prepare('SELECT total_changes() n').get().n-before;
           changes.n+=mut;
           return {val,mut};
@@ -634,4 +643,349 @@ test('inline live samples honor both storage cutover boundaries by checked_at',a
   assert.equal(back.accepted,true);
   assert.equal(f.local.prepare('SELECT checked_at FROM monitor_results WHERE node_id=?').get(a).checked_at,future);
   assert.equal(f.rpc.inline,0);
+});
+
+
+test('latency window and tail use same fine semantics in mixed legacy/direct hours and accept late events',async (t)=>{
+  const f=fixture(), packet=await f.task('icmp'), tcp=await f.task('tcp');
+  await ensureDirect(f.db);
+  const ctx={env:f.env,from};
+  const base=from+HOUR;
+  const cut=base+BLOCK;
+  const current=base+22*60_000;
+  const roster=[packet,tcp].map(x=>({id:x.id,revision:x.revision,series_id:1}));
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,cut,JSON.stringify(roster));
+  const old=base-30_000, before=base+2*60_000;
+  await storeMonitorResults(f.db,a,[report(packet,old,{latency_ms:29,packets_sent:8,packets_lost:1})],old);
+  await f.send([report(packet,before,{latency_ms:31,packets_sent:4,packets_lost:1})],before);
+  const times=[cut+30_000,cut+60_000];
+  const block={};
+  const add=(task,at,ok,delay,sent,lost)=>{
+    block[task.id+':'+task.revision+':'+at]=[task.id,1,task.revision,at,ok,delay,sent,lost,ok?'ok':'timeout',0];
+  };
+  add(packet,times[0],0,null,3,3);
+  add(packet,times[1],1,0,4,1);
+  add(tcp,times[0],0,null,null,null);
+  f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,cut,cut,JSON.stringify(block));
+  const full=await readNodeLatency(f.db,a,24,false,current,ctx,'window');
+  const tail=await readNodeLatency(f.db,a,24,false,current,ctx,'tail');
+  assert.deepEqual(tail.window,{mode:'tail',through:current,start:current-24*HOUR,replace_from:base});
+  assert.equal(tail.bucket_seconds,30);
+  const p=tail.series.find(x=>x.task_id===packet.id), tp=tail.series.find(x=>x.task_id===tcp.id);
+  assert.equal(p.series_id,1);
+  assert.deepEqual(p.points.map(x=>[x.bucket_start,x.avg_latency_ms,x.packet_loss_pct]),
+    [[before,31,25],[times[0],null,100],[times[1],0,25]]);
+  assert.deepEqual(tp.points.map(x=>[x.bucket_start,x.avg_latency_ms,x.packet_loss_pct]),[[times[0],null,null]]);
+  assert.deepEqual(tail.series.map(x=>x.points),full.series.map(x=>x.points.filter(y=>y.bucket_start>=base)));
+  add(tcp,cut+90_000,1,42,null,null);
+  f.local.prepare('UPDATE monitor_direct_blocks SET events=? WHERE node_id=? AND at=?').run(JSON.stringify(block),a,cut);
+  const late=await readNodeLatency(f.db,a,24,false,current+60_000,ctx,'tail');
+  assert.equal(late.series.find(x=>x.task_id===tcp.id).points.at(-1).avg_latency_ms,42);
+  const raw=await readNodeLatency(f.db,a,1,false,current+60_000,ctx);
+  assert.equal(raw.bucket_seconds,0);
+});
+
+test('latency response cache shares matching reads but never access, database, mode or visibility',async (t)=>{
+  const f=fixture(), other=fixture();
+  await f.task(); await other.task('tcp');
+  let now=from+HOUR;
+  t.mock.method(Date,'now',()=>now);
+  const sys={is_public:'true',app_password:'app-pass-0123456789'};
+  const path=(id,view,hours=24)=>'https://fixture.invalid/api/monitor/latency?id='+id+'&hours='+hours+'&view='+view;
+  const req=(id=a,view='window',headers={},env=f.env,settings=sys)=>handleMonitorLatency(new Request(path(id,view),{headers}),env,settings);
+  const admin={Authorization:'Bearer '+await generateToken(f.env,sys)};
+  const app={'X-App-Password':sys.app_password};
+  let initial=f.changes.pointQueries;
+  const two=await Promise.all([req(),req()]);
+  assert.equal(f.changes.pointQueries-initial,1);
+  assert.deepEqual(await two[0].json(),await two[1].json());
+  assert.equal(two[0].headers.get('cache-control'),'private, no-store');
+  assert.equal((await req()).status,200);
+  assert.equal(f.changes.pointQueries-initial,1);
+  assert.equal((await req(a,'tail')).status,200);
+  assert.equal(f.changes.pointQueries-initial,2);
+  assert.equal((await req(b,'window',admin)).status,200);
+  assert.equal((await req(b,'window',app)).status,200);
+  assert.equal(f.changes.pointQueries-initial,4);
+  assert.equal((await req(b,'window')).status,404);
+  assert.equal((await req(a,'window',{},f.env,{is_public:'false'})).status,401);
+  assert.equal((await req(b,'window',app,f.env,{...sys,app_password:'became-invalid-app-password'})).status,404);
+  const foreign=await req(a,'window',{},other.env);
+  assert.equal((await foreign.json()).series[0].kind,'tcp');
+  assert.equal(other.changes.pointQueries,1);
+  f.local.prepare('UPDATE servers SET is_hidden=1 WHERE id=?').run(a);
+  assert.equal((await req()).status,404);
+  f.local.prepare('UPDATE servers SET is_hidden=0 WHERE id=?').run(a);
+  now+=26_000;
+  assert.equal((await req()).status,200);
+  assert.equal(f.changes.pointQueries-initial,5);
+  for(const [period,view] of [[1,'tail'],[24,'bogus']])
+    assert.equal((await handleMonitorLatency(new Request(path(a,view,period)),f.env,sys)).status,400);
+});
+
+test('failed latency single-flight is not a successful cache entry and does not start a follower query',async()=>{
+  const key={}; let reads=0;
+  const action=()=>readCachedLatency(key,'public:a:tail',async()=>{
+    reads++;
+    await new Promise(resolve=>setTimeout(resolve,25));
+    throw new Error('unavailable');
+  });
+  const pair=await Promise.allSettled([action(),action()]);
+  assert.equal(pair[0].reason.message,'unavailable');
+  assert.ok(pair[1].reason instanceof MonitorLatencyBusyError);
+  assert.equal(reads,1);
+  const body=await readCachedLatency(key,'public:a:tail',async()=>({recovered:++reads}));
+  assert.equal(JSON.parse(body).recovered,2);
+});
+
+
+test('old direct replay revision remains detectable after compaction; pure archive read adds no writes',async ()=>{
+  const f=fixture(), probe=await f.task('tcp');
+  await ensureDirect(f.db);
+  const earlier=from+BLOCK, now=from+2*HOUR+60_000;
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,from,'[]');
+  const records={};
+  const insert=(tick,ms)=>records[probe.id+':1:'+tick]=[probe.id,1,1,tick,1,ms,null,null,'ok',0];
+  insert(earlier+30_000,12);
+  f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,earlier,from,JSON.stringify(records));
+  await runDirectMaintenance(f.env,now);
+  const ctx={env:f.env,from};
+  const baseline=await readNodeLatency(f.db,a,24,false,now,ctx,'window');
+  assert.deepEqual(baseline.direct_revisions,[[from,1,null]]);
+  insert(earlier+60_000,34);
+  f.local.prepare('UPDATE monitor_direct_blocks SET events=? WHERE node_id=? AND at=?').run(JSON.stringify(records),a,earlier);
+  const before=f.changes.n;
+  const tail=await readNodeLatency(f.db,a,24,false,now,ctx,'tail');
+  assert.ok(tail.window.replace_from>earlier);
+  assert.deepEqual(tail.series[0].points,[]);
+  assert.deepEqual(tail.direct_revisions,[[from,1,1]]);
+  assert.equal(f.changes.n,before);
+  await runDirectMaintenance(f.env,now+HOUR);
+  const after=await readNodeLatency(f.db,a,24,false,now+HOUR,ctx,'window');
+  assert.deepEqual(after.direct_revisions,[[from,2,null]]);
+  assert.deepEqual(after.series[0].points.map(p=>p.avg_latency_ms),[12,34]);
+});
+
+
+test('resuming gap uses same 30s records in bounded canonical hours, not a new 24h read',async(t)=>{
+  const f=fixture(), one=await f.task('tcp');
+  delete f.env.MONITOR_PACKED_FROM; // use the original SQLite history family for this gap fixture
+  let now=from+3*HOUR+30_000;
+  t.mock.method(Date,'now',()=>now);
+  const events=[from+30_000,from+HOUR+30_000,from+2*HOUR+30_000,now];
+  for(const time of events) await storeMonitorResults(f.db,a,[report(one,time,{latency_ms:23})],time);
+  const req=(cursor,id=a)=>handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+id+'&hours=24&view=tail&after='+cursor),f.env,{is_public:'true'});
+  const starting=from+15_000;
+  const oneHour=await req(starting);
+  assert.equal(oneHour.status,200);
+  const first=await oneHour.json();
+  assert.deepEqual(first.window,{mode:'tail',through:from+HOUR,start:from-23*HOUR,replace_from:from,has_more:true});
+  assert.deepEqual(first.series[0].points.map(x=>x.bucket_start),[events[0]]);
+  const sameHour=await req(starting+1);
+  assert.deepEqual(await sameHour.json(),first);
+  const second=await (await req(first.window.through)).json();
+  const third=await (await req(second.window.through)).json();
+  const last=await (await req(third.window.through)).json();
+  assert.equal(last.window.has_more,false);
+  assert.equal(last.window.through,now);
+  assert.deepEqual([...second.series[0].points,...third.series[0].points,...last.series[0].points].map(p=>p.bucket_start),events.slice(1));
+  assert.equal((await req('oops')).status,400);
+  assert.equal((await req(now+1)).status,400);
+  assert.equal((await req(now-24*HOUR)).status,409);
+  assert.equal((await req(now-24*HOUR,b)).status,404);
+});
+
+test('closed-hour repair bounds and current auth on a shared cached result; plain 24h retains its legacy response',async(t)=>{
+  const f=fixture(), one=await f.task('tcp');
+  await ensureDirect(f.db);
+  const now=from+3*HOUR+30_000;
+  t.mock.method(Date,'now',()=>now);
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,from,'[]');
+  for(const at of [from,from+HOUR,from+2*HOUR]) {
+    const stamp=at+30_000;
+    const rows={[one.id+':1:'+stamp]:[one.id,1,1,stamp,1,24,null,null,'ok',0]};
+    f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,at,from,JSON.stringify(rows));
+  }
+  const req=async(id,what,site={is_public:'true'})=>handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+id+'&hours=24'+what),f.env,site);
+  const key='&view=repair&after='+(from+HOUR);
+  const first=f.changes.pointQueries, shares=f.rpc.shared;
+  const [x,y]=await Promise.all([req(a,key),req(a,key)]);
+  assert.equal(x.status,200);
+  assert.equal(f.changes.pointQueries-first,1);
+  const repair=await x.json();
+  assert.deepEqual(repair,await y.json());
+  assert.deepEqual(repair.series[0].points.map(p=>p.bucket_start),[from+HOUR+30_000]);
+  assert.equal(repair.window.through,from+2*HOUR);
+  assert.equal(repair.window.repair_hour,from+HOUR);
+  assert.equal(f.rpc.shared,shares);
+  for(const search of ['&view=repair','&view=repair&after='+(from+1),'&view=repair&after='+(from+3*HOUR)])
+    assert.equal((await req(a,search)).status,400);
+  assert.equal((await req(a,'&view=repair&after='+(from-24*HOUR))).status,409);
+  assert.equal((await req(b,key)).status,404);
+  assert.equal((await req(a,key,{is_public:'false'})).status,401);
+  const recent=f.changes.pointQueries;
+  const [old1,old2]=await Promise.all([req(a,''),req(a,'')]);
+  const plain=await old1.json();
+  assert.deepEqual(plain,await old2.json());
+  assert.equal(f.changes.pointQueries-recent,1);
+  for(const k of ['live_ws','window','direct_revisions','repair_supported']) assert.equal(Object.hasOwn(plain,k),false);
+  for(const k of ['series_id','revision']) assert.equal(Object.hasOwn(plain.series[0],k),false);
+  f.local.prepare('UPDATE servers SET is_hidden=1 WHERE id=?').run(a);
+  assert.equal((await req(a,key)).status,404);
+  assert.equal((await req(a,'')).status,404);
+  f.local.close();
+});
+
+
+test('legacy open tab retains old graph and merges new points without a recurrent full-day read',async(t)=>{
+  const f=fixture(), one=await f.task('tcp');
+  await ensureDirect(f.db);
+  let now=from+3*HOUR+20*60_000;
+  t.mock.method(Date,'now',()=>now);
+  const open=()=>handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+a+'&hours=24'),f.env,{is_public:'true'});
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,from,'[]');
+  const insert=(tick,delay)=>{
+    const ev={[one.id+':1:'+tick]:[one.id,1,1,tick,1,delay,null,null,'ok',0]};
+    f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,Math.floor(tick/BLOCK)*BLOCK,from,JSON.stringify(ev));
+  };
+  const older=from+30_000, newer=now+30_000;
+  insert(older,14);
+  const view=async()=>{const res=await open();assert.equal(res.status,200);return res.json();};
+  let p=await view();
+  assert.deepEqual(p.series[0].points.map(x=>x.bucket_start),[older]);
+  assert.equal(f.changes.lastPointFrom,now-24*HOUR);
+  const queries=f.changes.pointQueries;
+  insert(newer,0);
+  now+=2*60_000;
+  assert.deepEqual(await view(),p);
+  assert.equal(f.changes.pointQueries,queries);
+  now+=3*60_000;
+  p=await view();
+  assert.ok(!('window' in p) && !('series_id' in p.series[0]));
+  assert.deepEqual(p.series[0].points.map(x=>[x.bucket_start,x.avg_latency_ms]),[[older,14],[newer,0]]);
+  assert.equal(f.changes.lastPointFrom,Math.floor((now-15*60_000)/HOUR)*HOUR);
+  assert.equal(f.changes.pointQueries,queries+1);
+  now+=16*60_000;
+  await view();
+  assert.equal(f.changes.lastPointFrom,now-24*HOUR); // actually cold again
+  f.local.close();
+});
+
+
+test('old mixed packed chart refreshes NextTrace endpoint fields without reading again its ICMP archive',async(t)=>{
+  const f=fixture(), trace=await f.task('nexttrace_tcp'), icmp=await f.task('icmp');
+  let now=from+3*HOUR+20*60_000;
+  t.mock.method(Date,'now',()=>now);
+  await ensureDirect(f.db);
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,from,'[]');
+  const tick=from+30_000;
+  const before={[icmp.id+':1:'+tick]:[icmp.id,1,1,tick,1,12,4,1,'ok',0]};
+  f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,from,from,JSON.stringify(before));
+  const send=async(lost)=>{await storeMonitorResults(f.db,a,[report(trace,now,{packets_sent:2,packets_lost:lost})],now);};
+  const open=async()=>{
+    const res=await handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+a+'&hours=24'),f.env,{is_public:'true'});
+    assert.equal(res.status,200);
+    const {series}=await res.json();
+    assert.deepEqual(series.find(x=>x.task_id===icmp.id).points.map(p=>p.avg_latency_ms),[12]);
+    return series.find(x=>x.task_id===trace.id);
+  };
+  await send(0);
+  assert.equal((await open()).latest_packet_loss_pct,0);
+  const heavy=f.changes.pointQueries;
+  now+=60_000;
+  await send(1);
+  assert.equal((await open()).latest_packet_loss_pct,50);
+  now+=181_000;
+  assert.equal((await open()).latest_packet_loss_pct,null);
+  assert.equal(f.changes.pointQueries,heavy);
+  f.local.close();
+});
+
+
+test('five-minute overview materializes authoritative replay merges, handles old writes, and keeps raw detail',async(t)=>{
+  const f=fixture(), tcp=await f.task('tcp'), icmp=await f.task('icmp');
+  await ensureDirect(f.db);
+  let now=from+2*HOUR+30*60_000;
+  t.mock.method(Date,'now',()=>now);
+  const at=from+HOUR+BLOCK;
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,from,JSON.stringify([tcp,icmp].map(t=>({...t,series_id:1}))));
+  const bad=(task,time,packets={})=>report(task,time,{...packets,ok:false,latency_ms:null,code:'timeout'});
+  const upload=async results=>{
+    const input={schema:1,epoch:from,results};
+    input.sha256=await directDigest(input);
+    return storeDirectBlock(f.db,a,input,now);
+  };
+  const badIcmp=bad(icmp,at+30_000,{packets_sent:2,packets_lost:2});
+  const okIcmp=report(icmp,at+60_000,{latency_ms:0,packets_sent:6,packets_lost:1});
+  const badTCP=bad(tcp,at+30_000),okTCP=report(tcp,at+60_000,{latency_ms:20});
+  await upload([badIcmp,badTCP]);
+  await upload([badIcmp,okIcmp,okTCP]); // accepted first sample overlap is not counted twice
+  const count=f.changes.n;
+  await upload([badTCP,okIcmp,okTCP]);
+  assert.equal(f.changes.n,count);
+  const get=async(grain,view='window',after='')=>{
+    const res=await handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+a+'&hours=24&view='+view+grain+after),f.env,{is_public:'true'});
+    assert.equal(res.status,200);
+    return res.json();
+  };
+  const seed=await get('&grain=300');
+  assert.equal(seed.bucket_seconds,300);
+  const packet=seed.series.find(t=>t.task_id===icmp.id).points[0];
+  const delay=seed.series.find(t=>t.task_id===tcp.id).points[0];
+  assert.deepEqual(packet,{bucket_start:at,avg_latency_ms:0,packet_loss_pct:37.5,probe_count:2,success_count:1});
+  assert.deepEqual(delay,{bucket_start:at,avg_latency_ms:20,packet_loss_pct:null,probe_count:2,success_count:1});
+  const raw=await get('');
+  assert.equal(raw.bucket_seconds,30);
+  assert.deepEqual(raw.series.find(t=>t.task_id===icmp.id).points.map(p=>[p.avg_latency_ms,p.packet_loss_pct]),[[null,100],[0,16.67]]);
+  const read=f.local.prepare('SELECT summary_5m,events FROM monitor_direct_blocks WHERE node_id=? AND at=?');
+  assert.ok(read.get(a,at).summary_5m);
+  // Simulate a different older binary overwriting with an equal-byte length
+  // (normal old binaries actually append). A byte length guard alone misses it.
+  const old=read.get(a,at).events,changed=old.replace(',1,20,null,null,"ok"',',1,25,null,null,"ok"');
+  assert.equal(old.length,changed.length);
+  assert.notEqual(old,changed);
+  f.local.prepare('UPDATE monitor_direct_blocks SET events=? WHERE node_id=? AND at=?').run(changed,a,at);
+  assert.equal(read.get(a,at).summary_5m,null);
+  now+=26_000;
+  const repaired=await get('&grain=300','repair','&after='+(from+HOUR));
+  assert.equal(repaired.series.find(t=>t.task_id===tcp.id).points[0].avg_latency_ms,25);
+  await upload([bad(tcp,at+90_000)]);
+  assert.ok(read.get(a,at).summary_5m);
+  f.local.close();
+});
+
+test('mixed and ancient lanes aggregate the same five-minute packet counts and preserve TCP failures',async(t)=>{
+  const f=fixture(), tcp=await f.task('tcp'),icmp=await f.task('icmp');
+  await ensureDirect(f.db);
+  const at=from+HOUR;
+  const now=at+30*60_000;
+  t.mock.method(Date,'now',()=>now);
+  const before=at-BLOCK+30_000;
+  await storeMonitorResults(f.db,a,[report(tcp,before,{ok:false,latency_ms:null,code:'timeout'})],before);
+  await f.send([report(icmp,before,{latency_ms:15,packets_sent:4,packets_lost:1})],before);
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,at,'[]');
+  const e={[tcp.id+':1:'+(at+30_000)]:[tcp.id,1,1,at+30_000,0,null,null,null,'timeout',0]};
+  f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,at,at,JSON.stringify(e));
+  const response=await handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+a+'&hours=24&view=window&grain=300'),f.env,{is_public:'true'});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  const p=data.series.find(x=>x.task_id===tcp.id).points.at(-1);
+  assert.equal(p.bucket_start,at);assert.equal(p.probe_count,1);assert.equal(p.success_count,0);assert.equal(p.avg_latency_ms,null);
+  const q=data.series.find(x=>x.task_id===icmp.id).points[0];
+  assert.equal(q.bucket_start,at-BLOCK);assert.equal(q.packet_loss_pct,25);
+});
+
+
+test('deploying materialization does not backfill pre-existing direct rows; next legacy/new writer remains safe',async()=>{
+  const f=fixture();
+  f.local.exec(`CREATE TABLE monitor_direct_blocks(node_id TEXT NOT NULL,at INTEGER NOT NULL,epoch INTEGER NOT NULL,
+    events TEXT NOT NULL CHECK(length(CAST(events AS BLOB))<=131072),PRIMARY KEY(node_id,at)) WITHOUT ROWID`);
+  f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)').run(a,from,from,'{}');
+  const before=f.local.prepare('SELECT total_changes() n').get().n;
+  await ensureDirect(f.db);
+  assert.deepEqual(f.local.prepare('SELECT events,summary_5m FROM monitor_direct_blocks').all().map(r=>({...r})),[
+    {events:'{}',summary_5m:null}
+  ]);
+  assert.equal(f.local.prepare('SELECT total_changes() n').get().n,before);
+  f.local.close();
 });

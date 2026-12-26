@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'themes/nezha/**'
+      - 'src/shared/taskLatencyWindow.*'
       - '.github/workflows/build-nezha-theme.yml'
       - 'scripts/notify-theme-sync.mjs'
   workflow_dispatch:
