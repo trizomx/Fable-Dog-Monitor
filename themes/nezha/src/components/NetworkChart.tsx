@@ -1,4 +1,3 @@
-import { useState } from 'react';
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
@@ -194,8 +193,7 @@ export function NetworkChart({
 				: undefined,
 	});
 	const taskEnabled = show && config.features?.monitor_latency === true;
-	const [rawDay, setRawDay]=useState(false);
-	const taskHistory = useTaskLatencyWindow(server_id, period, access.scope, taskEnabled, rawDay?'raw':'overview');
+	const taskHistory = useTaskLatencyWindow(server_id, period, access.scope, taskEnabled);
 	const monitors = useMemo(
 		() =>
 			appendTaskLatency(
@@ -261,27 +259,6 @@ export function NetworkChart({
 
 	return (
 		<div className="space-y-4">
-			{taskEnabled && (!taskError || period==="1d") && (
-				<div className="flex flex-wrap items-center justify-end gap-2">
-					{period==="1d" && (
-						<>
-							<span className="text-xs text-muted-foreground">{t(rawDay ? "monitor.rawHistoryLabel" : taskHistory.data?.bucket_seconds===30 ?
-								"monitor.legacyHistoryLabel" : "monitor.overviewHistoryLabel")}</span>
-							<button type="button"
-								onClick={()=>setRawDay(shown=>!shown)}
-								className="rounded-md border px-3 py-1.5 text-xs font-medium">
-								{t(rawDay?"monitor.showOverviewHistory":"monitor.showRawHistory")}
-							</button>
-						</>
-					)}
-					<button type="button"
-						disabled={taskHistory.isFetching}
-						onClick={taskHistory.refreshFull}
-						className="rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50">
-						{t("monitor.refreshHistory")}
-					</button>
-				</div>
-			)}
 			{hasError && (
 				<div
 					role="status"

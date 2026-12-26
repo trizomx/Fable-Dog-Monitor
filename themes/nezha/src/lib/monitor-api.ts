@@ -385,7 +385,7 @@ export type TaskLatencyResponse = {
 	id: string;
 	hours: number;
 	bucket_seconds: number;
-	window?: { mode: TaskLatencyView; through: number; start: number; replace_from: number; has_more?: boolean; repair_hour?: number };
+	window?: { mode: TaskLatencyView; through: number; start: number; replace_from: number; has_more?: boolean; repair_hour?: number; seed_part?: number; seed_count?: number; seed_end?: number };
 	repair_supported?: boolean;
 	/** Client-local pending reconciliation, never sent to the server. */
 	repair_hours?: number[];
@@ -396,7 +396,6 @@ export type TaskLatencyResponse = {
 	revision?: number;
 		name: string;
 		kind?: "tcp" | "icmp" | "nexttrace_tcp" | "nexttrace_icmp" | "nexttrace_udp";
-		preview_samples?: [at:number,ok:number,sent:number|null,lost:number|null,latency:number|null][];
 		latest_packet_loss_pct?: number | null;
 		latest_latency_ms?: number | null;
 		points: {
@@ -404,25 +403,22 @@ export type TaskLatencyResponse = {
 			avg_latency_ms: number | null;
 			packet_loss_pct?: number | null;
 			resolution_seconds?: number;
-			provisional?: boolean;
-			probe_count?: number;
-			success_count?: number;
 		}[];
 	}[];
 };
 
 export type TaskLatencyPeriod = "1d" | "7d" | "30d";
-export type TaskLatencyGrain = "overview" | "raw";
 const latencyHours = { "1d": "24", "7d": "168", "30d": "720" } as const;
 
-export function taskLatencyQueryKey(id: string, period: TaskLatencyPeriod, scope: string, grain?: TaskLatencyGrain) {
-	return ["monitor-task-latency-v2", monitorOrigin, scope, id, latencyHours[period], period==="1d"?grain:null] as const;
+export function taskLatencyQueryKey(id: string, period: TaskLatencyPeriod, scope: string) {
+	return ["monitor-task-latency-v2", monitorOrigin, scope, id, latencyHours[period]] as const;
 }
 
-export function fetchTaskLatency(id: string, period: TaskLatencyPeriod, signal: AbortSignal, view?: TaskLatencyView, after?: number, grain?: TaskLatencyGrain) {
+export function fetchTaskLatency(id: string, period: TaskLatencyPeriod, signal: AbortSignal, view?: TaskLatencyView, after?: number, part?: number, anchor?: number) {
 	const params = new URLSearchParams({ id, hours: latencyHours[period] });
-	if (view) params.set("view", view);
-	if (view && period==="1d" && grain==="overview") params.set("grain","300");
+	if (view) params.set("view", part!==undefined && part>0 ? "seed" : view);
 	if (after !== undefined) params.set("after", String(after));
+	if (part !== undefined) params.set("part", String(part));
+	if (anchor !== undefined) params.set("anchor", String(anchor));
 	return read<TaskLatencyResponse>(`/api/monitor/latency?${params}`, signal);
 }

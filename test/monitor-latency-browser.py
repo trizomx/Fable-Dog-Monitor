@@ -46,6 +46,7 @@ def run(browser, variant='regular'):
             if p!='/api/monitor/latency':
                 return r.fulfill(json=vals.get(p,[]))
             q=parse_qs(u.query)
+            assert 'grain' not in q, q
             view=q['view'][0]
             assert q['hours']==['24'] and q['id']==[identifier]
             requests.append(view)
@@ -119,6 +120,9 @@ def run(browser, variant='regular'):
         context.close()
         return
 
+    for removed in ('View 30-second detail','Refresh task history','Back to 5-minute overview',
+                    '查看 30 秒明细','刷新监控历史','返回 5 分钟概览','average of successful probes','延迟为成功探测均值'):
+        assert page.get_by_text(removed,exact=False).count()==0, removed
     chart=page.locator('.recharts-wrapper').last
     expect(chart.locator('.recharts-surface').first).to_be_visible()
     page.evaluate("window.chartBefore=document.querySelector('.recharts-wrapper')")

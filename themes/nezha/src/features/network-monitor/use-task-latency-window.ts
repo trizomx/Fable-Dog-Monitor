@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { assembleTaskLatencySeed,LATENCY_SEED_PARTS } from "./task-latency-seed";
 import { useWebSocketContext } from "@/hooks/use-websocket-context";
 import { addLatencyFrame, emptyLatencyLedger, projectTaskLatency, type TaskLatencyEvent } from "@/lib/task-latency-stream";
 import { ApiError } from "@/lib/http";
@@ -7,7 +8,6 @@ import {
 	fetchTaskLatency,
 	taskLatencyQueryKey,
 	type TaskLatencyPeriod,
-	type TaskLatencyGrain,
 	type TaskLatencyResponse,
 	type TaskLatencyView,
 } from "@/lib/monitor-api";
@@ -44,11 +44,9 @@ export function useTaskLatencyWindow(
 	period: TaskLatencyPeriod,
 	scope: string,
 	enabled: boolean,
-	grain: TaskLatencyGrain = "overview",
 ) {
 	const queryClient = useQueryClient();
-	const rawDay=period==="1d" && grain==="raw";
-	const key = taskLatencyQueryKey(id, period, scope, grain);
+	const key = taskLatencyQueryKey(id, period, scope);
 	const [namespace, origin] = key;
 	const slot = JSON.stringify(key);
 	const policy = useRef({slot, failures:0, until:0, force:false, revoked:false});
@@ -68,12 +66,12 @@ export function useTaskLatencyWindow(
 		refetchIntervalInBackground: false,
 		retry: false,
 		retryOnMount: false,
-		refetchOnMount: period!=="1d" ? "always" as const : (q) => !rawDay && isVisible() && period === "1d" && Boolean(q.state.data?.window) && !denied(q.state.error) && Date.now() >= lane.until,
-		refetchOnWindowFocus: period!=="1d" ? true : (q) => !rawDay && period === "1d" && Boolean(q.state.data?.window) && autoHTTP(q.state.data) && !denied(q.state.error) && Date.now() >= lane.until,
-		refetchOnReconnect: period!=="1d" ? true : (q) => !rawDay && isVisible() && period === "1d" && Boolean(q.state.data?.window) && autoHTTP(q.state.data) && !denied(q.state.error) && Date.now() >= lane.until,
+		refetchOnMount: period!=="1d" ? "always" as const : (q) => isVisible() && period === "1d" && Boolean(q.state.data?.window) && !denied(q.state.error) && Date.now() >= lane.until,
+		refetchOnWindowFocus: period!=="1d" ? true : (q) => period === "1d" && Boolean(q.state.data?.window) && autoHTTP(q.state.data) && !denied(q.state.error) && Date.now() >= lane.until,
+		refetchOnReconnect: period!=="1d" ? true : (q) => isVisible() && period === "1d" && Boolean(q.state.data?.window) && autoHTTP(q.state.data) && !denied(q.state.error) && Date.now() >= lane.until,
 		refetchInterval: (q) => {
 			if (period!=="1d") return MINUTE_MS;
-			if (rawDay || denied(q.state.error)) return false;
+			if (denied(q.state.error)) return false;
 			if (!q.state.data && q.state.error && lane.failures>0 && lane.failures<=2)
 				return Math.max(FRESH_MS, lane.until-Date.now());
 			return q.state.data?.window && autoHTTP(q.state.data)
@@ -94,19 +92,39 @@ export function useTaskLatencyWindow(
 			if (signal.aborted) cancel();
 			else signal.addEventListener("abort", cancel, { once:true });
 			const timeout = setTimeout(() => controller.abort(new Error("Task latency request timed out")), REQUEST_MS);
-			const read = async (view?: TaskLatencyView, after?: number, signal=controller.signal) => {
-				const data = await fetchTaskLatency(id, period, signal, view, after, grain);
+			const read = async (view?: TaskLatencyView, after?: number, signal=controller.signal, part?:number, anchor?:number) => {
+				const data = await fetchTaskLatency(id, period, signal, view, after, part, anchor);
 				if (!data || data.id !== id || data.hours !== Number(key[4]) || !Array.isArray(data.series) ||
 					(data.window !== undefined && (!hasLatencyWindow(data) || data.window.mode !== view)))
 					throw new Error("Invalid task latency history");
 				return data;
+			};
+			const readSeed=async()=>{
+				const head=await read("window",undefined,controller.signal,0);
+				if (head.window?.seed_part===undefined) return head; // previous server
+				if (head.window.seed_part!==0 || head.window.seed_count!==LATENCY_SEED_PARTS || head.bucket_seconds!==30)
+					throw new Error("Invalid task latency seed header");
+				const parts=[head],anchor=head.window.through;
+				try {
+					for (let begin=1;begin<LATENCY_SEED_PARTS;begin+=3) {
+						const batch=await Promise.all(Array.from({length:Math.min(3,LATENCY_SEED_PARTS-begin)},(_,i)=>
+							read("window",undefined,controller.signal,begin+i,anchor)));
+						parts.push(...batch);
+					}
+					const joined=assembleTaskLatencySeed(parts);
+					if (!joined) throw new Error("Incomplete task latency history");
+					return joined;
+				} catch (error) {
+					controller.abort(error); // terminate siblings, never refetch the raw day by mistake
+					throw error;
+				}
 			};
 			try {
 				const age = seed?.window ? Date.now() - seed.window.through : DAY_MS;
 				let data: TaskLatencyResponse;
 				let coverFrom = -Infinity;
 				let repaired: {from:number;until:number}|null = null;
-				if (period === "1d" && !rawDay && !force && seed?.window && age < DAY_MS) {
+				if (period === "1d" && !force && seed?.window && age < DAY_MS) {
 					const cursor = seed.window.through;
 					let after = seed.window.has_more || age >= GAP_MS ? cursor : undefined;
 					try {
@@ -122,7 +140,7 @@ export function useTaskLatencyWindow(
 						coverFrom = tail.window?.replace_from ?? -Infinity;
 						const joined=tail.window ? mergeTaskLatencyWindow(seed,tail) : tail;
 						if (!joined) coverFrom=-Infinity;
-						data=joined??await read("window");
+						data=joined??await readSeed();
 						const hour=joined?.repair_hours?.[0];
 						if (joined && hour!==undefined && tail.window && !tail.window.has_more && !controller.signal.aborted) {
 							// A repair is independent of the current tail. Never refetch
@@ -149,10 +167,10 @@ export function useTaskLatencyWindow(
 					} catch (error) {
 						if (!(after !== undefined && error instanceof ApiError &&
 							error.status === 409 && error.message === "monitorLatencyGapExpired")) throw error;
-						data = await read("window");
+						data = await readSeed();
 					}
 				} else {
-					data = await read(period === "1d" ? "window" : undefined);
+					data = await (period==="1d"?readSeed():read());
 				}
 				controller.signal.throwIfAborted();
 				lane.revoked = false;
@@ -170,15 +188,6 @@ export function useTaskLatencyWindow(
 						const repairedHere=repaired && ticket.at>=repaired.from && ticket.at<repaired.until;
 						if (ticket.seq>cut || (!repairedHere && (ticket.at>through || ticket.at<coverFrom))) continue;
 						const group=ticket.archive?ledger.archive:ledger.live;
-						if (data.bucket_seconds===300 && !ticket.archive) {
-							const r=group.get(k);
-							const task=r && data.series.find(t=>t.task_id===r[0]&&t.series_id===r[1]&&t.revision===r[2]);
-							const stamp=Math.floor(ticket.at/300000)*300000;
-							if (ticket.at>=through-7*MINUTE_MS && task &&
-								!task.points.some(p=>p.bucket_start===stamp&&!p.provisional) &&
-								!task.preview_samples?.some(sample=>sample[0]===ticket.at)) continue;
-							group.delete(k);ledger.seen.delete(k);continue;
-						}
 						const r=group.get(k);
 						if (r && ticket.at>=through-7*MINUTE_MS &&
 							!warm.has([...r.slice(0,3),Math.floor(ticket.at/30000)*30000].join(":"))) continue;
@@ -205,7 +214,7 @@ export function useTaskLatencyWindow(
 	});
 	// No second HTTP hook or cursor: this subscriber only overlays observations
 	// and asks the same React Query to repair. It never advances its HTTP cursor.
-	const canStream = enabled && !rawDay && period === "1d" && streamable(query.data) && !denied(query.error) && hasTransport;
+	const canStream = enabled && period === "1d" && streamable(query.data) && !denied(query.error) && hasTransport;
 	const readAgain = query.refetch;
 	useEffect(() => {
 		if (!canStream || !subscribeTaskLatency) return;

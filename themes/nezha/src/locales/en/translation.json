@@ -298,12 +298,6 @@
 		"period7d": "7 Days",
 		"period30d": "30 Days",
 		"loadError": "Unable to load monitor data.",
-		"overviewHistoryLabel": "TCP / ICMP 5-minute overview · average of successful probes",
-		"legacyHistoryLabel": "Older server: 30-second history",
-		"rawHistoryLabel": "30-second detail · manual refresh only",
-		"showRawHistory": "View 30-second detail",
-		"showOverviewHistory": "Back to 5-minute overview",
-		"refreshHistory": "Refresh task history",
 		"staleData": "Monitor data could not be refreshed. Showing the last available data.",
 		"retry": "Try again"
 	},

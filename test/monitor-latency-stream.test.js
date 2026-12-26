@@ -191,22 +191,20 @@ test('browser overlay keeps true zero and failures, accepts no revoked task or r
 });
 
 
-test('5m live overlay merges unique preview points, shows timeout counts, and leaves sealed D1 values untouched',()=>{
+test('30s live overlay preserves a sealed history point and renders a true timeout and zero',()=>{
   const task={task_id:'sample',series_id:1,revision:1,name:'public probe',kind:'icmp',
-    points:[{bucket_start:now-BLOCK,avg_latency_ms:35,packet_loss_pct:10}],
-    preview_samples:[[now+1000,1,6,1,20]]};
-  const base={id:a,bucket_seconds:300,hours:24,window:{through:now+10_000},series:[task]};
+    points:[{bucket_start:now-30_000,avg_latency_ms:35,packet_loss_pct:10}]};
+  const base={id:a,bucket_seconds:30,hours:24,window:{through:now},series:[task]};
   const led=emptyLatencyLedger();
   const frame=parseTaskLatencyFrame({node:a,live:[
-    [task.task_id,1,1,now-BLOCK+1000,0,4,0], // prior closed bucket cannot be altered
-    [task.task_id,1,1,now+1000,20,6,1],     // same shared Snapshot identity, not an extra sample
-    [task.task_id,1,1,now+30000,null,2,2],   // failed probe, counts as all packets lost
-    [task.task_id,1,1,now+60000,0,2,0]      // true success with zero latency
+    [task.task_id,1,1,now-29_000,98,4,0], // existing closed point cannot be altered
+    [task.task_id,1,1,now+30_000,null,2,2],
+    [task.task_id,1,1,now+60_000,0,2,0]
   ],archive:[]});
-  addLatencyFrame(led,frame,now+120000);
-  const result=projectTaskLatency(base,led,now+120000).series[0].points;
-  assert.deepEqual(result,[
+  addLatencyFrame(led,frame,now+60_000);
+  assert.deepEqual(projectTaskLatency(base,led,now+60_000).series[0].points,[
     task.points[0],
-    {bucket_start:now,avg_latency_ms:10,packet_loss_pct:30,probe_count:3,success_count:2,provisional:true}
+    {bucket_start:now+30_000,avg_latency_ms:null,packet_loss_pct:100},
+    {bucket_start:now+60_000,avg_latency_ms:0,packet_loss_pct:0},
   ]);
 });

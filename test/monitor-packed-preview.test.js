@@ -1,3 +1,4 @@
+import { assembleTaskLatencySeed } from '../themes/nezha/src/features/network-monitor/task-latency-seed.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,7 +31,8 @@ const fixture=()=>{
           const m=Math.max(0,...indexes);
           const before=local.prepare('SELECT total_changes() n').get().n;
           const val=indexes.length?ps[mode](Object.fromEntries(indexes.map(i=>['?'+i,args[i-1]])),...args.slice(m)):ps[mode](...args);
-          if(mode!=='run' && /^WITH eligible AS/.test(sql) && sql.includes('fine AS MATERIALIZED')) {
+          if(mode!=='run' && ((/^WITH eligible AS/.test(sql) && sql.includes('fine AS MATERIALIZED')) ||
+              sql.startsWith('SELECT b.at,b.events\n'))) {
             changes.pointQueries++;
             changes.lastPointFrom=args[0];
             changes.pointRows+=val.length;
@@ -987,5 +989,74 @@ test('deploying materialization does not backfill pre-existing direct rows; next
     {events:'{}',summary_5m:null}
   ]);
   assert.equal(f.local.prepare('SELECT total_changes() n').get().n,before);
+  f.local.close();
+});
+
+
+test('restored worker-side direct 30s chart clips edges and matches original raw SQL semantics',async(t)=>{
+  const f=fixture(),icmp=await f.task('icmp'),tcp=await f.task('tcp');
+  await ensureDirect(f.db);
+  const lower=from+17*60_000+15_000;
+  const now=lower+24*HOUR;
+  const seedAnchor=Math.floor(now/10_000)*10_000;
+  t.mock.method(Date,'now',()=>now);
+  f.local.prepare('INSERT INTO monitor_direct_epochs VALUES (?,?,1,?)').run(a,from-3*HOUR,'[]');
+  const stamp=from+17*60_000+30_000, latest=Math.floor(now/30_000)*30_000;
+  const entries=[
+    [icmp,lower-1000,1,99,4,0,1], // before the start: physical block fetched, sample excluded
+    [icmp,stamp+3000,1,1.005,6,1,1],
+    [icmp,stamp+8000,0,null,2,2,1], // same bucket weighted by actual packets
+    [icmp,stamp+12000,1,99,3,0,99],  // no other series mixed in
+    [tcp,stamp+1000,0,null,null,null,1],
+    [tcp,stamp+31_000,1,0,null,null,1],
+    [icmp,latest+1000,1,22,5,0,1],
+    [icmp,Math.floor(seedAnchor/HOUR)*HOUR-2*HOUR-30_000,1,33,6,0,1],
+    [icmp,Math.floor(seedAnchor/HOUR)*HOUR-2*HOUR,1,38,5,0,1],
+    [icmp,now+1000,1,0,4,0,1], // same newest bucket but beyond the current time
+  ];
+  const blocks=new Map();
+  for (const [task,at,ok,ms,sent,lost,series] of entries) {
+    const start=Math.floor(at/BLOCK)*BLOCK, events=blocks.get(start)??{};
+    events[task.id+':'+task.revision+':'+at]=[task.id,series,task.revision,at,ok,ms,sent,lost,ok?'ok':'timeout',0];
+    blocks.set(start,events);
+  }
+  for (const [at,events] of blocks) f.local.prepare('INSERT INTO monitor_direct_blocks(node_id,at,epoch,events) VALUES (?,?,?,?)')
+    .run(a,at,from-3*HOUR,JSON.stringify(events));
+  const req=mode=>handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+a+'&hours=24&view=window'+mode),f.env,{is_public:'true'});
+  const fresh=await req('');
+  assert.equal(fresh.status,200);
+  const actual=await fresh.json();
+  assert.equal(actual.bucket_seconds,30);
+  const ic=actual.series.find(task=>task.task_id===icmp.id).points;
+  assert.deepEqual(ic,[
+    {bucket_start:stamp,avg_latency_ms:1,packet_loss_pct:37.5},
+    {bucket_start:Math.floor(seedAnchor/HOUR)*HOUR-2*HOUR-30_000,avg_latency_ms:33,packet_loss_pct:0},
+    {bucket_start:Math.floor(seedAnchor/HOUR)*HOUR-2*HOUR,avg_latency_ms:38,packet_loss_pct:0},
+    {bucket_start:latest,avg_latency_ms:22,packet_loss_pct:0},
+  ]);
+  assert.deepEqual(actual.series.find(task=>task.task_id===tcp.id).points,[
+    {bucket_start:stamp,avg_latency_ms:null,packet_loss_pct:null},
+    {bucket_start:stamp+30_000,avg_latency_ms:0,packet_loss_pct:null},
+  ]);
+  assert.equal((await (await req('&grain=300')).json()).bucket_seconds,300); // installed theme compatibility
+  const segment=async (part,anchor=seedAnchor,id=a)=>{
+    const qs=part===0?'view=window&part=0':'view=seed&part='+part+'&anchor='+anchor;
+    return handleMonitorLatency(new Request('https://fixture.invalid/api/monitor/latency?id='+id+'&hours=24&'+qs),f.env,{is_public:'true'});
+  };
+  const parts=[];
+  for (let i=0;i<9;i++) {
+    const p=await segment(i);
+    assert.equal(p.status,200);parts.push(await p.json());
+  }
+  const packed=assembleTaskLatencySeed(parts);
+  assert.ok(packed);
+  assert.deepEqual(packed.series,actual.series);
+  assert.equal(assembleTaskLatencySeed(parts.slice(0,-1)),null);
+  const overlap=structuredClone(parts);
+  overlap[2].window.seed_end+=30_000;
+  assert.equal(assembleTaskLatencySeed(overlap),null);
+  assert.equal((await segment(7,seedAnchor-120_001)).status,400);
+  f.local.prepare("UPDATE servers SET is_hidden='1' WHERE id=?").run(a);
+  assert.equal((await segment(1)).status,404);
   f.local.close();
 });

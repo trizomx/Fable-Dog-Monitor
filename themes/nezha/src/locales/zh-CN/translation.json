@@ -291,12 +291,6 @@
 		"period7d": "7 天",
 		"period30d": "30 天",
 		"loadError": "无法加载监控数据。",
-		"overviewHistoryLabel": "TCP / ICMP 5 分钟概览 · 延迟为成功探测均值",
-		"legacyHistoryLabel": "旧版后台：30 秒历史",
-		"rawHistoryLabel": "30 秒明细 · 不自动刷新",
-		"showRawHistory": "查看 30 秒明细",
-		"showOverviewHistory": "返回 5 分钟概览",
-		"refreshHistory": "刷新监控历史",
 		"staleData": "监控数据刷新失败，正在显示上次获取的数据。",
 		"retry": "重试"
 	},

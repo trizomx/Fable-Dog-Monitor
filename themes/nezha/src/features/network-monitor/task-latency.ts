@@ -50,13 +50,6 @@ export function averageChartPacketLoss(samples: ServerMonitorChart[string]) {
 	return count ? total / count : null;
 }
 
-function failedProbeRatio(point: TaskLatencyResponse['series'][number]['points'][number]) {
-	const {probe_count:n,success_count:yes}=point;
-	return typeof n==="number" && Number.isSafeInteger(n) && n>0 &&
-		typeof yes==="number" && Number.isSafeInteger(yes) && yes>=0 && yes<=n
-		? (n-yes)*100/n : null;
-}
-
 export function appendTaskLatency(
 	legacy: readonly NezhaMonitor[],
 	result: TaskLatencyResponse | undefined,
@@ -118,12 +111,13 @@ export function appendTaskLatency(
 			// Keep task loss separate from legacy data and the combined chart.
 			packet_loss: [],
 			taskLoss: {
-				estimate: item.kind === "tcp" && result.bucket_seconds!==300,
+				estimate: item.kind === "tcp",
 				...(isTrace ? { latest: isPacketLoss(item.latest_packet_loss_pct) ? item.latest_packet_loss_pct : null, latestDelay: item.latest_latency_ms } : {}),
 				resolutions: points.map((point) => point.resolution_seconds),
 				values: points.map((point) =>
-					item.kind === "tcp" ? (result.bucket_seconds===300 ? failedProbeRatio(point) : null)
-						: isPacketLoss(point.packet_loss_pct) ? point.packet_loss_pct : null,
+					item.kind !== "tcp" && isPacketLoss(point.packet_loss_pct)
+						? point.packet_loss_pct
+						: null,
 				),
 			},
 		});
